@@ -27,6 +27,7 @@
 #define RIG_QUEUE_MAX		256
 #define RIG_VAL_MAX		32	/* value bytes of a queued item: CW text, 30 characters (addition 16) */
 #define RIG_MAX_MEMORIES	128	/* memory channels kept (addition 18) */
+#define RIG_SLOW_MAX		96	/* values read again on idle ticks (addition 25) */
 #define RIG_PRIO_COUNT		24
 
 enum rig_prio {
@@ -94,6 +95,12 @@ struct rig {
 	int interval_ms;
 	int64_t t_next;
 	bool scope_seen;	// a scope row came since the rig file loaded: Scope On/Off no longer recurring
+
+	// Addition 25: the read-once values (no rig file polls them), read again one by one
+	// on ticks whose slot is empty, so a change made on the rig shows within seconds
+	struct { int cmd; uint8_t receiver; } slow[RIG_SLOW_MAX];
+	size_t n_slow;
+	size_t slow_next;
 
 	//
 	// Frame reassembly across CI-V packets

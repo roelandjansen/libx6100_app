@@ -1315,6 +1315,48 @@ static void test_tone(void)
 	CHECK(sent(C_SET_TSQLF_MAIN, sizeof(C_SET_TSQLF_MAIN)));
 }
 
+//
+// Addition 25: a value no rig file polls (Manual Notch, SUB) is read again on idle
+// ticks, so a change made on the rig shows within seconds (IC-7610)
+//
+
+static void test_slow_poll(void)
+{
+	static const uint8_t C_ID_7610[] = { 0xfe, 0xfe, 0xe1, 0x98, 0x19, 0x00, 0x98, 0xfd };
+	static const uint8_t C_GET_NOTCH_SUB[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x29, 0x01, 0x16, 0x48, 0xfd };
+	static const uint8_t C_NOTCH_SUB_ON[] = { 0xfe, 0xfe, 0xe1, 0x98, 0x29, 0x01, 0x16, 0x48, 0x01, 0xfd };
+	int64_t t = 0;
+	int ticks;
+	int first;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_7610, sizeof(C_ID_7610));
+	CHECK(G_RIG.have_caps && G_RIG.n_slow > 20);
+
+	// The start-up read
+	G.n = 0;
+	for (ticks = 0; ticks < 600 && !sent(C_GET_NOTCH_SUB, sizeof(C_GET_NOTCH_SUB)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET_NOTCH_SUB, sizeof(C_GET_NOTCH_SUB)));
+	first = ticks;
+
+	// Read again: twice within 20 s of ticks, a full turn well under ten seconds
+	for (int turn = 0; turn < 2; turn++) {
+		G.n = 0;
+		tick_n(1, &t);
+		for (ticks = 0; ticks < 800 && !sent(C_GET_NOTCH_SUB, sizeof(C_GET_NOTCH_SUB)); ticks++)
+			tick_n(1, &t);
+		CHECK(sent(C_GET_NOTCH_SUB, sizeof(C_GET_NOTCH_SUB)));
+		CHECK(ticks < 400 && first < 600);
+	}
+
+	// The notch switched on at the rig: shown from the answer
+	feed(C_NOTCH_SUB_ON, sizeof(C_NOTCH_SUB_ON));
+	CHECK(G_RIG.st.rx[1].manual_notch.valid && G_RIG.st.rx[1].manual_notch.value == 1);
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -1337,6 +1379,7 @@ int main(void)
 	test_memory_actions();
 	test_fixed_edges();
 	test_tone();
+	test_slow_poll();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_rig: %d failure(s)\n", G_FAILS);

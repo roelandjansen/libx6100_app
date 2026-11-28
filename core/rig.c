@@ -662,6 +662,8 @@ static void have_rig_id(struct rig *r, int model)
 
 	queue_clear(r);
 	r->scope_seen = false;	/* Scope On/Off recurs until the first row (below) */
+	r->n_slow = 0;		/* addition 25: filled with the read-once values below */
+	r->slow_next = 0;
 
 	for (i = 0; i < r->def.n_periodic; i++) {
 		const struct rig_periodic *p = &r->def.periodic[i];
@@ -743,8 +745,14 @@ static void have_rig_id(struct rig *r, int model)
 			if (cmd < 0 || !r->def.cmds[cmd].get)
 				continue;
 			for (rx = 0; rx < n_rx; rx++) {
-				if (recurring_prio(r, cmd, rx) == RIG_PRIO_NONE)
-					add_named(r, RIG_PRIO_IMMEDIATE, C_READ_ONCE[k], false, rx, false, 0);
+				if (recurring_prio(r, cmd, rx) != RIG_PRIO_NONE)
+					continue;
+				if (r->n_slow < RIG_SLOW_MAX) {
+					r->slow[r->n_slow].cmd = cmd;
+					r->slow[r->n_slow].receiver = rx;
+					r->n_slow++;
+				}
+				add_named(r, RIG_PRIO_IMMEDIATE, C_READ_ONCE[k], false, rx, false, 0);
 			}
 		}
 	}
@@ -1493,8 +1501,18 @@ void rig_tick(struct rig *r, int64_t now_ms)
 	r->counter++;
 
 	s = &r->q[prio];
-	if (s->n == 0)
+	if (s->n == 0) {
+		// Addition 25 (2026-11-28, not in wfview): an idle tick reads the next value
+		// no rig file polls (notch, APF, TPF, ... changed on the rig showed never)
+		if (r->n_slow == 0)
+			return;
+		memset(&it, 0, sizeof(it));
+		it.cmd = r->slow[r->slow_next].cmd;
+		it.receiver = r->slow[r->slow_next].receiver;
+		r->slow_next = (r->slow_next + 1) % r->n_slow;
+		send_item(r, &it);
 		return;
+	}
 
 	it = s->items[s->n - 1];
 	s->n--;
