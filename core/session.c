@@ -122,6 +122,8 @@ struct session {
 	struct radio_scope_row rows[RADIO_MAX_RX];
 	struct radio_memory mem[RIG_MAX_MEMORIES];	/* addition 18: as the rig last read them */
 	uint32_t mem_seq;
+	struct radio_scope_edge edge[RIG_MAX_EDGE_RANGES][4];	/* addition 20 */
+	uint32_t edge_seq;
 
 	//
 	// Control queue (under lock) and client-side settings
@@ -447,6 +449,10 @@ static void rig_changed(void *ctx, uint32_t groups)
 	if (groups & RADIO_CHG_SCOPE) {
 		for (i = 0; i < RADIO_MAX_RX; i++)
 			s->rows[i] = s->rig.row[i];
+	}
+	if (s->rig.edge_seq != s->edge_seq) {
+		memcpy(s->edge, s->rig.edge, sizeof(s->edge));
+		s->edge_seq = s->rig.edge_seq;
 	}
 	if (s->rig.mem_seq != s->mem_seq) {
 		memcpy(s->mem, s->rig.mem, sizeof(s->mem));
@@ -1029,6 +1035,10 @@ static void flush_ctl(struct session *s)
 				break;
 			case SESSION_CTL_MEM:
 				rc = mem_op(&s->rig, c->a, c->b);
+				break;
+			case SESSION_CTL_EDGE:
+				rc = c->vfo != 0 ? rig_set_fixed_edge(&s->rig, c->a, c->b, c->u, (uint64_t)c->c) :
+					rig_read_fixed_edge(&s->rig, c->a, c->b);
 				break;
 			case SESSION_CTL_VALUE:
 				rc = rig_set_value(&s->rig, c->name, c->vfo, c->a);
@@ -1862,4 +1872,59 @@ int session_recall_memory(struct session *s, int channel)
 int session_clear_memory(struct session *s, int channel)
 {
 	return mem_ctl(s, channel, 4);
+}
+
+//
+// Scope fixed edges (addition 20)
+//
+
+static int edge_ctl(struct session *s, int range, int edge, int set, uint64_t low_hz, uint64_t high_hz)
+{
+	struct ctl_cmd c;
+
+	if (high_hz > (uint64_t)INT32_MAX)
+		return -1;
+	memset(&c, 0, sizeof(c));
+	c.op = SESSION_CTL_EDGE;
+	c.a = range;
+	c.b = edge;
+	c.vfo = (uint8_t)set;
+	c.u = low_hz;
+	c.c = (int)high_hz;
+	return ctl_push(s, &c);
+}
+
+int session_read_fixed_edge(struct session *s, int range, int edge)
+{
+	return edge_ctl(s, range, edge, 0, 0, 0);
+}
+
+int session_set_fixed_edge(struct session *s, int range, int edge, uint64_t low_hz, uint64_t high_hz)
+{
+	return edge_ctl(s, range, edge, 1, low_hz, high_hz);
+}
+
+bool session_get_fixed_edge(struct session *s, int range, int edge, struct radio_scope_edge *out)
+{
+	bool ok = false;
+
+	if (range < 1 || range > RIG_MAX_EDGE_RANGES || edge < 1 || edge > 4)
+		return false;
+	pthread_mutex_lock(&s->lock);
+	if (s->edge[range - 1][edge - 1].valid) {
+		*out = s->edge[range - 1][edge - 1];
+		ok = true;
+	}
+	pthread_mutex_unlock(&s->lock);
+	return ok;
+}
+
+uint32_t session_fixed_edge_seq(struct session *s)
+{
+	uint32_t seq;
+
+	pthread_mutex_lock(&s->lock);
+	seq = s->edge_seq;
+	pthread_mutex_unlock(&s->lock);
+	return seq;
 }

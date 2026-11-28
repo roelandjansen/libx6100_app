@@ -153,6 +153,17 @@ struct radio_memory {
 	char name[RADIO_MEM_NAME_LEN];
 };
 
+//
+// One scope fixed edge as read from the rig (addition 20): range (1-based, the rig
+// file's edge ranges) and edge (1-4)
+//
+
+struct radio_scope_edge {
+	bool valid;
+	uint64_t low_hz;
+	uint64_t high_hz;
+};
+
 struct radio_state {
 
 	//
@@ -245,6 +256,7 @@ struct radio_state {
 	struct radio_value vox_gain;	/* Vox Gain: 0-255 */
 	struct radio_value anti_vox;	/* Anti-Vox Gain: 0-255 */
 	struct radio_value mem_channel;	/* Memory Mode: the selected memory channel (addition 18) */
+	struct radio_value scope_during_tx;	/* Scope During TX: the scope runs in TX (addition 20) */
 
 	uint32_t frames_decoded;
 	uint32_t frames_unmatched;

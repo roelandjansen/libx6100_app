@@ -56,6 +56,7 @@ enum kind {
 	K_MEM_CONTENTS,		// addition 18: Memory Contents, parsed with MemFormat
 	K_MEM_CH,		// addition 18: Memory Mode, the channel as two BCD bytes
 	K_ACTION,		// addition 19: a set without data, never read back (Memory Write / to VFO / Clear)
+	K_SCOPE_FIXED,		// addition 20: Scope Fixed Edge Freq: range, edge, low, high
 	K_IGNORE
 };
 
@@ -167,6 +168,10 @@ static const struct kind_entry C_KINDS[] = {
 	{ "Memory Write", K_ACTION, 0, 0 },		/* addition 19 */
 	{ "Memory to VFO", K_ACTION, 0, 0 },		/* addition 19 */
 	{ "Memory Clear", K_ACTION, 0, 0 },		/* addition 19 */
+
+	// Addition 20 (2026-11-28): the scope during TX, the scope fixed edges
+	{ "Scope During TX", K_BOOL, F(scope_during_tx), 0 },
+	{ "Scope Fixed Edge Freq", K_SCOPE_FIXED, 0, 0 },
 
 	{ "Scope Wave Data", K_SCOPE_WAVE, 0, 0 },
 	{ "Scope Mode", K_SCOPE_MODE, 0, 0 },
@@ -554,7 +559,7 @@ static void send_item(struct rig *r, const struct rig_item *it)
 
 		// A set of a gettable command queues a get to read the new value back: next, ahead
 		// of the reads waiting at Immediate (addition 13; it waited for the start-up reads)
-		if (c->get && k != K_SCOPE_RX_OTHER && k != K_ACTION) {
+		if (c->get && k != K_SCOPE_RX_OTHER && k != K_ACTION && k != K_SCOPE_FIXED) {
 			get.cmd = it->cmd;
 			get.receiver = it->receiver;
 			get.recurring = false;
@@ -716,7 +721,8 @@ static void have_rig_id(struct rig *r, int model)
 			"Twin Peak Filter", "DIGI-Sel Status", "DIGI-SEL Shift", "IP Plus Status",
 			"AF Mute Status", "Antenna", "RX Antenna", "Compressor Level", "SSB TX Bandwidth",
 			"XFC Status", "RIT Frequency", "RIT Status", "RIT TX Status",
-			"Monitor Gain", "Vox Gain", "Anti-Vox Gain"	/* addition 17 */
+			"Monitor Gain", "Vox Gain", "Anti-Vox Gain",	/* addition 17 */
+			"Scope During TX"				/* addition 20 */
 		};
 		size_t k;
 
@@ -1207,6 +1213,24 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 			return 0;
 		set_value(r, ke->field, bcd_uint(d[0], d[1]));
 		return RADIO_CHG_FLAGS;
+
+	case K_SCOPE_FIXED: {
+		// Addition 20: 27 1E range edge low(5) high(5), into the table
+		int range;
+		int edge;
+
+		if (dl < 12)
+			return 0;
+		range = bcd1(d[0]);
+		edge = bcd1(d[1]);
+		if (range < 1 || range > RIG_MAX_EDGE_RANGES || edge < 1 || edge > 4)
+			return 0;
+		r->edge[range - 1][edge - 1].valid = true;
+		r->edge[range - 1][edge - 1].low_hz = bcd_freq(d + 2, 5);
+		r->edge[range - 1][edge - 1].high_hz = bcd_freq(d + 7, 5);
+		r->edge_seq++;
+		return RADIO_CHG_SCOPE_CFG;
+	}
 
 	case K_SCOPE_WAVE: {
 		struct radio_scope_row *row;
@@ -2063,6 +2087,82 @@ int rig_memory_action(struct rig *r, int channel, const char *action)
 	if (rc != 0)
 		return rc;
 	return queue_set_u(r, cmd, 0, &C_NO_DATA, 0, false, 0, false);
+}
+
+//
+// Scope fixed edges (addition 20): 27 1E range edge [low(5) high(5)]
+//
+
+static bool edge_ok(const struct rig *r, int range, int edge)
+{
+	return range >= 1 && (size_t)range <= r->def.n_edge_ranges && range <= RIG_MAX_EDGE_RANGES &&
+		edge >= 1 && edge <= 4;
+}
+
+int rig_read_fixed_edge(struct rig *r, int range, int edge)
+{
+	const int cmd = rig_cmd_index(r, "Scope Fixed Edge Freq");
+	struct rig_item it;
+
+	if (!r->have_caps)
+		return RIG_ERR_NO_CAPS;
+	if (cmd < 0 || !r->def.cmds[cmd].get)
+		return RIG_ERR_UNSUPPORTED;
+	if (!edge_ok(r, range, edge))
+		return RIG_ERR_RANGE;
+
+	// A get with the range and edge as its argument; not unique (several edges)
+	it.cmd = cmd;
+	it.receiver = 0;
+	it.recurring = false;
+	it.has_value = false;
+	it.value = 0;
+	it.range_check = false;
+	it.arg = true;
+	it.val[0] = bcd_encode_char(range);
+	it.val[1] = bcd_encode_char(edge);
+	it.vlen = 2;
+	rig_queue_add(r, RIG_PRIO_IMMEDIATE, &it, false);
+	return 0;
+}
+
+int rig_set_fixed_edge(struct rig *r, int range, int edge, uint64_t low_hz, uint64_t high_hz)
+{
+	const int cmd = rig_cmd_index(r, "Scope Fixed Edge Freq");
+	uint64_t r_low;
+	uint64_t r_high;
+	uint8_t val[2 + 6 + 6];
+	uint8_t n = 0;
+	int rc;
+
+	if (!r->have_caps)
+		return RIG_ERR_NO_CAPS;
+	if (cmd < 0 || !r->def.cmds[cmd].set)
+		return RIG_ERR_UNSUPPORTED;
+	if (!edge_ok(r, range, edge) || !rigfile_edge_range_hz(&r->def, range, &r_low, &r_high))
+		return RIG_ERR_RANGE;
+	if (low_hz >= high_hz || low_hz < r_low || high_hz > r_high)
+		return RIG_ERR_RANGE;
+
+	val[n++] = bcd_encode_char(range);
+	val[n++] = bcd_encode_char(edge);
+	n = (uint8_t)(n + freq_payload(low_hz, val + n));
+	n = (uint8_t)(n + freq_payload(high_hz, val + n));
+
+	// Not unique: a set of another edge must not take this one's place; read back with
+	// its argument (the plain read-back, 27 1E alone, the rig would refuse)
+	rc = queue_set_u(r, cmd, 0, val, n, false, 0, false);
+	if (rc == 0)
+		rig_read_fixed_edge(r, range, edge);
+	return rc;
+}
+
+bool rig_get_fixed_edge(const struct rig *r, int range, int edge, struct radio_scope_edge *out)
+{
+	if (range < 1 || range > RIG_MAX_EDGE_RANGES || edge < 1 || edge > 4 || !r->edge[range - 1][edge - 1].valid)
+		return false;
+	*out = r->edge[range - 1][edge - 1];
+	return true;
 }
 
 //

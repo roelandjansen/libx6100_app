@@ -17,6 +17,7 @@
 #define RIG_CMD_BYTES		8
 #define RIG_MAX_CMDS		256
 #define RIG_MAX_MEMFIELDS	32
+#define RIG_MAX_EDGE_RANGES	16
 #define RIG_MAX_PERIODIC	96
 #define RIG_MAX_MODES		32
 #define RIG_MAX_FILTERS		16
@@ -92,6 +93,7 @@ struct rig_band {
 	uint64_t end;
 	int bytes;
 	double power;		/* the band's full TX power in W (Power; 0 none, 0.5 on the IC-905's 10 GHz), 2026-11-27 */
+	double range_mhz;	/* addition 20: the top of its scope fixed edge range (Range; 0 none) */
 	char region[16];
 	char name[RIG_NAME_LEN];
 };
@@ -151,6 +153,13 @@ struct rig_def {
 	size_t n_bands;
 	struct rig_band bands[RIG_MAX_BANDS];
 
+	//
+	// Scope fixed edge ranges (addition 20), from the bands' Range: range n (1-based) runs
+	// from the top of n - 1 (30 kHz for the first) to edge_top_hz[n - 1]
+	//
+	size_t n_edge_ranges;
+	uint64_t edge_top_hz[RIG_MAX_EDGE_RANGES];
+
 	char path[512];
 };
 
@@ -160,6 +169,11 @@ struct rig_def {
 
 int rigfile_load(struct rig_def *r, const char *path, char *err, size_t err_size);
 int rigfile_find(struct rig_def *r, const char *dir, int civ_address, char *err, size_t err_size);
+
+// The scope fixed edge range (1-based) a frequency is in, 0 none; its low and high
+// end (addition 20)
+int rigfile_edge_range(const struct rig_def *r, uint64_t hz);
+bool rigfile_edge_range_hz(const struct rig_def *r, int range, uint64_t *low, uint64_t *high);
 
 //
 // Lookup

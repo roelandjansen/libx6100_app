@@ -118,6 +118,12 @@ struct rig {
 	//
 	struct radio_memory mem[RIG_MAX_MEMORIES];
 	uint32_t mem_seq;
+
+	//
+	// Scope fixed edges read (addition 20), by range - 1 and edge - 1
+	//
+	struct radio_scope_edge edge[RIG_MAX_EDGE_RANGES][4];
+	uint32_t edge_seq;
 };
 
 //
@@ -172,6 +178,12 @@ bool rig_get_memory(const struct rig *r, int channel, struct radio_memory *out);
 // Addition 19: select the channel, then Memory Write (the selected receiver's VFO into
 // it), Memory to VFO or Memory Clear, in that order through the queue
 int rig_memory_action(struct rig *r, int channel, const char *action);
+
+// Scope fixed edges (addition 20): read one (range 1.., edge 1-4; the answer lands in
+// the table), set one (low and high in Hz, then read back), the last read of one
+int rig_read_fixed_edge(struct rig *r, int range, int edge);
+int rig_set_fixed_edge(struct rig *r, int range, int edge, uint64_t low_hz, uint64_t high_hz);
+bool rig_get_fixed_edge(const struct rig *r, int range, int edge, struct radio_scope_edge *out);
 int rig_get(struct rig *r, const char *type, uint8_t receiver);
 uint64_t rig_round_frequency(uint64_t freq, int steps, uint32_t step_hz);
 

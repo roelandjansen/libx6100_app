@@ -1046,6 +1046,88 @@ static void test_memory_actions(void)
 	CHECK(count_sent(C_TO_VFO, sizeof(C_TO_VFO)) == 1 && count_sent(C_CLEAR, sizeof(C_CLEAR)) == 1);
 }
 
+//
+// Addition 20: scope during TX; the fixed edge ranges from the rig file, an edge read,
+// decoded and set (IC-7610)
+//
+
+static void test_fixed_edges(void)
+{
+	static const uint8_t C_ID_7610[] = { 0xfe, 0xfe, 0xe1, 0x98, 0x19, 0x00, 0x98, 0xfd };
+	static const uint8_t C_GET_TX[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x27, 0x1b, 0xfd };
+	static const uint8_t C_SET_TX[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x27, 0x1b, 0x01, 0xfd };
+	static const uint8_t C_TX_IN[] = { 0xfe, 0xfe, 0xe1, 0x98, 0x27, 0x1b, 0x01, 0xfd };
+	static const uint8_t C_READ_6_2[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x27, 0x1e, 0x06, 0x02, 0xfd };
+	static const uint8_t C_EDGE_6_2[] = {
+		0xfe, 0xfe, 0xe1, 0x98, 0x27, 0x1e, 0x06, 0x02,
+		0x00, 0x00, 0x00, 0x14, 0x00,	/* 14.000 MHz */
+		0x00, 0x00, 0x05, 0x14, 0x00,	/* 14.050 MHz */
+		0xfd
+	};
+	static const uint8_t C_SET_6_1[] = {
+		0xfe, 0xfe, 0x98, 0xe1, 0x27, 0x1e, 0x06, 0x01,
+		0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00, 0x35, 0x14, 0x00, 0xfd
+	};
+	static const uint8_t C_READ_6_1[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x27, 0x1e, 0x06, 0x01, 0xfd };
+	const struct rig_def *def = &G_RIG.def;
+	struct radio_scope_edge e;
+	uint64_t low;
+	uint64_t high;
+	int64_t t = 0;
+	int ticks;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_7610, sizeof(C_ID_7610));
+	CHECK(G_RIG.have_caps);
+
+	// Ranges: 1.6, 2, 6, 8, 11, 15, 20, 22, 26, 30, 45, 60 MHz
+	CHECK(def->n_edge_ranges == 12);
+	CHECK(def->edge_top_hz[0] == 1600000 && def->edge_top_hz[11] == 60000000);
+	CHECK(rigfile_edge_range(def, 1006000) == 1);
+	CHECK(rigfile_edge_range(def, 14000000) == 6);
+	CHECK(rigfile_edge_range(def, 70000000) == 0);
+	CHECK(rigfile_edge_range_hz(def, 6, &low, &high) && low == 11000000 && high == 15000000);
+	CHECK(rigfile_edge_range_hz(def, 1, &low, &high) && low == 30000 && high == 1600000);
+	CHECK(!rigfile_edge_range_hz(def, 13, &low, &high));
+
+	// Scope during TX read at start-up, set, decoded
+	G.n = 0;
+	for (ticks = 0; ticks < 600 && !sent(C_GET_TX, sizeof(C_GET_TX)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET_TX, sizeof(C_GET_TX)));
+	G.n = 0;
+	CHECK(rig_set_value(&G_RIG, "Scope During TX", 0, 1) == 0);
+	for (ticks = 0; ticks < 100 && G.n < 1; ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_SET_TX, sizeof(C_SET_TX)));
+	feed(C_TX_IN, sizeof(C_TX_IN));
+	CHECK(G_RIG.st.scope_during_tx.valid && G_RIG.st.scope_during_tx.value == 1);
+
+	// An edge read with its range and edge, its answer decoded
+	G.n = 0;
+	CHECK(rig_read_fixed_edge(&G_RIG, 6, 2) == 0);
+	CHECK(rig_read_fixed_edge(&G_RIG, 13, 1) == RIG_ERR_RANGE);
+	CHECK(rig_read_fixed_edge(&G_RIG, 6, 5) == RIG_ERR_RANGE);
+	for (ticks = 0; ticks < 600 && !sent(C_READ_6_2, sizeof(C_READ_6_2)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_READ_6_2, sizeof(C_READ_6_2)));
+	CHECK(!rig_get_fixed_edge(&G_RIG, 6, 2, &e));
+	feed(C_EDGE_6_2, sizeof(C_EDGE_6_2));
+	CHECK(rig_get_fixed_edge(&G_RIG, 6, 2, &e) && e.low_hz == 14000000 && e.high_hz == 14050000);
+
+	// Set: inside its range only, low below high; read back with its argument
+	G.n = 0;
+	CHECK(rig_set_fixed_edge(&G_RIG, 6, 1, 14000000, 14350000) == 0);
+	CHECK(rig_set_fixed_edge(&G_RIG, 6, 1, 10000000, 14350000) == RIG_ERR_RANGE);
+	CHECK(rig_set_fixed_edge(&G_RIG, 6, 1, 14350000, 14000000) == RIG_ERR_RANGE);
+	for (ticks = 0; ticks < 600 && !sent(C_READ_6_1, sizeof(C_READ_6_1)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent_at(C_SET_6_1, sizeof(C_SET_6_1)) >= 0);
+	CHECK(sent_at(C_READ_6_1, sizeof(C_READ_6_1)) > sent_at(C_SET_6_1, sizeof(C_SET_6_1)));
+}
+
 static void test_controls(void)
 {
 	static const uint8_t C_F7076[] = { 0xfe, 0xfe, 0x61, 0xe1, 0x25, 0x00, 0x00, 0x60, 0x07, 0x07, 0x00, 0xfd };
@@ -1190,6 +1272,7 @@ int main(void)
 	test_vox_levels();
 	test_memories();
 	test_memory_actions();
+	test_fixed_edges();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_rig: %d failure(s)\n", G_FAILS);

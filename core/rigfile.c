@@ -305,6 +305,8 @@ static void rig_key(struct rig_def *r, const char *key, const char *val)
 			b->end = strtoull(val, NULL, 10);
 		else if (strcmp(f, "Bytes") == 0)
 			b->bytes = to_int(val);
+		else if (strcmp(f, "Range") == 0)
+			b->range_mhz = strtod(val, NULL);
 		else if (strcmp(f, "Power") == 0)
 			b->power = strtod(val, NULL);
 		else if (strcmp(f, "Region") == 0)
@@ -345,6 +347,27 @@ static void rig_key(struct rig_def *r, const char *key, const char *val)
 //
 // Load a complete .rig file
 //
+
+// The scope fixed edge ranges (addition 20): the bands' distinct Range values, in
+// MHz, ascending (wfview counts the range number the same way)
+static void edge_ranges(struct rig_def *r)
+{
+	r->n_edge_ranges = 0;
+	for (size_t i = 0; i < r->n_bands; i++) {
+		const uint64_t top = (uint64_t)(r->bands[i].range_mhz * 1e6 + 0.5);
+		size_t at = 0;
+
+		if (top == 0)
+			continue;
+		while (at < r->n_edge_ranges && r->edge_top_hz[at] < top)
+			at++;
+		if ((at < r->n_edge_ranges && r->edge_top_hz[at] == top) || r->n_edge_ranges == RIG_MAX_EDGE_RANGES)
+			continue;
+		memmove(&r->edge_top_hz[at + 1], &r->edge_top_hz[at], (r->n_edge_ranges - at) * sizeof(r->edge_top_hz[0]));
+		r->edge_top_hz[at] = top;
+		r->n_edge_ranges++;
+	}
+}
 
 int rigfile_load(struct rig_def *r, const char *path, char *err, size_t err_size)
 {
@@ -403,6 +426,7 @@ int rigfile_load(struct rig_def *r, const char *path, char *err, size_t err_size
 		set_err(err, err_size, "%s: no CIVAddress (line %ld)", path, lineno);
 		return -1;
 	}
+	edge_ranges(r);
 
 	return 0;
 }
@@ -481,4 +505,26 @@ const struct rig_cmd *rigfile_cmd(const struct rig_def *r, const char *type)
 	}
 
 	return NULL;
+}
+
+//
+// Scope fixed edge ranges (addition 20)
+//
+
+int rigfile_edge_range(const struct rig_def *r, uint64_t hz)
+{
+	for (size_t i = 0; i < r->n_edge_ranges; i++) {
+		if (hz < r->edge_top_hz[i])
+			return (int)i + 1;
+	}
+	return 0;
+}
+
+bool rigfile_edge_range_hz(const struct rig_def *r, int range, uint64_t *low, uint64_t *high)
+{
+	if (range < 1 || (size_t)range > r->n_edge_ranges)
+		return false;
+	*low = range == 1 ? 30000u : r->edge_top_hz[range - 2];
+	*high = r->edge_top_hz[range - 1];
+	return true;
 }

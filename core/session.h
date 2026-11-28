@@ -242,7 +242,8 @@ enum session_ctl_op {
 	SESSION_CTL_RX_FREQ,
 	SESSION_CTL_RX_TUNE,
 	SESSION_CTL_CW,		/* addition 16: name = up to 30 characters, a = 1 stop */
-	SESSION_CTL_MEM		/* addition 18: a = channel, b = 0 read, 1 select, 2 write, 3 to VFO, 4 clear (19) */
+	SESSION_CTL_MEM,	/* addition 18: a = channel, b = 0 read, 1 select, 2 write, 3 to VFO, 4 clear (19) */
+	SESSION_CTL_EDGE	/* addition 20: a = range, b = edge, vfo = 0 read / 1 set, u = low, c = high */
 };
 
 int session_set_freq(struct session *s, uint8_t vfo, uint64_t hz);
@@ -299,6 +300,14 @@ uint32_t session_memory_seq(struct session *s);	/* changes when a channel was re
 int session_write_memory(struct session *s, int channel);
 int session_recall_memory(struct session *s, int channel);
 int session_clear_memory(struct session *s, int channel);
+
+// Scope fixed edges (addition 20): the rig file's edge ranges (rig def n_edge_ranges,
+// rigfile_edge_range_hz), four edges each; read one from the rig, set one (low and high
+// in Hz, read back), the last read of one
+int session_read_fixed_edge(struct session *s, int range, int edge);
+int session_set_fixed_edge(struct session *s, int range, int edge, uint64_t low_hz, uint64_t high_hz);
+bool session_get_fixed_edge(struct session *s, int range, int edge, struct radio_scope_edge *out);
+uint32_t session_fixed_edge_seq(struct session *s);
 void tx_set_ptt_timeout(struct session *s, int enabled, int seconds);
 
 //
