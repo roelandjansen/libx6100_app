@@ -16,6 +16,61 @@
 
 #include "core/session.h"
 
+//
+// Addition 24 (2026-11-28): devices by name. [0] playback, [1] capture: the name asked
+// for ("" the default) and the one opened ("" the default, also after a fall-back)
+//
+
+static char G_WANT[2][AUDIO_SDL_NAME_MAX];
+static char G_USED[2][AUDIO_SDL_NAME_MAX];
+
+void audio_sdl_set_device(bool capture, const char *name)
+{
+	SDL_strlcpy(G_WANT[capture ? 1 : 0], name != NULL ? name : "", AUDIO_SDL_NAME_MAX);
+}
+
+const char *audio_sdl_device_opened(bool capture)
+{
+	return G_USED[capture ? 1 : 0];
+}
+
+size_t audio_sdl_list(bool capture, char names[][AUDIO_SDL_NAME_MAX], size_t max)
+{
+	size_t n = 0;
+	int count;
+
+	if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0)
+		return 0;
+	count = SDL_GetNumAudioDevices(capture ? 1 : 0);
+	for (int i = 0; i < count && n < max; i++) {
+		const char *name = SDL_GetAudioDeviceName(i, capture ? 1 : 0);
+
+		if (name != NULL && name[0] != '\0')
+			SDL_strlcpy(names[n++], name, AUDIO_SDL_NAME_MAX);
+	}
+	SDL_QuitSubSystem(SDL_INIT_AUDIO);
+	return n;
+}
+
+// The device asked for; the default when there is none or it is gone (unplugged)
+static SDL_AudioDeviceID open_device(bool capture, const SDL_AudioSpec *want, SDL_AudioSpec *have)
+{
+	const int c = capture ? 1 : 0;
+	SDL_AudioDeviceID id = 0;
+
+	G_USED[c][0] = '\0';
+	if (G_WANT[c][0] != '\0') {
+		id = SDL_OpenAudioDevice(G_WANT[c], c, want, have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
+		if (id != 0) {
+			SDL_strlcpy(G_USED[c], G_WANT[c], AUDIO_SDL_NAME_MAX);
+			return id;
+		}
+		fprintf(stderr, "SDL %s \"%s\": %s, using the default\n", capture ? "capture" : "playback",
+			G_WANT[c], SDL_GetError());
+	}
+	return SDL_OpenAudioDevice(NULL, c, want, have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
+}
+
 static SDL_AudioDeviceID G_DEV;
 static _Atomic(struct session *) G_SESSION;
 
@@ -28,7 +83,7 @@ static void callback(void *ud, Uint8 *stream, int len)
 }
 
 //
-// Open the default device, paused; returns 0 and the actual rate
+// Open the device (audio_sdl_set_device, else the default), paused; returns 0 and the actual rate
 //
 
 int audio_sdl_open(uint32_t want_rate, uint32_t *got_rate)
@@ -49,7 +104,7 @@ int audio_sdl_open(uint32_t want_rate, uint32_t *got_rate)
 	want.callback = callback;
 
 	atomic_store(&G_SESSION, NULL);
-	G_DEV = SDL_OpenAudioDevice(NULL, 0, &want, &have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
+	G_DEV = open_device(false, &want, &have);
 	if (G_DEV == 0) {
 		fprintf(stderr, "SDL open audio: %s\n", SDL_GetError());
 		SDL_QuitSubSystem(SDL_INIT_AUDIO);
@@ -102,7 +157,7 @@ static void capture_callback(void *ud, Uint8 *stream, int len)
 }
 
 //
-// Open the default capture device, paused; returns 0 and the actual rate
+// Open the capture device (as playback), paused; returns 0 and the actual rate
 //
 
 int audio_sdl_capture_open(uint32_t want_rate, uint32_t *got_rate)
@@ -123,7 +178,7 @@ int audio_sdl_capture_open(uint32_t want_rate, uint32_t *got_rate)
 	want.callback = capture_callback;
 
 	atomic_store(&G_CAP_SESSION, NULL);
-	G_CAP = SDL_OpenAudioDevice(NULL, 1, &want, &have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
+	G_CAP = open_device(true, &want, &have);
 	if (G_CAP == 0) {
 		fprintf(stderr, "SDL open capture: %s\n", SDL_GetError());
 		SDL_QuitSubSystem(SDL_INIT_AUDIO);

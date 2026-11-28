@@ -44,6 +44,11 @@ $(BUILD)/tests/%: $(OBJDIR)/tests/%.o $(call objs,$(SRC_COMMON))
 	@mkdir -p -- $(dir $@)
 	$(CC) $(LDFLAGS_TARGET) -o $@ $^ -lm -lpthread
 
+# Addition 24: the SDL audio devices, linked with SDL (the dummy driver, no sound)
+$(BUILD)/tests/test_audio_sdl: $(OBJDIR)/tests/test_audio_sdl.o $(call objs,$(SRC_COMMON) platform/native/audio_sdl.c)
+	@mkdir -p -- $(dir $@)
+	$(CC) $(LDFLAGS_TARGET) -o $@ $^ $(C_SDL_LIBS) -lm -lpthread
+
 test: $(TEST_BINS)
 	@if [ -z "$(TEST_BINS)" ]; then printf '%s\n' 'no tests'; fi
 	@for T in $(TEST_BINS); do printf 'run %s\n' "$$T"; "$$T" || exit 1; done
