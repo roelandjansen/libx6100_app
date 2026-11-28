@@ -1458,6 +1458,12 @@ void session_set_audio_route(struct session *s, int route)
 		audio_rx_set_route(s->arx, route);
 }
 
+void session_set_rx_volume(struct session *s, int rx, uint8_t volume)
+{
+	if (s->arx != NULL)
+		audio_rx_set_rx_volume(s->arx, rx, volume);
+}
+
 void session_get_state(struct session *s, struct radio_state *out)
 {
 	pthread_mutex_lock(&s->lock);

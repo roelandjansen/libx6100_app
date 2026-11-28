@@ -351,6 +351,27 @@ static void test_two_channels(void)
 	push_read(&a, 0x4000, 0x2000, 2, out);
 	CHECK(near(out[959 * 2 + 1], 0.25, 1e-3));
 
+	// Addition 26: each receiver's level. MAIN muted: left silent, the sub as received
+	audio_rx_set_rx_volume(&a, 0, 0);
+	push_read(&a, 0x4000, 0x2000, 2, out);
+	CHECK(near(out[959 * 2], 0.0, 1e-6) && near(out[959 * 2 + 1], 0.25, 1e-3));
+
+	// SUB muted, MAIN back: the main as received, right silent
+	audio_rx_set_rx_volume(&a, 0, 255);
+	audio_rx_set_rx_volume(&a, 1, 0);
+	push_read(&a, 0x4000, 0x2000, 2, out);
+	CHECK(near(out[959 * 2], 0.5, 1e-3) && near(out[959 * 2 + 1], 0.0, 1e-6));
+
+	// The sub on both sides (route) takes the sub's level: muted on both
+	audio_rx_set_route(&a, AUDIO_ROUTE_SUB);
+	push_read(&a, 0x4000, 0x2000, 1, out);
+	CHECK(near(out[500 * 2], 0.0, 1e-6) && near(out[500 * 2 + 1], 0.0, 1e-6));
+	audio_rx_set_route(&a, AUDIO_ROUTE_AUTO);
+	audio_rx_set_rx_volume(&a, 1, 255);
+	audio_rx_set_rx_volume(&a, 5, 0);	/* no such receiver: nothing changes */
+	push_read(&a, 0x4000, 0x2000, 2, out);
+	CHECK(near(out[959 * 2], 0.5, 1e-3) && near(out[959 * 2 + 1], 0.25, 1e-3));
+
 	audio_rx_stop(&a);
 }
 

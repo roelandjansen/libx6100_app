@@ -65,6 +65,8 @@ void audio_rx_init(struct audio_rx *a, uint32_t dev_rate)
 	a->dev_rate = dev_rate;
 	atomic_init(&a->volume, 255u);
 	atomic_init(&a->route, AUDIO_ROUTE_AUTO);
+	atomic_init(&a->rx_volume[0], 255u);
+	atomic_init(&a->rx_volume[1], 255u);
 	atomic_init(&a->underrun, false);
 	atomic_init(&a->head, 0);
 	atomic_init(&a->tail, 0);
@@ -122,13 +124,21 @@ void audio_rx_set_route(struct audio_rx *a, int route)
 	atomic_store(&a->route, route == AUDIO_ROUTE_MAIN || route == AUDIO_ROUTE_SUB ? route : AUDIO_ROUTE_AUTO);
 }
 
+void audio_rx_set_rx_volume(struct audio_rx *a, int rx, uint8_t volume)
+{
+	if (rx == 0 || rx == 1)
+		atomic_store(&a->rx_volume[rx], volume);
+}
+
 //
 // One received packet
 //
 
 void audio_rx_push(struct audio_rx *a, const uint8_t *payload, size_t len, int64_t arrival_ms, int64_t now_ms)
 {
-	const float gain = AUDIO_TAPER[atomic_load(&a->volume) & 0xffu];
+	const float vol = AUDIO_TAPER[atomic_load(&a->volume) & 0xffu];
+	const float gain_main = vol * AUDIO_TAPER[atomic_load(&a->rx_volume[0]) & 0xffu];
+	const float gain_sub = vol * AUDIO_TAPER[atomic_load(&a->rx_volume[1]) & 0xffu];
 	const int ch = a->dec.channels;
 	size_t frames;
 	size_t out_frames;
@@ -183,7 +193,7 @@ void audio_rx_push(struct audio_rx *a, const uint8_t *payload, size_t len, int64
 			a->r_quiet += (uint32_t)frames;
 	}
 
-	// Volume, then channel conversion to stereo
+	// Volume (and each receiver's level, addition 26), then channel conversion to stereo
 	{
 		const float target = a->r_quiet >= a->rx_rate / 1000u * C_R_QUIET_MS ? 1.0f : 0.0f;
 		const int route = atomic_load(&a->route);
@@ -191,19 +201,20 @@ void audio_rx_push(struct audio_rx *a, const uint8_t *payload, size_t len, int64
 
 		for (i = 0; i < frames; i++) {
 			if (ch == 1) {
-				const float v = a->decoded[i] * gain;
+				const float v = a->decoded[i] * gain_main;
 
 				a->stereo[i * 2] = v;
 				a->stereo[i * 2 + 1] = v;
 			} else if (route != AUDIO_ROUTE_AUTO) {
 				// One receiver on both sides (the menu): main left, sub right
-				const float v = a->decoded[i * 2 + (route == AUDIO_ROUTE_SUB ? 1 : 0)] * gain;
+				const float v = a->decoded[i * 2 + (route == AUDIO_ROUTE_SUB ? 1 : 0)] *
+					(route == AUDIO_ROUTE_SUB ? gain_sub : gain_main);
 
 				a->stereo[i * 2] = v;
 				a->stereo[i * 2 + 1] = v;
 			} else {
-				const float l = a->decoded[i * 2] * gain;
-				const float r = a->decoded[i * 2 + 1] * gain;
+				const float l = a->decoded[i * 2] * gain_main;
+				const float r = a->decoded[i * 2 + 1] * gain_sub;
 
 				if (a->fill < target)
 					a->fill = a->fill + step > target ? target : a->fill + step;

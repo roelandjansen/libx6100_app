@@ -65,6 +65,7 @@ struct audio_rx {
 	// Shared
 	//
 	atomic_uint volume;		// 0..255 index into AUDIO_TAPER
+	atomic_uint rx_volume[2];	// addition 26: MAIN (left), SUB (right), 0..255 into AUDIO_TAPER
 	atomic_bool underrun;
 	atomic_size_t head;		// written frames (writer)
 	atomic_size_t tail;		// read frames (reader)
@@ -111,3 +112,8 @@ void audio_rx_set_volume(struct audio_rx *a, uint8_t volume);
 #define AUDIO_ROUTE_MAIN	1
 #define AUDIO_ROUTE_SUB		2
 void audio_rx_set_route(struct audio_rx *a, int route);
+
+// Addition 26 (2026-11-28): each receiver's own level on top of the volume, 0..255 as
+// the volume (0 mutes it): MAIN the left channel, SUB the right; a single receiver on
+// both sides and a one-channel stream take MAIN's
+void audio_rx_set_rx_volume(struct audio_rx *a, int rx, uint8_t volume);
