@@ -57,6 +57,7 @@ enum kind {
 	K_MEM_CH,		// addition 18: Memory Mode, the channel as two BCD bytes
 	K_ACTION,		// addition 19: a set without data, never read back (Memory Write / to VFO / Clear)
 	K_SCOPE_FIXED,		// addition 20: Scope Fixed Edge Freq: range, edge, low, high
+	K_TONE,			// addition 22: Tone Frequency, BCD 100 / 10 Hz, 1 / 0.1 Hz after a 00 byte
 	K_IGNORE
 };
 
@@ -150,6 +151,9 @@ static const struct kind_entry C_KINDS[] = {
 	{ "IP Plus Status", K_BCD1, F(ip_plus), R(ip_plus) },
 	{ "AF Mute Status", K_BCD1, F(af_mute), R(af_mute) },
 	{ "Various Squelch", K_BOOL, F(sql_open), R(sql_open) },
+	{ "Repeater Tone", K_BCD1, F(tone), R(tone) },		/* addition 22 */
+	{ "Repeater TSQL", K_BCD1, F(tsql), R(tsql) },		/* addition 22 */
+	{ "Tone Frequency", K_TONE, F(tone_freq), R(tone_freq) },	/* addition 22 */
 	{ "Compressor Level", K_BCD2, F(comp_level), 0 },
 	{ "SSB TX Bandwidth", K_BCD1, F(ssb_tx_bw), 0 },
 	{ "XFC Status", K_BCD1, F(xfc), 0 },
@@ -724,7 +728,8 @@ static void have_rig_id(struct rig *r, int model)
 			"AF Mute Status", "Antenna", "RX Antenna", "Compressor Level", "SSB TX Bandwidth",
 			"XFC Status", "RIT Frequency", "RIT Status", "RIT TX Status",
 			"Monitor Gain", "Vox Gain", "Anti-Vox Gain",	/* addition 17 */
-			"Scope During TX"				/* addition 20 */
+			"Scope During TX",				/* addition 20 */
+			"Repeater Tone", "Repeater TSQL", "Tone Frequency"	/* addition 22 */
 		};
 		size_t k;
 
@@ -1193,6 +1198,14 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 		}
 		return RADIO_CHG_FLAGS;
 	}
+
+	case K_TONE:
+		// Tone Frequency (addition 22): 1B 00 00 [100 Hz | 10 Hz] [1 Hz | 0.1 Hz], kept in
+		// tenths of a Hz (88.5 Hz = 00 08 85 = 885)
+		if (dl < 3)
+			return 0;
+		store(r, ke, cmd, receiver, bcd1(d[1]) * 100 + bcd1(d[2]));
+		return RADIO_CHG_FLAGS;
 
 	case K_RIT: {
 		// RIT Frequency (addition 13): 21 00 [10 Hz | 1 Hz] [1 kHz | 100 Hz] [sign]
@@ -1893,6 +1906,15 @@ int rig_set_value(struct rig *r, const char *type, uint8_t receiver, int value)
 			val[n++] = (uint8_t)(ant_rx->valid ? ant_rx->value : 0);
 		return queue_set(r, cmd, receiver, val, n, false, 0);
 	}
+	case K_TONE:
+		// Addition 22: tenths of a Hz, the CTCSS range 67.0-254.1 Hz, as decoded (the
+		// rig file's range is not in Hz)
+		if (value < 670 || value > 2541)
+			return RIG_ERR_RANGE;
+		val[n++] = 0x00;
+		val[n++] = bcd_encode_char(value / 100);
+		val[n++] = bcd_encode_char(value % 100);
+		return queue_set(r, cmd, receiver, val, n, false, 0);
 	case K_RIT: {
 		// Addition 13: Hz, -9999 to +9999, as decoded (the rig file's range is not in Hz)
 		const int hz = value < 0 ? -value : value;

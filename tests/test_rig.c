@@ -1259,6 +1259,55 @@ static void test_controls(void)
 	CHECK(G.n == 1 && sent_bytes(C_PTT_OFF, sizeof(C_PTT_OFF)));
 }
 
+//
+// Addition 22: repeater tone, TSQL and tone frequency per receiver, read at start-up,
+// set in tenths of a Hz (IC-7610)
+//
+
+static void test_tone(void)
+{
+	static const uint8_t C_ID_7610[] = { 0xfe, 0xfe, 0xe1, 0x98, 0x19, 0x00, 0x98, 0xfd };
+	static const uint8_t C_GET_TONE_SUB[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x29, 0x01, 0x16, 0x42, 0xfd };
+	static const uint8_t C_GET_FREQ_MAIN[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x29, 0x00, 0x1b, 0x00, 0xfd };
+	static const uint8_t C_TSQL_SUB[] = { 0xfe, 0xfe, 0xe1, 0x98, 0x29, 0x01, 0x16, 0x43, 0x01, 0xfd };
+	static const uint8_t C_FREQ_MAIN[] = { 0xfe, 0xfe, 0xe1, 0x98, 0x29, 0x00, 0x1b, 0x00, 0x00, 0x08, 0x85, 0xfd };
+	static const uint8_t C_SET_FREQ_SUB[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x29, 0x01, 0x1b, 0x00, 0x00, 0x25, 0x41, 0xfd };
+	static const uint8_t C_SET_TONE_MAIN[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x29, 0x00, 0x16, 0x42, 0x01, 0xfd };
+	const struct radio_state *st = &G_RIG.st;
+	int64_t t = 0;
+	int ticks;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_7610, sizeof(C_ID_7610));
+	CHECK(G_RIG.have_caps && st->receivers == 2);
+
+	G.n = 0;
+	for (ticks = 0; ticks < 600 && !sent(C_GET_FREQ_MAIN, sizeof(C_GET_FREQ_MAIN)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET_FREQ_MAIN, sizeof(C_GET_FREQ_MAIN)));
+	for (ticks = 0; ticks < 600 && !sent(C_GET_TONE_SUB, sizeof(C_GET_TONE_SUB)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET_TONE_SUB, sizeof(C_GET_TONE_SUB)));
+
+	feed(C_TSQL_SUB, sizeof(C_TSQL_SUB));
+	CHECK(st->rx[1].tsql.valid && st->rx[1].tsql.value == 1);
+	CHECK(!st->rx[0].tsql.valid);
+	feed(C_FREQ_MAIN, sizeof(C_FREQ_MAIN));
+	CHECK(st->rx[0].tone_freq.valid && st->rx[0].tone_freq.value == 885);
+
+	G.n = 0;
+	CHECK(rig_set_value(&G_RIG, "Tone Frequency", 1, 2541) == 0);
+	CHECK(rig_set_value(&G_RIG, "Tone Frequency", 1, 669) == RIG_ERR_RANGE);
+	CHECK(rig_set_value(&G_RIG, "Tone Frequency", 1, 2542) == RIG_ERR_RANGE);
+	CHECK(rig_set_value(&G_RIG, "Repeater Tone", 0, 1) == 0);
+	for (ticks = 0; ticks < 100 && G.n < 4; ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_SET_FREQ_SUB, sizeof(C_SET_FREQ_SUB)));
+	CHECK(sent(C_SET_TONE_MAIN, sizeof(C_SET_TONE_MAIN)));
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -1280,6 +1329,7 @@ int main(void)
 	test_memories();
 	test_memory_actions();
 	test_fixed_edges();
+	test_tone();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_rig: %d failure(s)\n", G_FAILS);
