@@ -901,6 +901,42 @@ static void test_cw_voice(void)
 	CHECK(sent(C_T3, sizeof(C_T3)));
 }
 
+//
+// Addition 17: the VOX levels decoded and settable, read once at start-up (IC-7610)
+//
+
+static void test_vox_levels(void)
+{
+	static const uint8_t C_ID_7610[] = { 0xfe, 0xfe, 0xe1, 0x98, 0x19, 0x00, 0x98, 0xfd };
+	static const uint8_t C_GET_VOX[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x14, 0x16, 0xfd };
+	static const uint8_t C_GET_ANTI[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x14, 0x17, 0xfd };
+	static const uint8_t C_VOX_IN[] = { 0xfe, 0xfe, 0xe1, 0x98, 0x14, 0x16, 0x01, 0x28, 0xfd };
+	static const uint8_t C_SET_ANTI[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x14, 0x17, 0x00, 0x64, 0xfd };
+	int64_t t = 0;
+	int ticks;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_7610, sizeof(C_ID_7610));
+	CHECK(G_RIG.have_caps);
+
+	G.n = 0;
+	for (ticks = 0; ticks < 600 && !sent(C_GET_ANTI, sizeof(C_GET_ANTI)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET_VOX, sizeof(C_GET_VOX)));
+	CHECK(sent(C_GET_ANTI, sizeof(C_GET_ANTI)));
+
+	feed(C_VOX_IN, sizeof(C_VOX_IN));
+	CHECK(G_RIG.st.vox_gain.valid && G_RIG.st.vox_gain.value == 128);
+
+	G.n = 0;
+	CHECK(rig_set_value(&G_RIG, "Anti-Vox Gain", 0, 64) == 0);
+	for (ticks = 0; ticks < 100 && G.n < 2; ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_SET_ANTI, sizeof(C_SET_ANTI)));
+}
+
 static void test_controls(void)
 {
 	static const uint8_t C_F7076[] = { 0xfe, 0xfe, 0x61, 0xe1, 0x25, 0x00, 0x00, 0x60, 0x07, 0x07, 0x00, 0xfd };
@@ -1042,6 +1078,7 @@ int main(void)
 	test_cw_settings();
 	test_rx_mode();
 	test_cw_voice();
+	test_vox_levels();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_rig: %d failure(s)\n", G_FAILS);

@@ -104,6 +104,8 @@ static const struct kind_entry C_KINDS[] = {
 	{ "Mic Gain", K_BCD2, F(mic_gain), 0 },
 	{ "NB Level", K_BCD2, F(nb_level), R(nb_level) },
 	{ "Monitor Gain", K_BCD2, F(monitor_gain), 0 },
+	{ "Vox Gain", K_BCD2, F(vox_gain), 0 },		/* addition 17 */
+	{ "Anti-Vox Gain", K_BCD2, F(anti_vox), 0 },	/* addition 17 */
 	{ "Key Speed", K_KEY_SPEED, F(key_speed), 0 },
 	{ "CW Pitch", K_CW_PITCH, F(cw_pitch), 0 },
 
@@ -695,7 +697,8 @@ static void have_rig_id(struct rig *r, int model)
 			"Manual Notch", "Notch Filter", "Audio Peak Filter", "APF Type Level",
 			"Twin Peak Filter", "DIGI-Sel Status", "DIGI-SEL Shift", "IP Plus Status",
 			"AF Mute Status", "Antenna", "RX Antenna", "Compressor Level", "SSB TX Bandwidth",
-			"XFC Status", "RIT Frequency", "RIT Status", "RIT TX Status"
+			"XFC Status", "RIT Frequency", "RIT Status", "RIT TX Status",
+			"Monitor Gain", "Vox Gain", "Anti-Vox Gain"	/* addition 17 */
 		};
 		size_t k;
 

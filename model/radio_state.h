@@ -221,6 +221,12 @@ struct radio_state {
 	struct radio_value rit_tx;	/* dTX: RIT TX Status */
 	struct radio_value rit_hz;	/* RIT Frequency in Hz, -9999 to +9999 */
 
+	//
+	// Addition 17 (2026-11-28): the VOX levels, for a client's settings dialog
+	//
+	struct radio_value vox_gain;	/* Vox Gain: 0-255 */
+	struct radio_value anti_vox;	/* Anti-Vox Gain: 0-255 */
+
 	uint32_t frames_decoded;
 	uint32_t frames_unmatched;
 	uint32_t scope_rows;
