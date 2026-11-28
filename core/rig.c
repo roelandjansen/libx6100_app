@@ -701,13 +701,15 @@ static void have_rig_id(struct rig *r, int model)
 	// Addition 11 (2026-11-28): Scope Ref and Scope VBW as well. wfview reads Scope
 	// Ref once at Medium High; that slot is served once in 23 ticks and its
 	// recurring polls rotate ahead of a one-off read, so on an IC-785x the REF
-	// level showed after some ten seconds. VBW was never read
+	// level showed after some ten seconds. VBW was never read. Addition 21: the CENTER type
+	// too (a client's scope settings showed it unknown until set)
 	add_named(r, RIG_PRIO_IMMEDIATE, "AGC Status", false, 0, false, 0);
 	if (r->def.has_spectrum) {
 		for (rx = 0; rx < (uint8_t)r->st.receivers; rx++) {
 			add_named(r, RIG_PRIO_IMMEDIATE, "Scope Span", false, rx, false, 0);
 			add_named(r, RIG_PRIO_IMMEDIATE, "Scope Ref", false, rx, false, 0);
 			add_named(r, RIG_PRIO_IMMEDIATE, "Scope VBW", false, rx, false, 0);
+			add_named(r, RIG_PRIO_IMMEDIATE, "Scope Center Type", false, rx, false, 0);	/* addition 21 */
 		}
 	}
 

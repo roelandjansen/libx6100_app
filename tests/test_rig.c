@@ -544,6 +544,9 @@ static void test_scope_controls(void)
 	static const uint8_t C_GET_REF_SUB[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x27, 0x19, 0x01, 0xfd };
 	static const uint8_t C_GET_VBW_MAIN[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x27, 0x1d, 0x00, 0xfd };
 	static const uint8_t C_GET_VBW_SUB[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x27, 0x1d, 0x01, 0xfd };
+	static const uint8_t C_GET_CT_MAIN[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x27, 0x1c, 0x00, 0xfd };
+	static const uint8_t C_GET_CT_SUB[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x27, 0x1c, 0x01, 0xfd };
+	static const uint8_t C_CT_SUB_IN[] = { 0xfe, 0xfe, 0xe1, 0x98, 0x27, 0x1c, 0x01, 0x02, 0xfd };
 	int64_t t = 0;
 	int ticks;
 
@@ -560,12 +563,16 @@ static void test_scope_controls(void)
 	// IC-7610 at 25 ms a tick (within 200 ticks here, with the drain above), not
 	// after the Medium High rotation (some 23 ticks a step)
 	//
-	for (ticks = 0; ticks < 300 && !sent(C_GET_VBW_SUB, sizeof(C_GET_VBW_SUB)); ticks++)
+	for (ticks = 0; ticks < 300 && !sent(C_GET_CT_SUB, sizeof(C_GET_CT_SUB)); ticks++)
 		tick_n(1, &t);
 	CHECK(sent(C_GET_REF_MAIN, sizeof(C_GET_REF_MAIN)));
 	CHECK(sent(C_GET_REF_SUB, sizeof(C_GET_REF_SUB)));
 	CHECK(sent(C_GET_VBW_MAIN, sizeof(C_GET_VBW_MAIN)));
 	CHECK(sent(C_GET_VBW_SUB, sizeof(C_GET_VBW_SUB)));
+	CHECK(sent(C_GET_CT_MAIN, sizeof(C_GET_CT_MAIN)));
+	CHECK(sent(C_GET_CT_SUB, sizeof(C_GET_CT_SUB)));
+	feed(C_CT_SUB_IN, sizeof(C_CT_SUB_IN));
+	CHECK(G_RIG.st.rx[1].scope.center_type.valid && G_RIG.st.rx[1].scope.center_type.value == 2);
 	CHECK(ticks < 140);
 
 	//
