@@ -675,7 +675,7 @@ static void test_set_order(void)
 	// The first frames once the rig is known: VFO Main/Sub Band (addition 8, its first
 	// read queued last), then the scope switched on, each set read back next (addition 13)
 	G.n = 0;
-	for (ticks = 0; ticks < 100 && G.n < 4; ticks++)
+	for (ticks = 0; ticks < 100 && G.n < 6; ticks++)
 		tick_n(1, &t);
 	CHECK(sent_at(C_SCOPE_ON, sizeof(C_SCOPE_ON)) == 1);
 	CHECK(sent_at(C_ON_ASK, sizeof(C_ON_ASK)) == 2);
@@ -685,7 +685,7 @@ static void test_set_order(void)
 	G.n = 0;
 	CHECK(rig_set_value(&G_RIG, "Scope Hold", 0, 1) == 0);
 	CHECK(rig_set_value(&G_RIG, "Scope Speed", 0, 2) == 0);
-	for (ticks = 0; ticks < 100 && G.n < 4; ticks++)
+	for (ticks = 0; ticks < 100 && G.n < 6; ticks++)
 		tick_n(1, &t);
 	CHECK(sent_at(C_HOLD_ON, sizeof(C_HOLD_ON)) == 0);
 	CHECK(sent_at(C_HOLD_ASK, sizeof(C_HOLD_ASK)) == 1);
@@ -817,7 +817,7 @@ static void test_cw_settings(void)
 	CHECK(rig_set_value(&G_RIG, "CW Pitch", 0, 250) == RIG_ERR_RANGE);
 	CHECK(rig_set_value(&G_RIG, "Key Speed", 0, 20) == 0);
 	CHECK(rig_set_value(&G_RIG, "Key Speed", 0, 60) == RIG_ERR_RANGE);
-	for (ticks = 0; ticks < 100 && G.n < 4; ticks++)
+	for (ticks = 0; ticks < 100 && G.n < 6; ticks++)
 		tick_n(1, &t);
 	CHECK(sent(C_PITCH_600, sizeof(C_PITCH_600)));
 	CHECK(sent(C_WPM_20, sizeof(C_WPM_20)));
@@ -851,7 +851,7 @@ static void test_rx_mode(void)
 	G.n = 0;
 	CHECK(rig_set_mode(&G_RIG, 1, 3, 0, 1) == 0);
 	CHECK(rig_set_mode(&G_RIG, 0, 1, 0, 2) == 0);
-	for (ticks = 0; ticks < 100 && G.n < 4; ticks++)
+	for (ticks = 0; ticks < 100 && G.n < 6; ticks++)
 		tick_n(1, &t);
 	CHECK(sent(C_SUB_CW, sizeof(C_SUB_CW)));
 	CHECK(sent(C_MAIN_USB, sizeof(C_MAIN_USB)));
@@ -1273,6 +1273,8 @@ static void test_tone(void)
 	static const uint8_t C_FREQ_MAIN[] = { 0xfe, 0xfe, 0xe1, 0x98, 0x29, 0x00, 0x1b, 0x00, 0x00, 0x08, 0x85, 0xfd };
 	static const uint8_t C_SET_FREQ_SUB[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x29, 0x01, 0x1b, 0x00, 0x00, 0x25, 0x41, 0xfd };
 	static const uint8_t C_SET_TONE_MAIN[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x29, 0x00, 0x16, 0x42, 0x01, 0xfd };
+	static const uint8_t C_TSQLF_SUB[] = { 0xfe, 0xfe, 0xe1, 0x98, 0x29, 0x01, 0x1b, 0x01, 0x00, 0x10, 0x00, 0xfd };
+	static const uint8_t C_SET_TSQLF_MAIN[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x29, 0x00, 0x1b, 0x01, 0x00, 0x06, 0x70, 0xfd };
 	const struct radio_state *st = &G_RIG.st;
 	int64_t t = 0;
 	int ticks;
@@ -1296,16 +1298,21 @@ static void test_tone(void)
 	CHECK(!st->rx[0].tsql.valid);
 	feed(C_FREQ_MAIN, sizeof(C_FREQ_MAIN));
 	CHECK(st->rx[0].tone_freq.valid && st->rx[0].tone_freq.value == 885);
+	feed(C_TSQLF_SUB, sizeof(C_TSQLF_SUB));
+	CHECK(st->rx[1].tsql_freq.valid && st->rx[1].tsql_freq.value == 1000);
+	CHECK(!st->rx[1].tone_freq.valid);
 
 	G.n = 0;
 	CHECK(rig_set_value(&G_RIG, "Tone Frequency", 1, 2541) == 0);
 	CHECK(rig_set_value(&G_RIG, "Tone Frequency", 1, 669) == RIG_ERR_RANGE);
 	CHECK(rig_set_value(&G_RIG, "Tone Frequency", 1, 2542) == RIG_ERR_RANGE);
 	CHECK(rig_set_value(&G_RIG, "Repeater Tone", 0, 1) == 0);
-	for (ticks = 0; ticks < 100 && G.n < 4; ticks++)
+	CHECK(rig_set_value(&G_RIG, "TSQL Frequency", 0, 670) == 0);
+	for (ticks = 0; ticks < 100 && G.n < 6; ticks++)
 		tick_n(1, &t);
 	CHECK(sent(C_SET_FREQ_SUB, sizeof(C_SET_FREQ_SUB)));
 	CHECK(sent(C_SET_TONE_MAIN, sizeof(C_SET_TONE_MAIN)));
+	CHECK(sent(C_SET_TSQLF_MAIN, sizeof(C_SET_TSQLF_MAIN)));
 }
 
 int main(void)

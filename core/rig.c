@@ -57,7 +57,7 @@ enum kind {
 	K_MEM_CH,		// addition 18: Memory Mode, the channel as two BCD bytes
 	K_ACTION,		// addition 19: a set without data, never read back (Memory Write / to VFO / Clear)
 	K_SCOPE_FIXED,		// addition 20: Scope Fixed Edge Freq: range, edge, low, high
-	K_TONE,			// addition 22: Tone Frequency, BCD 100 / 10 Hz, 1 / 0.1 Hz after a 00 byte
+	K_TONE,			// addition 22: Tone / TSQL Frequency, BCD 100 / 10 Hz, 1 / 0.1 Hz after a 00 byte
 	K_IGNORE
 };
 
@@ -154,6 +154,7 @@ static const struct kind_entry C_KINDS[] = {
 	{ "Repeater Tone", K_BCD1, F(tone), R(tone) },		/* addition 22 */
 	{ "Repeater TSQL", K_BCD1, F(tsql), R(tsql) },		/* addition 22 */
 	{ "Tone Frequency", K_TONE, F(tone_freq), R(tone_freq) },	/* addition 22 */
+	{ "TSQL Frequency", K_TONE, F(tsql_freq), R(tsql_freq) },	/* addition 23 */
 	{ "Compressor Level", K_BCD2, F(comp_level), 0 },
 	{ "SSB TX Bandwidth", K_BCD1, F(ssb_tx_bw), 0 },
 	{ "XFC Status", K_BCD1, F(xfc), 0 },
@@ -729,7 +730,8 @@ static void have_rig_id(struct rig *r, int model)
 			"XFC Status", "RIT Frequency", "RIT Status", "RIT TX Status",
 			"Monitor Gain", "Vox Gain", "Anti-Vox Gain",	/* addition 17 */
 			"Scope During TX",				/* addition 20 */
-			"Repeater Tone", "Repeater TSQL", "Tone Frequency"	/* addition 22 */
+			"Repeater Tone", "Repeater TSQL", "Tone Frequency",	/* addition 22 */
+			"TSQL Frequency"					/* addition 23 */
 		};
 		size_t k;
 

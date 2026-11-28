@@ -136,6 +136,7 @@ struct radio_rx {
 	struct radio_value tone;	/* Repeater Tone: 1 on (addition 22) */
 	struct radio_value tsql;	/* Repeater TSQL: 1 on (addition 22) */
 	struct radio_value tone_freq;	/* Tone Frequency: tenths of a Hz, 885 = 88.5 Hz (addition 22) */
+	struct radio_value tsql_freq;	/* TSQL Frequency: tenths of a Hz (addition 23) */
 };
 
 //
@@ -249,6 +250,7 @@ struct radio_state {
 	struct radio_value tone;
 	struct radio_value tsql;
 	struct radio_value tone_freq;
+	struct radio_value tsql_freq;
 	struct radio_value comp_level;	/* Compressor Level: 0-255 */
 	struct radio_value ssb_tx_bw;	/* SSB TX Bandwidth: 0 wide, 1 mid, 2 narrow */
 	struct radio_value xfc;
