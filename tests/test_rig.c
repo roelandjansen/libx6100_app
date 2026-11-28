@@ -937,6 +937,72 @@ static void test_vox_levels(void)
 	CHECK(sent(C_SET_ANTI, sizeof(C_SET_ANTI)));
 }
 
+//
+// Addition 18: memory channels read, parsed with MemFormat and selected (IC-7610)
+//
+
+static void test_memories(void)
+{
+	static const uint8_t C_ID_7610[] = { 0xfe, 0xfe, 0xe1, 0x98, 0x19, 0x00, 0x98, 0xfd };
+	static const uint8_t C_READ_5[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x1a, 0x00, 0x00, 0x05, 0xfd };
+	static const uint8_t C_MEM_5[] = {
+		0xfe, 0xfe, 0xe1, 0x98, 0x1a, 0x00, 0x00, 0x05,
+		0x00,					/* scan */
+		0x00, 0x40, 0x07, 0x07, 0x00,		/* 7.074000 MHz */
+		0x01, 0x02, 0x10,			/* USB, FIL2, data 1 / tone off */
+		0x00, 0x08, 0x85, 0x00, 0x08, 0x85,	/* tone, TSQL 88.5 */
+		'F', 'T', '8', ' ', '4', '0', 'M', ' ', ' ', ' ',
+		0xfd
+	};
+	static const uint8_t C_MEM_6_EMPTY[] = { 0xfe, 0xfe, 0xe1, 0x98, 0x1a, 0x00, 0x00, 0x06, 0xff, 0xfd };
+	static const uint8_t C_SELECT_5[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x08, 0x00, 0x05, 0xfd };
+	static const uint8_t C_MODE_IN[] = { 0xfe, 0xfe, 0xe1, 0x98, 0x08, 0x00, 0x05, 0xfd };
+	struct radio_memory m;
+	int64_t t = 0;
+	int ticks;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_7610, sizeof(C_ID_7610));
+	CHECK(G_RIG.have_caps);
+
+	// The rig file: 101 channels from 1, nine fields, the name 10 characters at 18
+	CHECK(G_RIG.def.memories == 101 && G_RIG.def.mem_start == 1);
+	CHECK(G_RIG.def.n_memfmt == 9);
+	CHECK(G_RIG.def.memfmt[8].spec == 'z' && G_RIG.def.memfmt[8].pos == 18 && G_RIG.def.memfmt[8].len == 10);
+
+	// Read: the channel goes with the get; out of range refused
+	G.n = 0;
+	CHECK(rig_read_memory(&G_RIG, 5) == 0);
+	CHECK(rig_read_memory(&G_RIG, 0) == RIG_ERR_RANGE);
+	CHECK(rig_read_memory(&G_RIG, 102) == RIG_ERR_RANGE);
+	for (ticks = 0; ticks < 600 && !sent(C_READ_5, sizeof(C_READ_5)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_READ_5, sizeof(C_READ_5)));
+
+	// The answer, field by field; an empty channel
+	CHECK(!rig_get_memory(&G_RIG, 5, &m));
+	feed(C_MEM_5, sizeof(C_MEM_5));
+	CHECK(rig_get_memory(&G_RIG, 5, &m));
+	CHECK(m.valid && !m.empty && m.channel == 5);
+	CHECK(m.freq_hz == 7074000);
+	CHECK(m.mode_reg == 1 && m.filter == 2 && m.data == 1);
+	CHECK(strcmp(m.name, "FT8 40M") == 0);
+	feed(C_MEM_6_EMPTY, sizeof(C_MEM_6_EMPTY));
+	CHECK(rig_get_memory(&G_RIG, 6, &m) && m.empty && m.channel == 6);
+
+	// Select: Memory Mode with the channel; the rig's answer is the selected channel
+	G.n = 0;
+	CHECK(rig_select_memory(&G_RIG, 5) == 0);
+	CHECK(rig_select_memory(&G_RIG, 102) == RIG_ERR_RANGE);
+	for (ticks = 0; ticks < 100 && G.n < 1; ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_SELECT_5, sizeof(C_SELECT_5)));
+	feed(C_MODE_IN, sizeof(C_MODE_IN));
+	CHECK(G_RIG.st.mem_channel.valid && G_RIG.st.mem_channel.value == 5);
+}
+
 static void test_controls(void)
 {
 	static const uint8_t C_F7076[] = { 0xfe, 0xfe, 0x61, 0xe1, 0x25, 0x00, 0x00, 0x60, 0x07, 0x07, 0x00, 0xfd };
@@ -1079,6 +1145,7 @@ int main(void)
 	test_rx_mode();
 	test_cw_voice();
 	test_vox_levels();
+	test_memories();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_rig: %d failure(s)\n", G_FAILS);

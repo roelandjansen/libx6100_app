@@ -135,6 +135,24 @@ struct radio_rx {
 	struct radio_value sql_open;	/* Various Squelch: 1 the squelch is open */
 };
 
+//
+// One memory channel as read from the rig (addition 18): Memory Contents parsed
+// with the rig file's MemFormat
+//
+
+#define RADIO_MEM_NAME_LEN	11	/* 10 characters */
+
+struct radio_memory {
+	bool valid;		/* read from the rig */
+	bool empty;		/* the channel holds nothing */
+	int channel;
+	uint64_t freq_hz;
+	int mode_reg;
+	int filter;
+	int data;
+	char name[RADIO_MEM_NAME_LEN];
+};
+
 struct radio_state {
 
 	//
@@ -226,6 +244,7 @@ struct radio_state {
 	//
 	struct radio_value vox_gain;	/* Vox Gain: 0-255 */
 	struct radio_value anti_vox;	/* Anti-Vox Gain: 0-255 */
+	struct radio_value mem_channel;	/* Memory Mode: the selected memory channel (addition 18) */
 
 	uint32_t frames_decoded;
 	uint32_t frames_unmatched;

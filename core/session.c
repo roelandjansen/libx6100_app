@@ -120,6 +120,8 @@ struct session {
 	struct session_info info;
 	struct radio_state state;
 	struct radio_scope_row rows[RADIO_MAX_RX];
+	struct radio_memory mem[RIG_MAX_MEMORIES];	/* addition 18: as the rig last read them */
+	uint32_t mem_seq;
 
 	//
 	// Control queue (under lock) and client-side settings
@@ -445,6 +447,10 @@ static void rig_changed(void *ctx, uint32_t groups)
 	if (groups & RADIO_CHG_SCOPE) {
 		for (i = 0; i < RADIO_MAX_RX; i++)
 			s->rows[i] = s->rig.row[i];
+	}
+	if (s->rig.mem_seq != s->mem_seq) {
+		memcpy(s->mem, s->rig.mem, sizeof(s->mem));
+		s->mem_seq = s->rig.mem_seq;
 	}
 	pthread_mutex_unlock(&s->lock);
 
@@ -1001,6 +1007,9 @@ static void flush_ctl(struct session *s)
 				break;
 			case SESSION_CTL_CW:
 				rc = c->a != 0 ? rig_stop_cw(&s->rig) : rig_send_cw(&s->rig, c->name);
+				break;
+			case SESSION_CTL_MEM:
+				rc = c->b != 0 ? rig_select_memory(&s->rig, c->a) : rig_read_memory(&s->rig, c->a);
 				break;
 			case SESSION_CTL_VALUE:
 				rc = rig_set_value(&s->rig, c->name, c->vfo, c->a);
@@ -1764,4 +1773,59 @@ int session_stop_cw(struct session *s)
 	c.op = SESSION_CTL_CW;
 	c.a = 1;
 	return ctl_push(s, &c);
+}
+
+//
+// Memory channels (addition 18)
+//
+
+static int mem_ctl(struct session *s, int channel, int select)
+{
+	struct ctl_cmd c;
+
+	memset(&c, 0, sizeof(c));
+	c.op = SESSION_CTL_MEM;
+	c.a = channel;
+	c.b = select;
+	return ctl_push(s, &c);
+}
+
+int session_read_memory(struct session *s, int channel)
+{
+	return mem_ctl(s, channel, 0);
+}
+
+int session_select_memory(struct session *s, int channel)
+{
+	return mem_ctl(s, channel, 1);
+}
+
+bool session_get_memory(struct session *s, int channel, struct radio_memory *out)
+{
+	const struct rig_def *def = session_rig_def(s);
+	bool ok = false;
+	int idx;
+
+	if (def == NULL)
+		return false;
+	idx = channel - def->mem_start;
+	if (idx < 0 || idx >= RIG_MAX_MEMORIES)
+		return false;
+	pthread_mutex_lock(&s->lock);
+	if (s->mem[idx].valid) {
+		*out = s->mem[idx];
+		ok = true;
+	}
+	pthread_mutex_unlock(&s->lock);
+	return ok;
+}
+
+uint32_t session_memory_seq(struct session *s)
+{
+	uint32_t seq;
+
+	pthread_mutex_lock(&s->lock);
+	seq = s->mem_seq;
+	pthread_mutex_unlock(&s->lock);
+	return seq;
 }

@@ -147,6 +147,35 @@ static void grow(size_t *n, int idx)
 		*n = (size_t)idx + 1;
 }
 
+// MemFormat (addition 18): "%1.2b %3.1c %4.5f ...", each %pos.len and a letter
+static void parse_memfmt(struct rig_def *r, const char *v)
+{
+	const char *p = v;
+
+	r->n_memfmt = 0;
+	while ((p = strchr(p, '%')) != NULL && r->n_memfmt < RIG_MAX_MEMFIELDS) {
+		char *end;
+		const long pos = strtol(p + 1, &end, 10);
+		long len;
+
+		if (end == p + 1 || *end != '.') {
+			p++;
+			continue;
+		}
+		p = end + 1;
+		len = strtol(p, &end, 10);
+		if (end == p || *end == '\0' || pos < 1 || len < 1) {
+			p = end;
+			continue;
+		}
+		r->memfmt[r->n_memfmt].pos = (int)pos;
+		r->memfmt[r->n_memfmt].len = (int)len;
+		r->memfmt[r->n_memfmt].spec = *end;
+		r->n_memfmt++;
+		p = end + 1;
+	}
+}
+
 static void rig_key(struct rig_def *r, const char *key, const char *val)
 {
 	const char *f;
@@ -174,6 +203,14 @@ static void rig_key(struct rig_def *r, const char *key, const char *val)
 		r->has_transmit = to_bool(val);
 	else if (strcmp(key, "HasFDComms") == 0)
 		r->has_fd_comms = to_bool(val);
+	else if (strcmp(key, "Memories") == 0)
+		r->memories = to_int(val);
+	else if (strcmp(key, "MemStart") == 0)
+		r->mem_start = to_int(val);
+	else if (strcmp(key, "MemGroups") == 0)
+		r->mem_groups = to_int(val);
+	else if (strcmp(key, "MemFormat") == 0)
+		parse_memfmt(r, val);
 	else if (strcmp(key, "HasCommand29") == 0)
 		r->has_command29 = to_bool(val);
 	else if ((i = array_key(key, "Commands", &f)) >= 0 && i < RIG_MAX_CMDS) {

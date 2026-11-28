@@ -241,7 +241,8 @@ enum session_ctl_op {
 	SESSION_CTL_CAPTURE_LOST,
 	SESSION_CTL_RX_FREQ,
 	SESSION_CTL_RX_TUNE,
-	SESSION_CTL_CW		/* addition 16: name = up to 30 characters, a = 1 stop */
+	SESSION_CTL_CW,		/* addition 16: name = up to 30 characters, a = 1 stop */
+	SESSION_CTL_MEM		/* addition 18: a = channel, b = 0 read, 1 select */
 };
 
 int session_set_freq(struct session *s, uint8_t vfo, uint64_t hz);
@@ -284,6 +285,14 @@ int session_send_cmd(struct session *s, const char *type);	/* a rig file command
 // stop drops what has not gone out and stops the rig sending
 int session_send_cw(struct session *s, const char *text);
 int session_stop_cw(struct session *s);
+
+// Memory channels (addition 18): read one from the rig (the answer lands in the table),
+// select one (the rig goes to it: Memory Write / Memory to VFO / Memory Clear act on
+// it), the last read of one. The rig file gives the range: rig def mem_start, memories
+int session_read_memory(struct session *s, int channel);
+int session_select_memory(struct session *s, int channel);
+bool session_get_memory(struct session *s, int channel, struct radio_memory *out);
+uint32_t session_memory_seq(struct session *s);	/* changes when a channel was read */
 void tx_set_ptt_timeout(struct session *s, int enabled, int seconds);
 
 //

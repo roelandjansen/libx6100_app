@@ -26,6 +26,7 @@
 #define RIG_CONTROLLER_ADDR	0xe1
 #define RIG_QUEUE_MAX		256
 #define RIG_VAL_MAX		32	/* value bytes of a queued item: CW text, 30 characters (addition 16) */
+#define RIG_MAX_MEMORIES	128	/* memory channels kept (addition 18) */
 #define RIG_PRIO_COUNT		24
 
 enum rig_prio {
@@ -47,6 +48,7 @@ struct rig_item {
 	bool has_value;
 	int value;		// for the min/max range check (int-like values only)
 	bool range_check;
+	bool arg;		// addition 18: val goes with a get (Memory Contents: the channel)
 	uint8_t vlen;		// encoded value bytes appended after the command
 	uint8_t val[RIG_VAL_MAX];
 };
@@ -110,6 +112,12 @@ struct rig {
 	struct radio_state st;
 	struct radio_scope_row row[RADIO_MAX_RX];
 	uint32_t row_seq;
+
+	//
+	// Memory channels read (addition 18), by channel - MemStart
+	//
+	struct radio_memory mem[RIG_MAX_MEMORIES];
+	uint32_t mem_seq;
 };
 
 //
@@ -154,6 +162,12 @@ int rig_set_span(struct rig *r, uint8_t receiver, uint32_t half_span_hz);
 // characters the rig keys, the rest dropped) and stopping it (also drops what waits)
 int rig_send_cw(struct rig *r, const char *text);
 int rig_stop_cw(struct rig *r);
+
+// Memory channels (addition 18): read one (Memory Contents, answered into the table),
+// select one (Memory Mode: the rig goes to that channel), the last read of one
+int rig_read_memory(struct rig *r, int channel);
+int rig_select_memory(struct rig *r, int channel);
+bool rig_get_memory(const struct rig *r, int channel, struct radio_memory *out);
 int rig_get(struct rig *r, const char *type, uint8_t receiver);
 uint64_t rig_round_frequency(uint64_t freq, int steps, uint32_t step_hz);
 

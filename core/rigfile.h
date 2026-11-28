@@ -16,6 +16,7 @@
 #define RIG_NAME_LEN		48
 #define RIG_CMD_BYTES		8
 #define RIG_MAX_CMDS		256
+#define RIG_MAX_MEMFIELDS	32
 #define RIG_MAX_PERIODIC	96
 #define RIG_MAX_MODES		32
 #define RIG_MAX_FILTERS		16
@@ -57,6 +58,12 @@ struct rig_filter {
 	int num;
 	int modes;
 	char name[RIG_NAME_LEN];
+};
+
+struct rig_memfield {
+	char spec;		/* wfview's letter: b channel, f frequency, g mode, z name, ... */
+	int pos;
+	int len;
 };
 
 struct rig_span {
@@ -107,6 +114,16 @@ struct rig_def {
 	bool has_transmit;
 	bool has_fd_comms;
 	bool has_command29;
+
+	//
+	// Memories (addition 18): channels MemStart .. MemStart + Memories - 1, and the
+	// layout of a Memory Contents answer (MemFormat: %pos.len spec, pos 1-based)
+	//
+	int memories;
+	int mem_start;
+	int mem_groups;
+	size_t n_memfmt;
+	struct rig_memfield memfmt[RIG_MAX_MEMFIELDS];
 
 	//
 	// Arrays

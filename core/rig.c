@@ -53,6 +53,8 @@ enum kind {
 	K_RIT,			// addition 13: RIT Frequency, BCD 10 / 1 Hz, 1000 / 100 Hz, sign
 	K_SET_BCD1,		// addition 16: a set-only value, one BCD byte (Voice TX Memory)
 	K_SEND_CW,		// addition 16: Send CW (ASCII text, FF stops)
+	K_MEM_CONTENTS,		// addition 18: Memory Contents, parsed with MemFormat
+	K_MEM_CH,		// addition 18: Memory Mode, the channel as two BCD bytes
 	K_IGNORE
 };
 
@@ -157,6 +159,10 @@ static const struct kind_entry C_KINDS[] = {
 	// libx6100_app rig file entry: 28 00, 0 stop, 1-8 play T1-T8)
 	{ "Send CW", K_SEND_CW, 0, 0 },
 	{ "Voice TX Memory", K_SET_BCD1, 0, 0 },
+
+	// Addition 18 (2026-11-28): memory channels
+	{ "Memory Contents", K_MEM_CONTENTS, 0, 0 },
+	{ "Memory Mode", K_MEM_CH, F(mem_channel), 0 },
 
 	{ "Scope Wave Data", K_SCOPE_WAVE, 0, 0 },
 	{ "Scope Mode", K_SCOPE_MODE, 0, 0 },
@@ -464,6 +470,7 @@ static void add_named(struct rig *r, enum rig_prio prio, const char *type, bool 
 	it.has_value = has_value;
 	it.value = value;
 	it.range_check = has_value;
+	it.arg = false;
 	it.vlen = 0;
 	if (has_value) {
 		it.val[0] = bcd_encode_char(value);
@@ -527,6 +534,12 @@ static void send_item(struct rig *r, const struct rig_item *it)
 		break;
 	}
 
+	// Addition 18: a get with an argument (Memory Contents: the channel)
+	if (it->arg && !it->has_value) {
+		memcpy(f + n, it->val, it->vlen);
+		n += it->vlen;
+	}
+
 	if (it->has_value) {
 		struct rig_item get;
 
@@ -544,6 +557,7 @@ static void send_item(struct rig *r, const struct rig_item *it)
 			get.has_value = false;
 			get.value = 0;
 			get.range_check = false;
+			get.arg = false;
 			get.vlen = 0;
 			slot_remove_equal(&r->q[RIG_PRIO_IMMEDIATE], &get);
 			slot_insert(&r->q[RIG_PRIO_IMMEDIATE], &get, true);
@@ -857,6 +871,72 @@ static struct radio_value *scope_other(struct rig *r, int cmd, uint8_t rx)
 // parseCommand: payload after FE FE to from, FD removed
 //
 
+// Memory Contents (addition 18): the data after 1A 00, laid out by the rig file's
+// MemFormat (wfview icomCommander::parseMemory; pos is 1-based in that data). An
+// FF after the channel number is an empty channel. Into the table, by channel
+static bool parse_memory(struct rig *r, const uint8_t *d, size_t dl)
+{
+	struct radio_memory m;
+	int idx;
+
+	if (dl < 2)
+		return false;
+	memset(&m, 0, sizeof(m));
+	m.channel = bcd_uint(d[0], d[1]);
+	for (size_t f = 0; f < r->def.n_memfmt; f++) {
+		const struct rig_memfield *mf = &r->def.memfmt[f];
+		const size_t i = (size_t)mf->pos - 1;
+
+		if (mf->spec == 'b' && i + (size_t)mf->len <= dl)
+			m.channel = mf->len == 1 ? bcd1(d[i]) : bcd_uint(d[i], d[i + 1]);
+	}
+	idx = m.channel - r->def.mem_start;
+	if (idx < 0 || idx >= RIG_MAX_MEMORIES)
+		return false;
+	m.valid = true;
+	m.empty = dl <= 2 || d[2] == 0xff;
+	for (size_t f = 0; f < r->def.n_memfmt && !m.empty; f++) {
+		const struct rig_memfield *mf = &r->def.memfmt[f];
+		const size_t i = (size_t)mf->pos - 1;
+		const size_t len = (size_t)mf->len;
+
+		if (i + len > dl)
+			break;		/* a short answer: what came */
+		switch (mf->spec) {
+		case 'f':
+			m.freq_hz = bcd_freq(d + i, len);
+			break;
+		case 'g':
+			m.mode_reg = bcd1(d[i]);
+			break;
+		case 'h':
+			m.filter = bcd1(d[i]);
+			break;
+		case 'i':
+			m.data = bcd1(d[i]);
+			break;
+		case 'k':
+			m.data = (d[i] >> 4) & 0x0f;
+			break;
+		case 'z': {
+			size_t n = len < RADIO_MEM_NAME_LEN - 1 ? len : RADIO_MEM_NAME_LEN - 1;
+
+			for (size_t k = 0; k < n; k++)
+				m.name[k] = d[i + k] >= 0x20 && d[i + k] < 0x7f ? (char)d[i + k] : ' ';
+			while (n > 0 && m.name[n - 1] == ' ')
+				n--;
+			m.name[n] = '\0';
+			break;
+		}
+		default:
+			break;
+		}
+	}
+	r->mem[idx] = m;
+	r->mem_seq++;
+	return true;
+}
+
 static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8_t from, int64_t now_ms)
 {
 	const struct kind_entry *ke = NULL;
@@ -1115,6 +1195,15 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 		return RADIO_CHG_FLAGS;
 	}
 
+	case K_MEM_CONTENTS:
+		return parse_memory(r, d, dl) ? RADIO_CHG_FLAGS : 0;
+
+	case K_MEM_CH:
+		if (dl < 2)
+			return 0;
+		set_value(r, ke->field, bcd_uint(d[0], d[1]));
+		return RADIO_CHG_FLAGS;
+
 	case K_SCOPE_WAVE: {
 		struct radio_scope_row *row;
 
@@ -1315,6 +1404,9 @@ void rig_init(struct rig *r, const char *rig_dir, uint32_t baudrate, int poll_ms
 	it.recurring = true;
 	it.has_value = false;
 	it.value = 0;
+	it.range_check = false;
+	it.arg = false;
+	it.vlen = 0;
 	rig_queue_add(r, RIG_PRIO_HIGH, &it, true);
 }
 
@@ -1432,6 +1524,7 @@ static int queue_set(struct rig *r, int cmd, uint8_t receiver, const uint8_t *va
 	it.has_value = true;
 	it.value = value;
 	it.range_check = range_check;
+	it.arg = false;
 	it.vlen = vlen;
 	memcpy(it.val, val, vlen);
 	rig_queue_add(r, RIG_PRIO_IMMEDIATE, &it, true);
@@ -1725,6 +1818,12 @@ int rig_set_value(struct rig *r, const char *type, uint8_t receiver, int value)
 	case K_RAW1:
 		val[n++] = (uint8_t)value;
 		break;
+	case K_MEM_CH:
+		// Addition 18: a memory channel, two BCD bytes (5 -> 00 05), in the rig file's range
+		if (value < r->def.cmds[cmd].min || value > r->def.cmds[cmd].max)
+			return RIG_ERR_RANGE;
+		n = bcd_encode_int(value, val);
+		break;
 	case K_SET_BCD1:
 		// Addition 16: one BCD byte in the rig file's range (Voice TX Memory 0-8)
 		if (value < 0 || value > 99)
@@ -1866,6 +1965,7 @@ int rig_send_cw(struct rig *r, const char *text)
 	it.has_value = true;
 	it.value = 0;
 	it.range_check = false;
+	it.arg = false;
 	it.vlen = n;
 	rig_queue_add(r, RIG_PRIO_IMMEDIATE, &it, false);
 	return 0;
@@ -1880,6 +1980,52 @@ int rig_stop_cw(struct rig *r)
 		return RIG_ERR_NO_CAPS;
 	// Unique: the text still waiting goes too
 	return queue_set(r, cmd, 0, &stop, 1, false, 0);
+}
+
+//
+// Memory channels (addition 18)
+//
+
+int rig_read_memory(struct rig *r, int channel)
+{
+	const int cmd = rig_cmd_index(r, "Memory Contents");
+	struct rig_item it;
+
+	if (!r->have_caps)
+		return RIG_ERR_NO_CAPS;
+	if (cmd < 0 || !r->def.cmds[cmd].get || r->def.n_memfmt == 0)
+		return RIG_ERR_UNSUPPORTED;
+	if (channel < r->def.mem_start || channel >= r->def.mem_start + r->def.memories ||
+			channel - r->def.mem_start >= RIG_MAX_MEMORIES)
+		return RIG_ERR_RANGE;
+
+	// A get with the channel as its argument (1A 00 00 05); not unique, so the reads of
+	// several channels all go out
+	it.cmd = cmd;
+	it.receiver = 0;
+	it.recurring = false;
+	it.has_value = false;
+	it.value = channel;
+	it.range_check = false;
+	it.arg = true;
+	it.vlen = bcd_encode_int(channel, it.val);
+	rig_queue_add(r, RIG_PRIO_IMMEDIATE, &it, false);
+	return 0;
+}
+
+int rig_select_memory(struct rig *r, int channel)
+{
+	return rig_set_value(r, "Memory Mode", 0, channel);
+}
+
+bool rig_get_memory(const struct rig *r, int channel, struct radio_memory *out)
+{
+	const int idx = channel - r->def.mem_start;
+
+	if (idx < 0 || idx >= RIG_MAX_MEMORIES || !r->mem[idx].valid)
+		return false;
+	*out = r->mem[idx];
+	return true;
 }
 
 //
@@ -1901,6 +2047,7 @@ int rig_get(struct rig *r, const char *type, uint8_t receiver)
 	it.has_value = false;
 	it.value = 0;
 	it.range_check = false;
+	it.arg = false;
 	it.vlen = 0;
 	rig_queue_add(r, RIG_PRIO_IMMEDIATE, &it, true);
 	return 0;
@@ -1926,6 +2073,7 @@ static int ptt_item(struct rig *r, bool on, struct rig_item *it)
 	it->has_value = true;
 	it->value = on ? 1 : 0;
 	it->range_check = false;
+	it->arg = false;
 	it->vlen = 1;
 	it->val[0] = on ? 1 : 0;
 	return 0;
