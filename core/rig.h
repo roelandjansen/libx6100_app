@@ -168,6 +168,10 @@ int rig_stop_cw(struct rig *r);
 int rig_read_memory(struct rig *r, int channel);
 int rig_select_memory(struct rig *r, int channel);
 bool rig_get_memory(const struct rig *r, int channel, struct radio_memory *out);
+
+// Addition 19: select the channel, then Memory Write (the selected receiver's VFO into
+// it), Memory to VFO or Memory Clear, in that order through the queue
+int rig_memory_action(struct rig *r, int channel, const char *action);
 int rig_get(struct rig *r, const char *type, uint8_t receiver);
 uint64_t rig_round_frequency(uint64_t freq, int steps, uint32_t step_hz);
 

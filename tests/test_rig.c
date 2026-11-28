@@ -1003,6 +1003,49 @@ static void test_memories(void)
 	CHECK(G_RIG.st.mem_channel.valid && G_RIG.st.mem_channel.value == 5);
 }
 
+//
+// Addition 19: Memory Write / to VFO / Clear after the select, in order, once (IC-7610)
+//
+
+static void test_memory_actions(void)
+{
+	static const uint8_t C_ID_7610[] = { 0xfe, 0xfe, 0xe1, 0x98, 0x19, 0x00, 0x98, 0xfd };
+	static const uint8_t C_SELECT_5[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x08, 0x00, 0x05, 0xfd };
+	static const uint8_t C_WRITE[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x09, 0xfd };
+	static const uint8_t C_SELECT_3[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x08, 0x00, 0x03, 0xfd };
+	static const uint8_t C_TO_VFO[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x0a, 0xfd };
+	static const uint8_t C_CLEAR[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x0b, 0xfd };
+	int64_t t = 0;
+	int ticks;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_7610, sizeof(C_ID_7610));
+	CHECK(G_RIG.have_caps);
+
+	// Write: 08 00 05, then 09, once (no read-back of a write)
+	G.n = 0;
+	CHECK(rig_memory_action(&G_RIG, 5, "Memory Write") == 0);
+	for (ticks = 0; ticks < 300; ticks++)
+		tick_n(1, &t);
+	CHECK(sent_at(C_SELECT_5, sizeof(C_SELECT_5)) >= 0);
+	CHECK(sent_at(C_WRITE, sizeof(C_WRITE)) > sent_at(C_SELECT_5, sizeof(C_SELECT_5)));
+	CHECK(count_sent(C_WRITE, sizeof(C_WRITE)) == 1);
+
+	// To VFO and Clear the same way; not a memory action, or out of range: refused
+	G.n = 0;
+	CHECK(rig_memory_action(&G_RIG, 3, "Memory to VFO") == 0);
+	CHECK(rig_memory_action(&G_RIG, 3, "Memory Clear") == 0);
+	CHECK(rig_memory_action(&G_RIG, 3, "AF Gain") == RIG_ERR_UNSUPPORTED);
+	CHECK(rig_memory_action(&G_RIG, 102, "Memory Clear") == RIG_ERR_RANGE);
+	for (ticks = 0; ticks < 300; ticks++)
+		tick_n(1, &t);
+	CHECK(sent_at(C_TO_VFO, sizeof(C_TO_VFO)) > sent_at(C_SELECT_3, sizeof(C_SELECT_3)));
+	CHECK(sent_at(C_CLEAR, sizeof(C_CLEAR)) > sent_at(C_TO_VFO, sizeof(C_TO_VFO)));
+	CHECK(count_sent(C_TO_VFO, sizeof(C_TO_VFO)) == 1 && count_sent(C_CLEAR, sizeof(C_CLEAR)) == 1);
+}
+
 static void test_controls(void)
 {
 	static const uint8_t C_F7076[] = { 0xfe, 0xfe, 0x61, 0xe1, 0x25, 0x00, 0x00, 0x60, 0x07, 0x07, 0x00, 0xfd };
@@ -1146,6 +1189,7 @@ int main(void)
 	test_cw_voice();
 	test_vox_levels();
 	test_memories();
+	test_memory_actions();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_rig: %d failure(s)\n", G_FAILS);

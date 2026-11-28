@@ -55,6 +55,7 @@ enum kind {
 	K_SEND_CW,		// addition 16: Send CW (ASCII text, FF stops)
 	K_MEM_CONTENTS,		// addition 18: Memory Contents, parsed with MemFormat
 	K_MEM_CH,		// addition 18: Memory Mode, the channel as two BCD bytes
+	K_ACTION,		// addition 19: a set without data, never read back (Memory Write / to VFO / Clear)
 	K_IGNORE
 };
 
@@ -163,6 +164,9 @@ static const struct kind_entry C_KINDS[] = {
 	// Addition 18 (2026-11-28): memory channels
 	{ "Memory Contents", K_MEM_CONTENTS, 0, 0 },
 	{ "Memory Mode", K_MEM_CH, F(mem_channel), 0 },
+	{ "Memory Write", K_ACTION, 0, 0 },		/* addition 19 */
+	{ "Memory to VFO", K_ACTION, 0, 0 },		/* addition 19 */
+	{ "Memory Clear", K_ACTION, 0, 0 },		/* addition 19 */
 
 	{ "Scope Wave Data", K_SCOPE_WAVE, 0, 0 },
 	{ "Scope Mode", K_SCOPE_MODE, 0, 0 },
@@ -550,7 +554,7 @@ static void send_item(struct rig *r, const struct rig_item *it)
 
 		// A set of a gettable command queues a get to read the new value back: next, ahead
 		// of the reads waiting at Immediate (addition 13; it waited for the start-up reads)
-		if (c->get && k != K_SCOPE_RX_OTHER) {
+		if (c->get && k != K_SCOPE_RX_OTHER && k != K_ACTION) {
 			get.cmd = it->cmd;
 			get.receiver = it->receiver;
 			get.recurring = false;
@@ -1304,6 +1308,7 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 		return RADIO_CHG_SCOPE_CFG;
 	}
 
+	case K_ACTION:
 	case K_SET_BCD1:
 	case K_SEND_CW:
 	case K_TRANSCEIVER_ID:
@@ -1506,8 +1511,8 @@ static uint8_t bcd_encode_int(int v, uint8_t *out)
 // Queue a set at Immediate priority, unique (a newer set replaces a pending one)
 //
 
-static int queue_set(struct rig *r, int cmd, uint8_t receiver, const uint8_t *val, uint8_t vlen,
-		bool range_check, int value)
+static int queue_set_u(struct rig *r, int cmd, uint8_t receiver, const uint8_t *val, uint8_t vlen,
+		bool range_check, int value, bool unique)
 {
 	struct rig_item it;
 
@@ -1527,8 +1532,15 @@ static int queue_set(struct rig *r, int cmd, uint8_t receiver, const uint8_t *va
 	it.arg = false;
 	it.vlen = vlen;
 	memcpy(it.val, val, vlen);
-	rig_queue_add(r, RIG_PRIO_IMMEDIATE, &it, true);
+	rig_queue_add(r, RIG_PRIO_IMMEDIATE, &it, unique);
 	return 0;
+}
+
+// A set; a newer one of the same command replaces one still waiting
+static int queue_set(struct rig *r, int cmd, uint8_t receiver, const uint8_t *val, uint8_t vlen,
+		bool range_check, int value)
+{
+	return queue_set_u(r, cmd, receiver, val, vlen, range_check, value, true);
 }
 
 //
@@ -2026,6 +2038,31 @@ bool rig_get_memory(const struct rig *r, int channel, struct radio_memory *out)
 		return false;
 	*out = r->mem[idx];
 	return true;
+}
+
+static const uint8_t C_NO_DATA = 0;
+
+int rig_memory_action(struct rig *r, int channel, const char *action)
+{
+	const int cmd = rig_cmd_index(r, action);
+	const int sel = rig_cmd_index(r, "Memory Mode");
+	uint8_t val[4];
+	uint8_t n;
+	int rc;
+
+	if (!r->have_caps)
+		return RIG_ERR_NO_CAPS;
+	if (cmd < 0 || r->kind[cmd] != K_ACTION || !r->def.cmds[cmd].set || sel < 0)
+		return RIG_ERR_UNSUPPORTED;
+
+	// The select and the action not unique: a later select (another action on another
+	// channel) must not take the place of this one, which would put this action before
+	// its select. Sets at Immediate keep their order (addition 12)
+	n = bcd_encode_int(channel, val);
+	rc = queue_set_u(r, sel, 0, val, n, true, channel, false);
+	if (rc != 0)
+		return rc;
+	return queue_set_u(r, cmd, 0, &C_NO_DATA, 0, false, 0, false);
 }
 
 //

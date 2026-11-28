@@ -242,7 +242,7 @@ enum session_ctl_op {
 	SESSION_CTL_RX_FREQ,
 	SESSION_CTL_RX_TUNE,
 	SESSION_CTL_CW,		/* addition 16: name = up to 30 characters, a = 1 stop */
-	SESSION_CTL_MEM		/* addition 18: a = channel, b = 0 read, 1 select */
+	SESSION_CTL_MEM		/* addition 18: a = channel, b = 0 read, 1 select, 2 write, 3 to VFO, 4 clear (19) */
 };
 
 int session_set_freq(struct session *s, uint8_t vfo, uint64_t hz);
@@ -293,6 +293,12 @@ int session_read_memory(struct session *s, int channel);
 int session_select_memory(struct session *s, int channel);
 bool session_get_memory(struct session *s, int channel, struct radio_memory *out);
 uint32_t session_memory_seq(struct session *s);	/* changes when a channel was read */
+
+// Addition 19: select the channel and write the selected receiver's VFO into it (Memory
+// Write), recall it to the VFO (Memory to VFO) or clear it (Memory Clear), in order
+int session_write_memory(struct session *s, int channel);
+int session_recall_memory(struct session *s, int channel);
+int session_clear_memory(struct session *s, int channel);
 void tx_set_ptt_timeout(struct session *s, int enabled, int seconds);
 
 //

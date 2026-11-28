@@ -967,6 +967,25 @@ static void flush_civq(struct session *s, int64_t now)
 // Run queued controls (network thread)
 //
 
+// Addition 18 / 19: a memory channel operation on the network thread
+static int mem_op(struct rig *r, int channel, int op)
+{
+	switch (op) {
+	case 0:
+		return rig_read_memory(r, channel);
+	case 1:
+		return rig_select_memory(r, channel);
+	case 2:
+		return rig_memory_action(r, channel, "Memory Write");
+	case 3:
+		return rig_memory_action(r, channel, "Memory to VFO");
+	case 4:
+		return rig_memory_action(r, channel, "Memory Clear");
+	default:
+		return RIG_ERR_RANGE;
+	}
+}
+
 static void flush_ctl(struct session *s)
 {
 	struct ctl_cmd local[C_CTL_QUEUE];
@@ -1009,7 +1028,7 @@ static void flush_ctl(struct session *s)
 				rc = c->a != 0 ? rig_stop_cw(&s->rig) : rig_send_cw(&s->rig, c->name);
 				break;
 			case SESSION_CTL_MEM:
-				rc = c->b != 0 ? rig_select_memory(&s->rig, c->a) : rig_read_memory(&s->rig, c->a);
+				rc = mem_op(&s->rig, c->a, c->b);
 				break;
 			case SESSION_CTL_VALUE:
 				rc = rig_set_value(&s->rig, c->name, c->vfo, c->a);
@@ -1828,4 +1847,19 @@ uint32_t session_memory_seq(struct session *s)
 	seq = s->mem_seq;
 	pthread_mutex_unlock(&s->lock);
 	return seq;
+}
+
+int session_write_memory(struct session *s, int channel)
+{
+	return mem_ctl(s, channel, 2);
+}
+
+int session_recall_memory(struct session *s, int channel)
+{
+	return mem_ctl(s, channel, 3);
+}
+
+int session_clear_memory(struct session *s, int channel)
+{
+	return mem_ctl(s, channel, 4);
 }
