@@ -211,6 +211,12 @@ void session_set_volume(struct session *s, uint8_t volume);
 void session_set_audio_route(struct session *s, int route);	/* AUDIO_ROUTE_*: two-channel RX */
 void session_set_rx_volume(struct session *s, int rx, uint8_t volume);	/* addition 26: MAIN / SUB level, 0 mutes */
 
+// Addition 36: a receiver's received audio (0 MAIN, 1 SUB; one channel: the same) since
+// the last call, before AF and MUTE, at session_rx_tap_rate (0: no stream); one reader
+// per receiver, for a decoder in the app
+size_t session_rx_tap(struct session *s, int rx, float *out, size_t max);
+uint32_t session_rx_tap_rate(struct session *s);
+
 //
 // Radio state (any thread): consistent snapshots
 //

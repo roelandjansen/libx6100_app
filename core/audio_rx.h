@@ -25,6 +25,7 @@
 #include "core/resample.h"
 
 #define AUDIO_RX_RING_FRAMES	(1u << 17)	// 2.7 s at 48 kHz, power of two
+#define AUDIO_RX_TAP_FRAMES	(1u << 15)	// addition 36: the tap, 0.7 s at 48 kHz, power of two
 
 struct audio_rx_stats {
 	float peak;
@@ -73,6 +74,15 @@ struct audio_rx {
 	float ring[AUDIO_RX_RING_FRAMES * 2];
 
 	//
+	// Addition 36: the received audio per receiver (MAIN left, SUB right; one channel:
+	// both), at the stream rate, before any volume or mute: for a decoder in the app
+	//
+	float tap[2][AUDIO_RX_TAP_FRAMES];
+	atomic_size_t tap_w;		// frames written (writer)
+	atomic_size_t tap_r[2];		// frames read, per receiver (reader)
+	atomic_uint tap_rate;		// the stream rate, 0 not configured
+
+	//
 	// Stats (writer side)
 	//
 	struct audio_rx_stats st;
@@ -117,3 +127,9 @@ void audio_rx_set_route(struct audio_rx *a, int route);
 // the volume (0 mutes it): MAIN the left channel, SUB the right; a single receiver on
 // both sides and a one-channel stream take MAIN's
 void audio_rx_set_rx_volume(struct audio_rx *a, int rx, uint8_t volume);
+
+// Addition 36: the received audio of a receiver (0 MAIN, 1 SUB) since the last call, at
+// most max samples at audio_rx_tap_rate; one reader per receiver. Older than the tap
+// holds (0.7 s at 48 kHz) is skipped
+size_t audio_rx_tap_read(struct audio_rx *a, int rx, float *out, size_t max);
+uint32_t audio_rx_tap_rate(struct audio_rx *a);

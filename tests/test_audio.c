@@ -372,6 +372,28 @@ static void test_two_channels(void)
 	push_read(&a, 0x4000, 0x2000, 2, out);
 	CHECK(near(out[959 * 2], 0.5, 1e-3) && near(out[959 * 2 + 1], 0.25, 1e-3));
 
+
+	// Addition 36: the tap, per receiver and before the levels: MAIN muted, its audio
+	// still there; read in parts; behind more than the tap holds: the newest only
+	{
+		static float t[AUDIO_RX_TAP_FRAMES];
+		size_t n;
+
+		CHECK(audio_rx_tap_rate(&a) == 48000u);
+		while (audio_rx_tap_read(&a, 0, t, 4096) > 0 || audio_rx_tap_read(&a, 1, t, 4096) > 0)
+			;	/* what came before */
+		audio_rx_set_rx_volume(&a, 0, 0);
+		push_read(&a, 0x4000, 0x2000, 1, out);
+		audio_rx_set_rx_volume(&a, 0, 255);
+		n = audio_rx_tap_read(&a, 0, t, 500);
+		CHECK(n == 500 && near(t[0], 0.5, 1e-3) && near(t[499], 0.5, 1e-3));
+		CHECK(audio_rx_tap_read(&a, 0, t, 4096) == 460);
+		CHECK(audio_rx_tap_read(&a, 1, t, 4096) == 960 && near(t[959], 0.25, 1e-3));
+		CHECK(audio_rx_tap_read(&a, 1, t, 4096) == 0 && audio_rx_tap_read(&a, 2, t, 10) == 0);
+		push_read(&a, 0x4000, 0x2000, 40, out);	/* 38400 frames, the tap holds 32768 */
+		CHECK(audio_rx_tap_read(&a, 0, t, AUDIO_RX_TAP_FRAMES + 10) == AUDIO_RX_TAP_FRAMES);
+	}
+
 	audio_rx_stop(&a);
 }
 

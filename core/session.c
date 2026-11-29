@@ -1473,6 +1473,16 @@ void session_set_rx_volume(struct session *s, int rx, uint8_t volume)
 		audio_rx_set_rx_volume(s->arx, rx, volume);
 }
 
+size_t session_rx_tap(struct session *s, int rx, float *out, size_t max)
+{
+	return s->arx != NULL ? audio_rx_tap_read(s->arx, rx, out, max) : 0;
+}
+
+uint32_t session_rx_tap_rate(struct session *s)
+{
+	return s->arx != NULL ? audio_rx_tap_rate(s->arx) : 0;
+}
+
 void session_get_state(struct session *s, struct radio_state *out)
 {
 	pthread_mutex_lock(&s->lock);

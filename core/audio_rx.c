@@ -71,6 +71,10 @@ void audio_rx_init(struct audio_rx *a, uint32_t dev_rate)
 	atomic_init(&a->head, 0);
 	atomic_init(&a->tail, 0);
 	atomic_init(&a->underruns, 0u);
+	atomic_init(&a->tap_w, 0);	/* addition 36 */
+	atomic_init(&a->tap_r[0], 0);
+	atomic_init(&a->tap_r[1], 0);
+	atomic_init(&a->tap_rate, 0u);
 }
 
 //
@@ -97,6 +101,7 @@ int audio_rx_configure(struct audio_rx *a, uint8_t codec, uint32_t rx_rate, uint
 	memset(&a->st, 0, sizeof(a->st));
 	// Start as a single receiver (left on both); a sub heard on the right ends it
 	a->rx_rate = rx_rate;
+	atomic_store(&a->tap_rate, rx_rate);	/* addition 36 */
 	a->r_quiet = rx_rate;
 	a->fill = 1.0f;
 
@@ -174,6 +179,20 @@ void audio_rx_push(struct audio_rx *a, const uint8_t *payload, size_t len, int64
 	}
 	a->st.peak = peak;
 	a->st.rms = (float)sqrt(sq / (double)(frames * (size_t)ch));
+
+	// Addition 36: into the tap, per receiver, before any volume (MAIN left, SUB right;
+	// one channel: both)
+	{
+		size_t w = atomic_load_explicit(&a->tap_w, memory_order_relaxed);
+
+		for (i = 0; i < frames; i++, w++) {
+			const float l = a->decoded[i * (size_t)ch];
+
+			a->tap[0][w & (AUDIO_RX_TAP_FRAMES - 1)] = l;
+			a->tap[1][w & (AUDIO_RX_TAP_FRAMES - 1)] = ch == 2 ? a->decoded[i * 2 + 1] : l;
+		}
+		atomic_store_explicit(&a->tap_w, w, memory_order_release);
+	}
 
 	// Two channels: main left, sub right (Icom). A right channel silent for C_R_QUIET_MS
 	// is a single receiver: left on both. Anything on the right ends it at once
@@ -288,4 +307,32 @@ void audio_rx_read(struct audio_rx *a, float *out, size_t frames)
 		atomic_store_explicit(&a->underrun, true, memory_order_relaxed);
 		atomic_fetch_add_explicit(&a->underruns, 1u, memory_order_relaxed);
 	}
+}
+
+//
+// Addition 36: the tap's reader side (the app's decoder), one reader per receiver
+//
+
+size_t audio_rx_tap_read(struct audio_rx *a, int rx, float *out, size_t max)
+{
+	size_t w;
+	size_t r;
+	size_t n;
+
+	if (rx < 0 || rx > 1 || out == NULL)
+		return 0;
+	w = atomic_load_explicit(&a->tap_w, memory_order_acquire);
+	r = atomic_load_explicit(&a->tap_r[rx], memory_order_relaxed);
+	if (w - r > AUDIO_RX_TAP_FRAMES)
+		r = w - AUDIO_RX_TAP_FRAMES;	/* fell behind: the oldest are gone */
+	n = w - r < max ? w - r : max;
+	for (size_t i = 0; i < n; i++)
+		out[i] = a->tap[rx][(r + i) & (AUDIO_RX_TAP_FRAMES - 1)];
+	atomic_store_explicit(&a->tap_r[rx], r + n, memory_order_relaxed);
+	return n;
+}
+
+uint32_t audio_rx_tap_rate(struct audio_rx *a)
+{
+	return atomic_load(&a->tap_rate);
 }
