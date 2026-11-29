@@ -202,7 +202,9 @@ const char *control_state_name(enum control_state st);
 int session_civ_send(struct session *s, const uint8_t *civ, size_t len);
 
 // The rig on / off: CI-V 18 01 (after a run of FE, as wfview) / 18 00 to the address from
-// the login, also in standby (no rig file needed); 0 queued
+// the login, also in standby (no rig file needed); 0 queued. Addition 38: after off the rig
+// layer starts afresh (no rig file, the ID asked again until the rig is on), so the link stays
+// while the rig is in standby
 int session_power(struct session *s, int on);
 
 //

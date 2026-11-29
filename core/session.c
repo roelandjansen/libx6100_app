@@ -134,6 +134,7 @@ struct session {
 	atomic_bool freq_lock;
 	atomic_bool band_exchange;	/* addition 27: the IC-9700 SUB band read, copied to the rig each tick */
 	atomic_bool trace;		/* addition 31: the CI-V trace to stderr, copied to the rig each tick */
+	atomic_bool power_off;		/* addition 38: the rig switched off by us, the rig layer starts afresh */
 	atomic_bool tx_mute;
 
 	//
@@ -1190,6 +1191,18 @@ static void *net_thread(void *arg)
 		if (s->streams_open) {
 			civ_stream_tick(&s->civ, now);
 			audio_stream_tick(&s->audio, now);
+			// Addition 38: switched off by us: the rig layer from the start, as at connect
+			// (no rig file, the ID asked again until the rig is on and answers). Its stale
+			// rig file made the audio check end the link 5 s after the rig went to standby
+			if (s->rig_active && atomic_exchange(&s->power_off, false)) {
+				const struct rig_events rev = { rig_send, rig_changed, rig_error, s };
+				const uint8_t addr = s->rig.civ_addr;
+
+				rig_init(&s->rig, s->prof.rig_dir, s->ctl.baudrate, s->prof.poll_ms, &rev, now);
+				s->rig.civ_addr = addr;
+				rig_changed(s, RADIO_CHG_RIG | RADIO_CHG_FREQ | RADIO_CHG_MODE | RADIO_CHG_METER |
+					RADIO_CHG_LEVELS | RADIO_CHG_FLAGS);
+			}
 			if (s->rig_active) {
 				rig_set_band_exchange(&s->rig, atomic_load(&s->band_exchange));
 				rig_set_trace(&s->rig, atomic_load(&s->trace) ? stderr : NULL);
@@ -1300,6 +1313,7 @@ int session_connect(struct session **out, const struct profile *p, const struct 
 	atomic_init(&s->freq_lock, false);
 	atomic_init(&s->band_exchange, true);
 	atomic_init(&s->trace, false);
+	atomic_init(&s->power_off, false);
 	atomic_init(&s->last_heartbeat, 0);
 	atomic_init(&s->tx_mute, false);
 	atomic_init(&s->ptt_timeout_en, p->ptt_timeout_enabled);
@@ -1437,7 +1451,11 @@ int session_power(struct session *s, int on)
 	f[n++] = 0x18;
 	f[n++] = on ? 0x01 : 0x00;
 	f[n++] = 0xfd;
-	return session_civ_send(s, f, n);
+	if (session_civ_send(s, f, n) != 0)
+		return -1;
+	if (!on)
+		atomic_store(&s->power_off, true);	/* addition 38: the rig layer afresh */
+	return 0;
 }
 
 //
