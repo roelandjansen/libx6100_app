@@ -1463,6 +1463,51 @@ static void test_band_exchange(void)
 	CHECK(tick_until(C_SEL_MAIN, sizeof(C_SEL_MAIN), 400, &t) < 0);
 }
 
+//
+// Addition 29: Tone Squelch Type and DTCS Code/Polarity, read at start-up, set (IC-705)
+//
+
+static void test_tone_squelch(void)
+{
+	static const uint8_t C_ID_705[] = { 0xfe, 0xfe, 0xe1, 0xa4, 0x19, 0x00, 0xa4, 0xfd };
+	static const uint8_t C_GET_TYPE[] = { 0xfe, 0xfe, 0xa4, 0xe1, 0x16, 0x5d, 0xfd };
+	static const uint8_t C_GET_DTCS[] = { 0xfe, 0xfe, 0xa4, 0xe1, 0x1b, 0x02, 0xfd };
+	static const uint8_t C_TYPE_DTCS[] = { 0xfe, 0xfe, 0xe1, 0xa4, 0x16, 0x5d, 0x03, 0xfd };
+	static const uint8_t C_DTCS_IN[] = { 0xfe, 0xfe, 0xe1, 0xa4, 0x1b, 0x02, 0x10, 0x00, 0x23, 0xfd };
+	static const uint8_t C_SET_DTCS[] = { 0xfe, 0xfe, 0xa4, 0xe1, 0x1b, 0x02, 0x01, 0x07, 0x54, 0xfd };
+	static const uint8_t C_SET_TYPE[] = { 0xfe, 0xfe, 0xa4, 0xe1, 0x16, 0x5d, 0x02, 0xfd };
+	const struct radio_state *st = &G_RIG.st;
+	int64_t t = 0;
+	int ticks;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_705, sizeof(C_ID_705));
+	CHECK(G_RIG.have_caps && st->receivers == 1);
+
+	G.n = 0;
+	for (ticks = 0; ticks < 600 && !sent(C_GET_DTCS, sizeof(C_GET_DTCS)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET_TYPE, sizeof(C_GET_TYPE)));
+	CHECK(sent(C_GET_DTCS, sizeof(C_GET_DTCS)));
+
+	feed(C_TYPE_DTCS, sizeof(C_TYPE_DTCS));
+	CHECK(st->tone_type.valid && st->tone_type.value == 3);
+	feed(C_DTCS_IN, sizeof(C_DTCS_IN));
+	CHECK(st->dtcs.valid && st->dtcs.value == 2023);	/* TX reverse, RX normal, 023 */
+
+	G.n = 0;
+	CHECK(rig_set_value(&G_RIG, "DTCS Code/Polarity", 0, 1754) == 0);
+	CHECK(rig_set_value(&G_RIG, "DTCS Code/Polarity", 0, 4023) == RIG_ERR_RANGE);
+	CHECK(rig_set_value(&G_RIG, "DTCS Code/Polarity", 0, 778) == RIG_ERR_RANGE);
+	CHECK(rig_set_value(&G_RIG, "Tone Squelch Type", 0, 2) == 0);
+	for (ticks = 0; ticks < 100 && G.n < 4; ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_SET_DTCS, sizeof(C_SET_DTCS)));
+	CHECK(sent(C_SET_TYPE, sizeof(C_SET_TYPE)));
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -1487,6 +1532,7 @@ int main(void)
 	test_tone();
 	test_slow_poll();
 	test_band_exchange();
+	test_tone_squelch();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_rig: %d failure(s)\n", G_FAILS);

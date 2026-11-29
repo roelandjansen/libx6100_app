@@ -58,6 +58,7 @@ enum kind {
 	K_ACTION,		// addition 19: a set without data, never read back (Memory Write / to VFO / Clear)
 	K_SCOPE_FIXED,		// addition 20: Scope Fixed Edge Freq: range, edge, low, high
 	K_TONE,			// addition 22: Tone / TSQL Frequency, BCD 100 / 10 Hz, 1 / 0.1 Hz after a 00 byte
+	K_DTCS,			// addition 29: DTCS Code/Polarity: polarity (TX, RX nibbles), 0 hundreds, tens / units
 	K_IGNORE
 };
 
@@ -155,6 +156,8 @@ static const struct kind_entry C_KINDS[] = {
 	{ "Repeater TSQL", K_BCD1, F(tsql), R(tsql) },		/* addition 22 */
 	{ "Tone Frequency", K_TONE, F(tone_freq), R(tone_freq) },	/* addition 22 */
 	{ "TSQL Frequency", K_TONE, F(tsql_freq), R(tsql_freq) },	/* addition 23 */
+	{ "Tone Squelch Type", K_BCD1, F(tone_type), R(tone_type) },	/* addition 29 */
+	{ "DTCS Code/Polarity", K_DTCS, F(dtcs), R(dtcs) },		/* addition 29 */
 	{ "Compressor Level", K_BCD2, F(comp_level), 0 },
 	{ "SSB TX Bandwidth", K_BCD1, F(ssb_tx_bw), 0 },
 	{ "XFC Status", K_BCD1, F(xfc), 0 },
@@ -736,7 +739,8 @@ static void have_rig_id(struct rig *r, int model)
 			"Monitor Gain", "Vox Gain", "Anti-Vox Gain",	/* addition 17 */
 			"Scope During TX",				/* addition 20 */
 			"Repeater Tone", "Repeater TSQL", "Tone Frequency",	/* addition 22 */
-			"TSQL Frequency"					/* addition 23 */
+			"TSQL Frequency",					/* addition 23 */
+			"Tone Squelch Type", "DTCS Code/Polarity"		/* addition 29 */
 		};
 		size_t k;
 
@@ -1250,6 +1254,18 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 				r->st.rx[rx].antenna_rx.value = d[1];
 			}
 		}
+		return RADIO_CHG_FLAGS;
+	}
+
+	case K_DTCS: {
+		// DTCS Code/Polarity (addition 29): 1B 02 [TX | RX polarity] [0 | hundreds]
+		// [tens | units], kept as polarity * 1000 + code (023 normal / reverse = 1023)
+		int pol;
+
+		if (dl < 3)
+			return 0;
+		pol = ((d[0] >> 4) & 1) * 2 + (d[0] & 1);
+		store(r, ke, cmd, receiver, pol * 1000 + bcd1(d[1]) * 100 + bcd1(d[2]));
 		return RADIO_CHG_FLAGS;
 	}
 
@@ -2097,6 +2113,18 @@ int rig_set_value(struct rig *r, const char *type, uint8_t receiver, int value)
 		val[n++] = (uint8_t)value;
 		if (r->st.antenna_rx.valid)
 			val[n++] = (uint8_t)(ant_rx->valid ? ant_rx->value : 0);
+		return queue_set(r, cmd, receiver, val, n, false, 0);
+	}
+	case K_DTCS: {
+		// Addition 29: polarity * 1000 + code, as decoded (0-3; code 0-777)
+		const int pol = value / 1000;
+		const int code = value % 1000;
+
+		if (value < 0 || pol > 3 || code > 777)
+			return RIG_ERR_RANGE;
+		val[n++] = (uint8_t)(((pol >> 1) << 4) | (pol & 1));
+		val[n++] = bcd_encode_char(code / 100);
+		val[n++] = bcd_encode_char(code % 100);
 		return queue_set(r, cmd, receiver, val, n, false, 0);
 	}
 	case K_TONE:
