@@ -280,9 +280,14 @@ static void update_info(struct session *s)
 	}
 	i->retransmitted = s->ctl.s.stats.retransmitted;
 	i->requests_sent = s->ctl.s.stats.requests_sent;
+	i->rtt_ms = s->ctl.s.rtt_ms;	/* addition 37 */
+	i->packets_sent = s->ctl.s.stats.sent;
+	i->packets_lost = s->ctl.s.stats.lost;
 	if (s->streams_open) {
 		i->retransmitted += s->civ.s.stats.retransmitted + s->audio.s.stats.retransmitted;
 		i->requests_sent += s->civ.s.stats.requests_sent + s->audio.s.stats.requests_sent;
+		i->packets_sent += s->civ.s.stats.sent + s->audio.s.stats.sent;
+		i->packets_lost += s->civ.s.stats.lost + s->audio.s.stats.lost;
 	}
 	pthread_mutex_unlock(&s->lock);
 }

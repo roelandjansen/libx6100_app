@@ -244,8 +244,17 @@ static uint32_t handle_ping(struct udp_stream *s, const uint8_t *buf, int64_t no
 		return UDP_EV_PING;
 	}
 
-	if (reply == 0x01 && seq == s->ping_seq)
+	// Addition 37: the reply to our own ping: the round trip, smoothed as wfview
+	// (icomUdpHandler: networkLatency = (networkLatency + new) / 2)
+	if (reply == 0x01 && seq == s->ping_seq) {
+		if (s->ping_sent_ms != 0 && now_ms >= s->ping_sent_ms) {
+			const int sample = (int)(now_ms - s->ping_sent_ms);
+
+			s->rtt_ms = s->rtt_ms < 0 ? sample : (s->rtt_ms + sample) / 2;
+		}
+		s->ping_sent_ms = 0;
 		s->ping_seq++;
+	}
 
 	return 0;
 }
@@ -254,7 +263,7 @@ static uint32_t handle_ping(struct udp_stream *s, const uint8_t *buf, int64_t no
 // Our own ping
 //
 
-static void send_ping(struct udp_stream *s)
+static void send_ping(struct udp_stream *s, int64_t now_ms)
 {
 	uint8_t p[PROTO_PING_SIZE];
 
@@ -265,6 +274,7 @@ static void send_ping(struct udp_stream *s)
 	proto_put_le32(p + PROTO_OFF_SENTID, s->my_id);
 	proto_put_le32(p + PROTO_OFF_RCVDID, s->remote_id);
 	proto_put_le32(p + PROTO_OFF_PING_TIME, s->io.day_ms(s->io.ctx));
+	s->ping_sent_ms = now_ms;	/* addition 37 */
 	stream_write(s, p, sizeof(p));
 }
 
@@ -342,6 +352,7 @@ void udp_stream_init(struct udp_stream *s, enum udp_stream_kind kind, const stru
 	// tracked packet with seq 0 as a wrap and asks for 0xff81..0xffff
 	s->tx_seq = 1;
 	s->rx_empty = true;
+	s->rtt_ms = -1;	/* addition 37 */
 	ping_delay_reset(&s->ping_delay);
 
 	s->t_retransmit = now_ms + PROTO_RETRANSMIT_PERIOD;
@@ -508,7 +519,7 @@ void udp_stream_tick(struct udp_stream *s, int64_t now_ms)
 	}
 
 	if (s->t_ping != 0 && now_ms >= s->t_ping) {
-		send_ping(s);
+		send_ping(s, now_ms);
 		s->t_ping = now_ms + PROTO_PING_PERIOD;
 	}
 

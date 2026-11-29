@@ -95,6 +95,8 @@ struct udp_stream {
 	//
 	int64_t t_ayt;
 	int64_t t_ping;
+	int64_t ping_sent_ms;	/* addition 37: our last ping, for the round trip */
+	int rtt_ms;		/* ping to reply, smoothed as wfview: (last + new) / 2; -1 none yet */
 	int64_t t_idle;
 	int64_t t_retransmit;
 

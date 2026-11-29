@@ -132,6 +132,9 @@ struct session_info {
 	uint8_t rx_codec;
 	uint32_t retransmitted;
 	uint32_t requests_sent;
+	int rtt_ms;		// addition 37: the control stream's ping round trip, smoothed; -1 none yet
+	uint32_t packets_sent;	// tracked packets sent, all streams
+	uint32_t packets_lost;	// of those, asked for again by the radio (wfview's loss)
 
 	//
 	// Controls

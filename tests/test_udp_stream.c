@@ -323,8 +323,22 @@ static void test_ping_reply(void)
 	CHECK(proto_get_le32(G_CAP.buf[0] + PROTO_OFF_PING_TIME) == 12345678u);
 	p[PROTO_OFF_PING_REPLY] = 0x01;
 	proto_put_le16(p + PROTO_OFF_SEQ, 0);
+	CHECK(G_S.rtt_ms == -1);	/* addition 37: none yet */
 	udp_stream_receive(&G_S, p, sizeof(p), PROTO_PING_PERIOD + 5);
 	CHECK(G_S.ping_seq == 1);
+	CHECK(G_S.rtt_ms == 5);
+
+	// The next ping answered after 25 ms: smoothed as wfview, (5 + 25) / 2; a reply to an
+	// old ping (another seq) changes nothing
+	G_CAP.n = 0;
+	udp_stream_tick(&G_S, 2 * PROTO_PING_PERIOD);
+	CHECK(G_CAP.n == 1);
+	proto_put_le16(p + PROTO_OFF_SEQ, 0);
+	udp_stream_receive(&G_S, p, sizeof(p), 2 * PROTO_PING_PERIOD + 10);
+	CHECK(G_S.rtt_ms == 5 && G_S.ping_seq == 1);
+	proto_put_le16(p + PROTO_OFF_SEQ, 1);
+	udp_stream_receive(&G_S, p, sizeof(p), 2 * PROTO_PING_PERIOD + 25);
+	CHECK(G_S.rtt_ms == 15 && G_S.ping_seq == 2);
 }
 
 int main(void)
