@@ -740,7 +740,8 @@ static void have_rig_id(struct rig *r, int model)
 			"Scope During TX",				/* addition 20 */
 			"Repeater Tone", "Repeater TSQL", "Tone Frequency",	/* addition 22 */
 			"TSQL Frequency",					/* addition 23 */
-			"Tone Squelch Type", "DTCS Code/Polarity"		/* addition 29 */
+			"Tone Squelch Type", "DTCS Code/Polarity",		/* addition 29 */
+			"Vd Meter"	/* addition 30: the supply, a portable's 5 W on the battery */
 		};
 		size_t k;
 

@@ -1636,9 +1636,20 @@ static void band_powers(double *here, double *top)
 		if (*here == 0.0 && f >= r->bands[i].start && f <= r->bands[i].end && r->bands[i].power > 0.0)
 			*here = r->bands[i].power;
 	}
+
+	// A 10 W portable (IC-705, X6100) on its battery gives 5 W: Vd (the supply, read on
+	// idle ticks, addition 30) under 10 V (2026-11-29: 10 W shown on the battery)
+	{
+		const struct radio_meter_value *vd = &G.st.meter[RADIO_METER_VD];
+
+		if (*top > 0.0 && *top <= 10.0 && vd->valid && vd->cal > 1.0 && vd->cal < 10.0) {
+			*here = *here > 5.0 ? 5.0 : *here;
+			*top = *top > 5.0 ? 5.0 : *top;
+		}
+	}
 }
 
-// The meter's full scale: 10, 100 or 200 W, from this band's power where the rig file
+// The meter's full scale: 5, 10, 100 or 200 W, from this band's power where the rig file
 // has it, else from the top of its Po table
 static double power_full_scale(void)
 {
@@ -1656,6 +1667,8 @@ static double power_full_scale(void)
 			if (strcmp(r->meters[i].meter, "Power") == 0 && r->meters[i].actual > top)
 				top = r->meters[i].actual;
 	}
+	if (top > 0.0 && top <= 6.0)
+		return 5.0;	/* a portable on its battery */
 	if (top <= 15.0)
 		return 10.0;
 	if (top <= 150.0)

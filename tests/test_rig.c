@@ -7,6 +7,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 
 #include "core/rig.h"
@@ -1355,6 +1356,19 @@ static void test_slow_poll(void)
 	// The notch switched on at the rig: shown from the answer
 	feed(C_NOTCH_SUB_ON, sizeof(C_NOTCH_SUB_ON));
 	CHECK(G_RIG.st.rx[1].manual_notch.valid && G_RIG.st.rx[1].manual_notch.value == 1);
+
+	// Addition 30: Vd read on idle ticks too, in volts from the rig file's table
+	{
+		static const uint8_t C_GET_VD[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x15, 0x15, 0xfd };
+		static const uint8_t C_VD_185[] = { 0xfe, 0xfe, 0xe1, 0x98, 0x15, 0x15, 0x01, 0x85, 0xfd };
+
+		G.n = 0;
+		for (ticks = 0; ticks < 800 && !sent(C_GET_VD, sizeof(C_GET_VD)); ticks++)
+			tick_n(1, &t);
+		CHECK(sent(C_GET_VD, sizeof(C_GET_VD)));
+		feed(C_VD_185, sizeof(C_VD_185));
+		CHECK(G_RIG.st.meter[RADIO_METER_VD].valid && fabs(G_RIG.st.meter[RADIO_METER_VD].cal - 13.8) < 0.05);
+	}
 }
 
 //
