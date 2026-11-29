@@ -408,6 +408,22 @@ int main(void)
 	f.no_audio = 0;
 	session_disconnect(s);
 
+	// Addition 28: a server that sends no audio at all (wfserver on an X6100 without
+	// audio): the link stays
+	f.no_audio = 1;
+	CHECK(session_connect(&s, &p, NULL) == 0);
+	until = clock_mono_ms() + 7000;
+	while (clock_mono_ms() < until) {
+		srv_poll(&f, 20);
+		srv_send_data(&f);
+		session_get_info(s, &info);
+		if (info.state == SESSION_LOST)
+			break;
+	}
+	CHECK(info.state == SESSION_CONNECTED);
+	f.no_audio = 0;
+	session_disconnect(s);
+
 	// Second run: server rejects the login; reason and wfview's text must reach the snapshot
 	f.reject_login = 1;
 	f.got_login = 0;

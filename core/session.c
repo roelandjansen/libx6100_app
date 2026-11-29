@@ -678,8 +678,11 @@ static bool link_lost(struct session *s, int64_t now)
 		what = "CI-V";
 	// No audio data for C_AUDIO_LOSS_MS while control and CI-V run (2026-11-18: now and then
 	// no audio on every rig, a new connect brought it back): with the rig file in (a rig in
-	// standby sends none), not around TX
+	// standby sends none), not around TX. Addition 28 (2026-11-29): only once audio came at
+	// all: a server that sends none (wfserver on an X6100 without audio) lost the link
+	// every 5 s
 	else if (s->streams_open && s->arx != NULL && s->rig_active && s->rig.st.rig_valid &&
+			s->audio.packets_rx > 0 &&
 			now - s->t_tx_last > C_AUDIO_LOSS_MS &&
 			now - (s->audio.last_audio > s->t_streams_open ? s->audio.last_audio : s->t_streams_open) >
 			C_AUDIO_LOSS_MS)
