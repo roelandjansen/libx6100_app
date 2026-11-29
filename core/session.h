@@ -272,6 +272,9 @@ bool session_get_freq_lock(struct session *s);
 // selecting it a moment every few seconds (never in TX); on by default
 void session_set_band_exchange(struct session *s, bool on);
 
+// Addition 31: every CI-V frame sent and received, in hex on stderr; off by default
+void session_set_trace(struct session *s, bool on);
+
 //
 // TX (phase 5, UI thread, non-blocking). PTT on needs a connected session,
 // a TX path (radio announced TX, codec usable, capture rate set) and

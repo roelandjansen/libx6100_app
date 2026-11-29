@@ -497,6 +497,27 @@ static void add_named(struct rig *r, enum rig_prio prio, const char *type, bool 
 }
 
 //
+// Addition 31 (2026-11-29, not in wfview): a CI-V trace, every frame sent and received
+// in hex, for what a rig answers (the IC-9700 with Dualwatch on)
+//
+
+static void trace_frame(const struct rig *r, char dir, const uint8_t *f, size_t n)
+{
+	if (r->trace == NULL)
+		return;
+	fprintf(r->trace, "civ %c", dir);
+	for (size_t i = 0; i < n; i++)
+		fprintf(r->trace, " %02x", f[i]);
+	fputc('\n', r->trace);
+	fflush(r->trace);
+}
+
+void rig_set_trace(struct rig *r, FILE *out)
+{
+	r->trace = out;
+}
+
+//
 // Build and send one command (receiveCommand / getCommand)
 //
 
@@ -516,6 +537,7 @@ static void send_item(struct rig *r, const struct rig_item *it)
 		f[n++] = 0x19;
 		f[n++] = 0x00;
 		f[n++] = 0xfd;
+		trace_frame(r, '>', f, n);
 		r->ev.send(r->ev.ctx, f, n);
 		return;
 	}
@@ -582,6 +604,7 @@ static void send_item(struct rig *r, const struct rig_item *it)
 	}
 
 	f[n++] = 0xfd;
+	trace_frame(r, '>', f, n);
 	r->ev.send(r->ev.ctx, f, n);
 }
 
@@ -1582,6 +1605,7 @@ void rig_input(struct rig *r, const uint8_t *civ, size_t len, int64_t now_ms)
 
 	if (r->failed)
 		return;
+	trace_frame(r, '<', civ, len);
 
 	for (i = 0; i < len; i++) {
 		if (r->in_len < sizeof(r->in))

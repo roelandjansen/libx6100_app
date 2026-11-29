@@ -17,6 +17,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdint.h>
 
 #include "core/rigfile.h"
@@ -106,6 +107,7 @@ struct rig {
 	// the unselected band read by selecting it a moment (VFO Main / Sub Select), each step
 	// after the rig's answer, never in TX. Its values go to rx[1], as Command29 rigs'
 	bool xchg_on;		// wanted (rig_set_band_exchange; on by default)
+	FILE *trace;		// addition 31: every CI-V frame sent and received, or NULL
 	bool xchg_capable;	// the rig file has what it takes
 	int xchg_step;		// 0 idle, 1 other band selected, 2 its freq, 3 its mode, 4 back
 	bool xchg_due;		// the answer of this step came: the next one after the frame
@@ -219,3 +221,6 @@ bool rig_has_ptt(const struct rig *r);
 // Addition 27: the band exchange (see struct rig) on / off; on by default
 void rig_set_band_exchange(struct rig *r, bool on);
 bool rig_band_exchange_active(const struct rig *r);	/* the rig can and it is on */
+
+// Addition 31: every CI-V frame sent ("civ >") and received ("civ <") in hex to out, NULL off
+void rig_set_trace(struct rig *r, FILE *out);

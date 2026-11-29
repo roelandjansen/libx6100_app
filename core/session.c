@@ -133,6 +133,7 @@ struct session {
 	atomic_uint step_hz;
 	atomic_bool freq_lock;
 	atomic_bool band_exchange;	/* addition 27: the IC-9700 SUB band read, copied to the rig each tick */
+	atomic_bool trace;		/* addition 31: the CI-V trace to stderr, copied to the rig each tick */
 	atomic_bool tx_mute;
 
 	//
@@ -1186,6 +1187,7 @@ static void *net_thread(void *arg)
 			audio_stream_tick(&s->audio, now);
 			if (s->rig_active) {
 				rig_set_band_exchange(&s->rig, atomic_load(&s->band_exchange));
+				rig_set_trace(&s->rig, atomic_load(&s->trace) ? stderr : NULL);
 				rig_tick(&s->rig, now);
 				lanmod_poll(s, now);
 			}
@@ -1292,6 +1294,7 @@ int session_connect(struct session **out, const struct profile *p, const struct 
 	atomic_init(&s->step_hz, 100u);
 	atomic_init(&s->freq_lock, false);
 	atomic_init(&s->band_exchange, true);
+	atomic_init(&s->trace, false);
 	atomic_init(&s->last_heartbeat, 0);
 	atomic_init(&s->tx_mute, false);
 	atomic_init(&s->ptt_timeout_en, p->ptt_timeout_enabled);
@@ -1641,6 +1644,11 @@ void session_set_freq_lock(struct session *s, bool locked)
 void session_set_band_exchange(struct session *s, bool on)
 {
 	atomic_store(&s->band_exchange, on);
+}
+
+void session_set_trace(struct session *s, bool on)
+{
+	atomic_store(&s->trace, on);
 }
 
 bool session_get_freq_lock(struct session *s)

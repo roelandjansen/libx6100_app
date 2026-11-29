@@ -1317,6 +1317,49 @@ static void test_tone(void)
 }
 
 //
+// Addition 31: the CI-V trace, sent and received frames in hex; nothing when off
+//
+
+static void test_trace(void)
+{
+	static const uint8_t C_ID_7610[] = { 0xfe, 0xfe, 0xe1, 0x98, 0x19, 0x00, 0x98, 0xfd };
+	FILE *f = tmpfile();
+	char line[256];
+	bool got_in = false;
+	bool got_out = false;
+	int64_t t = 0;
+	long before;
+
+	CHECK(f != NULL);
+	if (f == NULL)
+		return;
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	rig_set_trace(&G_RIG, f);
+	tick_n(3, &t);
+	feed(C_ID_7610, sizeof(C_ID_7610));
+	tick_n(3, &t);
+	rewind(f);
+	while (fgets(line, sizeof(line), f) != NULL) {
+		if (strcmp(line, "civ < fe fe e1 98 19 00 98 fd\n") == 0)
+			got_in = true;
+		if (strncmp(line, "civ > fe fe ", 12) == 0)
+			got_out = true;
+	}
+	CHECK(got_in && got_out);
+
+	// Off: nothing more written
+	rig_set_trace(&G_RIG, NULL);
+	fseek(f, 0, SEEK_END);
+	before = ftell(f);
+	tick_n(3, &t);
+	feed(C_ID_7610, sizeof(C_ID_7610));
+	fseek(f, 0, SEEK_END);
+	CHECK(ftell(f) == before);
+	fclose(f);
+}
+
+//
 // Addition 25: a value no rig file polls (Manual Notch, SUB) is read again on idle
 // ticks, so a change made on the rig shows within seconds (IC-7610)
 //
@@ -1545,6 +1588,7 @@ int main(void)
 	test_fixed_edges();
 	test_tone();
 	test_slow_poll();
+	test_trace();
 	test_band_exchange();
 	test_tone_squelch();
 
