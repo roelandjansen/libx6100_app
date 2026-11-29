@@ -659,6 +659,7 @@ static void set_interval(struct rig *r)
 //
 
 static void xchg_setup(struct rig *r);	/* addition 27, below */
+static bool sub_is_selected(const struct rig *r);	/* addition 27, below */
 
 static void have_rig_id(struct rig *r, int model)
 {
@@ -1089,6 +1090,14 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 		}
 	}
 
+	// Addition 35: on the band exchange rig 25 / 26 are MAIN's (rx[0]); the rest of the
+	// frequency and mode frames (transceive 00 / 01, Freq Get / Mode Get 03 / 04) are the
+	// selected band's: SUB's while it is selected
+	if (r->xchg_capable && r->xchg_step == 0 && (ke->kind == K_FREQ || ke->kind == K_MODE) &&
+			sub_is_selected(r) && strcmp(r->def.cmds[cmd].type, "Selected Freq") != 0 &&
+			strcmp(r->def.cmds[cmd].type, "Selected Mode") != 0)
+		receiver = 1;
+
 	switch (ke->kind) {
 	case K_FREQ_RX:
 		if (dl < 1)
@@ -1163,25 +1172,11 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 				add_named(r, RIG_PRIO_IMMEDIATE, "RX Frequency", false, rx, false, 0);
 				add_named(r, RIG_PRIO_IMMEDIATE, "RX Mode", false, rx, false, 0);
 			}
-			// Addition 27: the band exchange rig has no RX Frequency: what was selected is
-			// now the other band, swapped at once; the new one read, the other soon
-			if (r->xchg_capable && r->st.rx_selected.valid) {
-				struct radio_rx *a = &r->st.rx[0];
-				struct radio_rx *b = &r->st.rx[1];
-				const uint64_t hz = a->freq_hz[0];
-				const bool hz_ok = a->freq_valid[0];
-				const struct radio_mode m = a->mode[0];
-
-				a->freq_hz[0] = b->freq_hz[0];
-				a->freq_valid[0] = b->freq_valid[0];
-				a->mode[0] = b->mode[0];
-				b->freq_hz[0] = hz;
-				b->freq_valid[0] = hz_ok;
-				b->mode[0] = m;
-				add_named(r, RIG_PRIO_IMMEDIATE, r->def.cmds[r->xchg_freq].type, false, 0, false, 0);
-				add_named(r, RIG_PRIO_IMMEDIATE, r->def.cmds[r->xchg_mode].type, false, 0, false, 0);
+			// Addition 27 / 35: on the band exchange rig rx[0] / rx[1] are MAIN / SUB
+			// (25 / 26 are MAIN's whichever band is selected, an IC-9700 trace); the
+			// other band is read soon
+			if (r->xchg_capable)
 				r->xchg_next_ms = 0;
-			}
 		}
 		store(r, ke, cmd, receiver, bcd1(d[0]));
 		// AGC per receiver too (2026-11-22): on a Command29 rig each receiver has its own and
@@ -1548,6 +1543,11 @@ static void xchg_advance(struct rig *r, int64_t now_ms, enum xchg_why why)
 		xchg_send(r, r->xchg_mode);
 		break;
 	case 3:
+		if (r->xchg_direct) {	/* addition 35: SUB was selected, nothing to select back */
+			r->xchg_step = 0;
+			r->xchg_next_ms = now_ms + C_XCHG_MS;
+			return;
+		}
 		r->xchg_step = 4;
 		xchg_send(r, r->xchg_sel[sub_is_selected(r) ? 1 : 0]);
 		break;
@@ -1567,35 +1567,52 @@ static bool xchg_tick(struct rig *r, int64_t now_ms)
 			xchg_advance(r, now_ms, XCHG_TIMEOUT);
 		return r->xchg_step != 0;
 	}
-	if (!r->xchg_on || !r->xchg_capable || r->xchg_broken || !r->st.rx_selected.valid || now_ms < r->xchg_next_ms)
+	if (!r->xchg_capable || !r->st.rx_selected.valid || now_ms < r->xchg_next_ms)
 		return false;
-	if (r->q[RIG_PRIO_IMMEDIATE].n != 0 || (r->st.transmit.valid && r->st.transmit.value != 0))
+	if (r->q[RIG_PRIO_IMMEDIATE].n != 0)
 		return false;
-	r->xchg_target = sub_is_selected(r) ? 0 : 1;
-	r->xchg_step = 1;
+	r->xchg_target = 1;	/* addition 35: SUB is read; MAIN comes with 25 / 26 */
 	r->xchg_deadline_ms = now_ms + C_XCHG_STEP_MS;
-	xchg_send(r, r->xchg_sel[sub_is_selected(r) ? 0 : 1]);
+
+	// SUB selected: read as it is, no band change (so also with the exchange off)
+	if (sub_is_selected(r)) {
+		r->xchg_direct = true;
+		r->xchg_step = 2;
+		xchg_send(r, r->xchg_freq);
+		return true;
+	}
+	if (!r->xchg_on || r->xchg_broken || (r->st.transmit.valid && r->st.transmit.value != 0))
+		return false;
+	r->xchg_direct = false;
+	r->xchg_step = 1;
+	xchg_send(r, r->xchg_sel[1]);
 	return true;
 }
 
 // At the rig file: can this rig do it
 static void xchg_setup(struct rig *r)
 {
-	const int f_sel = rig_cmd_index(r, "Selected Freq");
-	const int m_sel = rig_cmd_index(r, "Selected Mode");
+	// Addition 35: the other band read with Freq Get / Mode Get (03 / 04, the selected
+	// band's); 25 / 26 are MAIN's on an IC-9700 whichever band is selected (a trace:
+	// SUB selected, 25 00 gave the MAIN frequency)
+	const int f_get = rig_cmd_index(r, "Freq Get");
+	const int m_get = rig_cmd_index(r, "Mode Get");
 
 	r->xchg_step = 0;
 	r->xchg_due = false;
 	r->xchg_next_ms = 0;
 	r->xchg_sel[0] = rig_cmd_index(r, "VFO Main Select");
 	r->xchg_sel[1] = rig_cmd_index(r, "VFO Sub Select");
-	r->xchg_freq = f_sel >= 0 ? f_sel : rig_cmd_index(r, "Freq Get");
-	r->xchg_mode = m_sel >= 0 ? m_sel : rig_cmd_index(r, "Mode Get");
+	r->xchg_freq = f_get >= 0 ? f_get : rig_cmd_index(r, "Selected Freq");
+	r->xchg_mode = m_get >= 0 ? m_get : rig_cmd_index(r, "Selected Mode");
+	r->xchg_direct = false;
 	r->xchg_band = rig_cmd_index(r, "VFO Main/Sub Band");
 	r->xchg_broken = false;
 	r->xchg_capable = r->st.receivers > 1 && !r->def.has_command29 && r->xchg_sel[0] >= 0 &&
 		r->xchg_sel[1] >= 0 && rig_cmd_index(r, "VFO Main/Sub Band") >= 0 && r->xchg_freq >= 0 &&
 		r->xchg_mode >= 0;
+	if (r->xchg_capable)
+		r->st.rx_absolute = true;	/* addition 35: rx[0] MAIN (25 / 26), rx[1] SUB */
 }
 
 void rig_set_band_exchange(struct rig *r, bool on)
@@ -1978,6 +1995,23 @@ int rig_set_rx_freq(struct rig *r, uint8_t rx, uint64_t hz)
 		return RIG_ERR_NO_CAPS;
 	if (rx >= RADIO_MAX_RX || rx >= (uint8_t)r->st.receivers)
 		return RIG_ERR_RANGE;
+	// Addition 35: the band exchange rig's SUB while it is selected, with Freq Set (05,
+	// the selected band's); MAIN is 25 00 (rig_set_freq) whichever band is selected
+	if (cmd < 0 && rx == 1 && r->xchg_capable && sub_is_selected(r)) {
+		const int fs = rig_cmd_index(r, "Freq Set");
+
+		if (fs < 0 || !r->def.cmds[fs].set)
+			return RIG_ERR_UNSUPPORTED;
+		n = freq_payload(hz, val);
+		rc = queue_set(r, fs, 0, val, n, false, 0);
+		if (rc == 0) {
+			r->st.rx[1].freq_hz[0] = hz;
+			r->st.rx[1].freq_valid[0] = true;
+			if (r->ev.changed != NULL)
+				r->ev.changed(r->ev.ctx, RADIO_CHG_FREQ);
+		}
+		return rc;
+	}
 	if (cmd < 0 || !r->def.cmds[cmd].set)
 		return rx == 0 ? rig_set_freq(r, 0, hz) : RIG_ERR_UNSUPPORTED;
 

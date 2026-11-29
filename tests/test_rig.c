@@ -1450,12 +1450,14 @@ static void test_band_exchange(void)
 	static const uint8_t C_SEL_MAIN[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x07, 0xd0, 0xfd };
 	static const uint8_t C_SEL_SUB[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x07, 0xd1, 0xfd };
 	static const uint8_t C_GET_BAND[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x07, 0xd2, 0xfd };
-	static const uint8_t C_GET_FREQ[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x25, 0x00, 0xfd };
-	static const uint8_t C_GET_MODE[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x26, 0x00, 0xfd };
+	static const uint8_t C_GET_FREQ[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x03, 0xfd };	/* addition 35: Freq Get */
+	static const uint8_t C_GET_MODE[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x04, 0xfd };	/* Mode Get */
 	static const uint8_t C_ACK[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0xfb, 0xfd };
 	static const uint8_t C_FREQ_MAIN[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x25, 0x00, 0x00, 0x00, 0x30, 0x44, 0x01, 0xfd };
-	static const uint8_t C_FREQ_SUB[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x25, 0x00, 0x00, 0x00, 0x00, 0x35, 0x04, 0xfd };
-	static const uint8_t C_MODE_SUB[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x26, 0x00, 0x05, 0x00, 0x01, 0xfd };
+	static const uint8_t C_FREQ_SUB[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x03, 0x00, 0x00, 0x00, 0x35, 0x04, 0xfd };
+	static const uint8_t C_FREQ_SUB2[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x03, 0x00, 0x00, 0x10, 0x35, 0x04, 0xfd };
+	static const uint8_t C_BCAST_SUB[] = { 0xfe, 0xfe, 0x00, 0xa2, 0x00, 0x00, 0x00, 0x20, 0x35, 0x04, 0xfd };
+	static const uint8_t C_MODE_SUB[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x04, 0x05, 0x01, 0xfd };
 	static const uint8_t C_BCAST_FREQ[] = { 0xfe, 0xfe, 0x00, 0xa2, 0x00, 0x00, 0x00, 0x00, 0x35, 0x04, 0xfd };
 	static const uint8_t C_TX_ON[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x1c, 0x00, 0x01, 0xfd };
 	static const uint8_t C_TX_OFF[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x1c, 0x00, 0x00, 0xfd };
@@ -1468,7 +1470,7 @@ static void test_band_exchange(void)
 	tick_n(3, &t);
 	feed_at(C_ID_9700, sizeof(C_ID_9700), t);
 	CHECK(G_RIG.have_caps && st->receivers == 2 && rig_band_exchange_active(&G_RIG));
-	CHECK(!st->rx_absolute);	/* addition 34: no Command29, rx[0] is the selected band */
+	CHECK(st->rx_absolute);	/* addition 35: rx[0] MAIN (25 / 26), rx[1] SUB */
 	feed_at(C_MAIN_SELECTED, sizeof(C_MAIN_SELECTED), t);
 	feed_at(C_FREQ_MAIN, sizeof(C_FREQ_MAIN), t);
 	CHECK(st->rx[0].freq_valid[0] && st->rx[0].freq_hz[0] == 144300000u);
@@ -1515,10 +1517,21 @@ static void test_band_exchange(void)
 	CHECK(tick_until(C_SEL_SUB, sizeof(C_SEL_SUB), 400, &t) < 0);
 	feed_at(C_TX_OFF, sizeof(C_TX_OFF), t);
 
-	// SUB selected on the rig: MAIN's values now the other band's, SUB's selected
+	// SUB selected on the rig (addition 35): MAIN and SUB stay put; SUB is read as it is
+	// (Freq Get / Mode Get, no band change), the rig's own knob tunes SUB
 	feed_at(C_SUB_SELECTED, sizeof(C_SUB_SELECTED), t);
-	CHECK(st->rx[0].freq_hz[0] == 435000000u && st->rx[1].freq_hz[0] == 144300000u);
-	CHECK(st->rx[0].mode[0].reg == 5);
+	CHECK(st->rx[0].freq_hz[0] == 144300000u && st->rx[1].freq_hz[0] == 435000000u);
+	G.n = 0;
+	CHECK(tick_until(C_GET_FREQ, sizeof(C_GET_FREQ), 400, &t) >= 0);
+	CHECK(count_sent(C_SEL_SUB, sizeof(C_SEL_SUB)) == 0);
+	feed_at(C_FREQ_SUB2, sizeof(C_FREQ_SUB2), t);
+	CHECK(st->rx[1].freq_hz[0] == 435100000u && st->rx[0].freq_hz[0] == 144300000u);
+	CHECK(last_is(C_GET_MODE, sizeof(C_GET_MODE)));
+	feed_at(C_MODE_SUB, sizeof(C_MODE_SUB), t);
+	CHECK(G_RIG.xchg_step == 0 && count_sent(C_SEL_MAIN, sizeof(C_SEL_MAIN)) == 0);
+	feed_at(C_BCAST_SUB, sizeof(C_BCAST_SUB), t);
+	CHECK(st->rx[1].freq_hz[0] == 435200000u && st->rx[0].freq_hz[0] == 144300000u);
+	feed_at(C_MAIN_SELECTED, sizeof(C_MAIN_SELECTED), t);
 
 	// Turned off: no more exchanges
 	rig_set_band_exchange(&G_RIG, false);

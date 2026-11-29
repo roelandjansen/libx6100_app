@@ -122,6 +122,7 @@ struct rig {
 	int xchg_seen;		// what the check read, -1 nothing yet
 	int xchg_tries;		// checks so far this exchange
 	bool xchg_broken;	// the rig acked a band select but stayed: no more exchanges this connection
+	bool xchg_direct;	// addition 35: SUB is selected, read with no band change and none back
 
 	//
 	// Frame reassembly across CI-V packets
