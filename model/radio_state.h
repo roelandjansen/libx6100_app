@@ -179,6 +179,8 @@ struct radio_state {
 	int model_id;
 	char model[RADIO_NAME_LEN];
 	int receivers;
+	bool rx_absolute;	// addition 34: rx[0] / rx[1] are MAIN / SUB (Command29 rigs: 25 / 26 and the
+				// receiver byte name the receiver); else the selected / the other one
 	int amp_max;
 
 	//

@@ -434,6 +434,7 @@ static void test_selected_receiver(void)
 	tick_n(3, &t);
 	feed(C_ID_7610, sizeof(C_ID_7610));
 	CHECK(G_RIG.have_caps && G_RIG.st.receivers == 2);
+	CHECK(G_RIG.st.rx_absolute);	/* addition 34: 25 / 26 00 and 01 are MAIN and SUB */
 	tick_n(300, &t);
 	G.n = 0;
 	tick_n(400, &t);
@@ -1467,6 +1468,7 @@ static void test_band_exchange(void)
 	tick_n(3, &t);
 	feed_at(C_ID_9700, sizeof(C_ID_9700), t);
 	CHECK(G_RIG.have_caps && st->receivers == 2 && rig_band_exchange_active(&G_RIG));
+	CHECK(!st->rx_absolute);	/* addition 34: no Command29, rx[0] is the selected band */
 	feed_at(C_MAIN_SELECTED, sizeof(C_MAIN_SELECTED), t);
 	feed_at(C_FREQ_MAIN, sizeof(C_FREQ_MAIN), t);
 	CHECK(st->rx[0].freq_valid[0] && st->rx[0].freq_hz[0] == 144300000u);
@@ -1587,6 +1589,7 @@ static void test_smeter_both(void)
 	tick_n(3, &t);
 	feed(C_ID_785X, sizeof(C_ID_785X));
 	CHECK(G_RIG.have_caps && G_RIG.st.receivers == 2);
+	CHECK(G_RIG.st.rx_absolute);	/* addition 34: 25 / 26 00 and 01 are MAIN and SUB */
 	G.n = 0;
 	for (ticks = 0; ticks < 600 && !sent(C_GET_S_SUB, sizeof(C_GET_S_SUB)); ticks++)
 		tick_n(1, &t);

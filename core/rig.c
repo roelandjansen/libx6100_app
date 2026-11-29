@@ -685,6 +685,9 @@ static void have_rig_id(struct rig *r, int model)
 	memcpy(r->st.model, r->def.model, sizeof(r->st.model) < sizeof(r->def.model) ? sizeof(r->st.model) : sizeof(r->def.model));
 	r->st.model[sizeof(r->st.model) - 1] = '\0';
 	r->st.receivers = r->def.receivers > 0 ? r->def.receivers : 1;
+	// Addition 34: on a Command29 rig 25 / 26 00 and 01 are MAIN and SUB, whichever is
+	// selected (as wfview; an IC-7851 with SUB selected showed MAIN and SUB swapped)
+	r->st.rx_absolute = r->def.has_command29 && r->st.receivers > 1;
 	r->st.amp_max = r->def.spect_amp_max;
 	set_interval(r);
 
@@ -898,7 +901,7 @@ static void store(struct rig *r, const struct kind_entry *ke, int cmd, uint8_t r
 }
 
 // The mode of an absolute receiver (0 MAIN, 1 SUB): rx[0] / rx[1] hold the selected /
-// unselected one
+// unselected one, or MAIN / SUB themselves on a Command29 rig (addition 34)
 static const struct radio_mode *receiver_mode(const struct rig *r, uint8_t receiver)
 {
 	const bool sub_selected = r->st.rx_selected.valid && r->st.rx_selected.value == 1;
@@ -906,7 +909,7 @@ static const struct radio_mode *receiver_mode(const struct rig *r, uint8_t recei
 
 	if (r->st.receivers < 2 || receiver >= RADIO_MAX_RX)
 		slot = 0;
-	else if (sub_selected)
+	else if (sub_selected && !r->st.rx_absolute)
 		slot = (uint8_t)(1 - receiver);
 	return &r->st.rx[slot].mode[0];
 }
