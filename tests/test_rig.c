@@ -1570,6 +1570,32 @@ static void test_band_exchange_stuck(void)
 }
 
 //
+// Addition 33: the S meter of both receivers on a Command29 rig whose file polls MAIN's
+// only (IC-785x, VFO=0)
+//
+
+static void test_smeter_both(void)
+{
+	static const uint8_t C_ID_785X[] = { 0xfe, 0xfe, 0xe1, 0x8e, 0x19, 0x00, 0x8e, 0xfd };
+	static const uint8_t C_GET_S_SUB[] = { 0xfe, 0xfe, 0x8e, 0xe1, 0x29, 0x01, 0x15, 0x02, 0xfd };
+	static const uint8_t C_S_SUB[] = { 0xfe, 0xfe, 0xe1, 0x8e, 0x29, 0x01, 0x15, 0x02, 0x01, 0x20, 0xfd };
+	int64_t t = 0;
+	int ticks;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_785X, sizeof(C_ID_785X));
+	CHECK(G_RIG.have_caps && G_RIG.st.receivers == 2);
+	G.n = 0;
+	for (ticks = 0; ticks < 600 && !sent(C_GET_S_SUB, sizeof(C_GET_S_SUB)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET_S_SUB, sizeof(C_GET_S_SUB)));
+	feed(C_S_SUB, sizeof(C_S_SUB));
+	CHECK(G_RIG.st.rx[1].s_meter.valid && G_RIG.st.rx[1].s_meter.raw == 120);
+}
+
+//
 // Addition 29: Tone Squelch Type and DTCS Code/Polarity, read at start-up, set (IC-705)
 //
 
@@ -1640,6 +1666,7 @@ int main(void)
 	test_trace();
 	test_band_exchange();
 	test_band_exchange_stuck();
+	test_smeter_both();
 	test_tone_squelch();
 
 	if (G_FAILS != 0) {

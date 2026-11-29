@@ -715,7 +715,10 @@ static void have_rig_id(struct rig *r, int model)
 		if (fast_poll(p->command) && prio > RIG_PRIO_HIGH)
 			prio = RIG_PRIO_HIGH;
 
-		if (p->vfo == -1) {
+		// Addition 33 (2026-11-29, not in wfview): the S meter of every receiver on a
+		// Command29 rig. The IC-785x file polls it for MAIN only (VFO=0): SUB never had one
+		if (p->vfo == -1 || (strcmp(p->command, "S Meter") == 0 && r->def.has_command29 &&
+				r->st.receivers > 1)) {
 			for (rx = 0; rx < (uint8_t)r->st.receivers; rx++)
 				add_named(r, prio, p->command, true, rx, false, 0);
 		} else {
