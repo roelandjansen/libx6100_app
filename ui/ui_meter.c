@@ -53,7 +53,7 @@ struct ui_meter {
 	lv_obj_t *l_line1;
 	lv_obj_t *l_line2;
 	lv_obj_t *l_sign;	/* the dBm readout: sign, number, unit at fixed places */
-	lv_obj_t *l_num;
+	lv_obj_t *l_dig[3];	/* its number: a digit per cell as wide as "8", right-justified */
 	lv_obj_t *l_unit;
 	lv_font_t *f_small;
 	lv_font_t *f_big;
@@ -357,7 +357,11 @@ static void dbm_text(struct ui_meter *m, double dbm)
 
 	snprintf(num, sizeof(num), "%ld", v < 0 ? -v : v);
 	set_text(m->l_sign, v < 0 ? "-" : "");
-	set_text(m->l_num, num);
+	for (size_t d = 0, n = strlen(num); d < 3; d++) {	/* the last three digits */
+		const char c[2] = { d + n >= 3 ? num[d + n - 3] : '\0', '\0' };
+
+		set_text(m->l_dig[d], c);
+	}
 	set_text(m->l_unit, "dBm");
 	set_text(m->l_line2, "");
 }
@@ -365,7 +369,8 @@ static void dbm_text(struct ui_meter *m, double dbm)
 static void dbm_clear(struct ui_meter *m)
 {
 	set_text(m->l_sign, "");
-	set_text(m->l_num, "");
+	for (int d = 0; d < 3; d++)
+		set_text(m->l_dig[d], "");
 	set_text(m->l_unit, "");
 }
 
@@ -412,10 +417,12 @@ struct ui_meter *ui_meter_create(lv_obj_t *parent, int32_t w, const void *ttf, s
 		const lv_font_t *font = lv_obj_get_style_text_font(m->l_line2, 0);
 		const int32_t r0 = (int32_t)lround(8.0 * m->k);
 		const int32_t w_unit = text_w(font, "dBm");
-		const int32_t w_num = text_w(font, "888");
+		const int32_t w_dig = text_w(font, "8");
+		const int32_t w_num = 3 * w_dig;
 
 		m->l_unit = readout(m, "dBm", r0, LV_TEXT_ALIGN_LEFT);
-		m->l_num = readout(m, "888", r0 + w_unit, LV_TEXT_ALIGN_RIGHT);
+		for (int d = 0; d < 3; d++)
+			m->l_dig[d] = readout(m, "8", r0 + w_unit + (2 - d) * w_dig, LV_TEXT_ALIGN_CENTER);
 		m->l_sign = readout(m, "-", r0 + w_unit + w_num, LV_TEXT_ALIGN_RIGHT);
 	}
 
