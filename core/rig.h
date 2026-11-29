@@ -109,7 +109,7 @@ struct rig {
 	bool xchg_on;		// wanted (rig_set_band_exchange; on by default)
 	FILE *trace;		// addition 31: every CI-V frame sent and received, or NULL
 	bool xchg_capable;	// the rig file has what it takes
-	int xchg_step;		// 0 idle, 1 other band selected, 2 its freq, 3 its mode, 4 back
+	int xchg_step;		// 0 idle, 1 other band selected, 5 checked, 2 its freq, 3 its mode, 4 back
 	bool xchg_due;		// the answer of this step came: the next one after the frame
 	bool xchg_ng;		// that answer was an NG (FA)
 	int64_t xchg_next_ms;
@@ -117,6 +117,11 @@ struct rig {
 	int xchg_sel[2];	// VFO Main Select, VFO Sub Select
 	int xchg_freq;		// Selected Freq, else Freq Get
 	int xchg_mode;		// Selected Mode, else Mode Get
+	int xchg_band;		// VFO Main/Sub Band: the check that the rig changed bands (addition 32)
+	int xchg_target;	// the band selected for the moment (0 MAIN, 1 SUB)
+	int xchg_seen;		// what the check read, -1 nothing yet
+	int xchg_tries;		// checks so far this exchange
+	bool xchg_broken;	// the rig acked a band select but stayed: no more exchanges this connection
 
 	//
 	// Frame reassembly across CI-V packets

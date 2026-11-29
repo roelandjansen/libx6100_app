@@ -1067,6 +1067,13 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 	if (r->xchg_step != 0) {
 		const bool sel = ke->kind == K_BCD1 && ke->field == offsetof(struct radio_state, rx_selected);
 
+		// Addition 32: the band check's answer, not the band selected (that stays)
+		if (r->xchg_step == 5 && cmd == r->xchg_band) {
+			if (dl >= 1)
+				r->xchg_seen = bcd1(d[0]);
+			r->xchg_due = true;
+			return 0;
+		}
 		if ((r->xchg_step == 2 && cmd == r->xchg_freq) || (r->xchg_step == 3 && cmd == r->xchg_mode)) {
 			receiver = 1;
 			r->xchg_due = true;
@@ -1465,6 +1472,7 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 
 #define C_XCHG_MS	3000
 #define C_XCHG_STEP_MS	300
+#define C_XCHG_CHECKS	3	/* band checks before the exchange is given up (addition 32) */
 
 static void xchg_send(struct rig *r, int cmd)
 {
@@ -1503,8 +1511,31 @@ static void xchg_advance(struct rig *r, int64_t now_ms, enum xchg_why why)
 			xchg_send(r, r->xchg_sel[sub_is_selected(r) ? 1 : 0]);
 			break;
 		}
-		r->xchg_step = 2;
-		xchg_send(r, r->xchg_freq);
+		// Addition 32: did the rig change bands? (an IC-9700 acked SUB select and stayed
+		// on MAIN: its MAIN frequency was read into SUB, and every exchange selected
+		// MAIN again, so a SUB selected meanwhile went back, 2026-11-29)
+		r->xchg_step = 5;
+		r->xchg_tries = 1;
+		r->xchg_seen = -1;
+		xchg_send(r, r->xchg_band);
+		break;
+	case 5:
+		if (why == XCHG_OK && r->xchg_seen == r->xchg_target) {
+			r->xchg_step = 2;
+			xchg_send(r, r->xchg_freq);
+			break;
+		}
+		if (r->xchg_tries < C_XCHG_CHECKS) {
+			r->xchg_tries++;
+			r->xchg_seen = -1;
+			xchg_send(r, r->xchg_band);
+			break;
+		}
+		// It stayed: no more exchanges on this connection; the other band selected
+		// back all the same in case it changed late
+		r->xchg_broken = true;
+		r->xchg_step = 4;
+		xchg_send(r, r->xchg_sel[sub_is_selected(r) ? 1 : 0]);
 		break;
 	case 2:
 		r->xchg_step = 3;
@@ -1530,10 +1561,11 @@ static bool xchg_tick(struct rig *r, int64_t now_ms)
 			xchg_advance(r, now_ms, XCHG_TIMEOUT);
 		return r->xchg_step != 0;
 	}
-	if (!r->xchg_on || !r->xchg_capable || !r->st.rx_selected.valid || now_ms < r->xchg_next_ms)
+	if (!r->xchg_on || !r->xchg_capable || r->xchg_broken || !r->st.rx_selected.valid || now_ms < r->xchg_next_ms)
 		return false;
 	if (r->q[RIG_PRIO_IMMEDIATE].n != 0 || (r->st.transmit.valid && r->st.transmit.value != 0))
 		return false;
+	r->xchg_target = sub_is_selected(r) ? 0 : 1;
 	r->xchg_step = 1;
 	r->xchg_deadline_ms = now_ms + C_XCHG_STEP_MS;
 	xchg_send(r, r->xchg_sel[sub_is_selected(r) ? 0 : 1]);
@@ -1553,6 +1585,8 @@ static void xchg_setup(struct rig *r)
 	r->xchg_sel[1] = rig_cmd_index(r, "VFO Sub Select");
 	r->xchg_freq = f_sel >= 0 ? f_sel : rig_cmd_index(r, "Freq Get");
 	r->xchg_mode = m_sel >= 0 ? m_sel : rig_cmd_index(r, "Mode Get");
+	r->xchg_band = rig_cmd_index(r, "VFO Main/Sub Band");
+	r->xchg_broken = false;
 	r->xchg_capable = r->st.receivers > 1 && !r->def.has_command29 && r->xchg_sel[0] >= 0 &&
 		r->xchg_sel[1] >= 0 && rig_cmd_index(r, "VFO Main/Sub Band") >= 0 && r->xchg_freq >= 0 &&
 		r->xchg_mode >= 0;

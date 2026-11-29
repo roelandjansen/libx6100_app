@@ -1448,6 +1448,7 @@ static void test_band_exchange(void)
 	static const uint8_t C_SUB_SELECTED[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x07, 0xd2, 0x01, 0xfd };
 	static const uint8_t C_SEL_MAIN[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x07, 0xd0, 0xfd };
 	static const uint8_t C_SEL_SUB[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x07, 0xd1, 0xfd };
+	static const uint8_t C_GET_BAND[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x07, 0xd2, 0xfd };
 	static const uint8_t C_GET_FREQ[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x25, 0x00, 0xfd };
 	static const uint8_t C_GET_MODE[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x26, 0x00, 0xfd };
 	static const uint8_t C_ACK[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0xfb, 0xfd };
@@ -1482,8 +1483,12 @@ static void test_band_exchange(void)
 	feed_at(C_BCAST_FREQ, sizeof(C_BCAST_FREQ), t);
 	CHECK(st->rx[0].freq_hz[0] == 144300000u);
 
-	// Ack: the frequency read, its answer into rx[1]; then the mode; then MAIN again
+	// Ack: the band checked (addition 32), then the frequency read, its answer into rx[1];
+	// then the mode; then MAIN again
 	feed_at(C_ACK, sizeof(C_ACK), t);
+	CHECK(last_is(C_GET_BAND, sizeof(C_GET_BAND)));
+	feed_at(C_SUB_SELECTED, sizeof(C_SUB_SELECTED), t);
+	CHECK(st->rx_selected.valid && st->rx_selected.value == 0);	/* the check, not a band change */
 	CHECK(last_is(C_GET_FREQ, sizeof(C_GET_FREQ)));
 	feed_at(C_FREQ_SUB, sizeof(C_FREQ_SUB), t);
 	CHECK(st->rx[1].freq_valid[0] && st->rx[1].freq_hz[0] == 435000000u);
@@ -1518,6 +1523,50 @@ static void test_band_exchange(void)
 	CHECK(!rig_band_exchange_active(&G_RIG));
 	G.n = 0;
 	CHECK(tick_until(C_SEL_MAIN, sizeof(C_SEL_MAIN), 400, &t) < 0);
+}
+
+//
+// Addition 32: a rig that acks the band select but stays (an IC-9700, from a CI-V
+// trace): the check reads the old band, the exchange selects back and is given up for
+// the connection; SUB never gets MAIN's frequency
+//
+
+static void test_band_exchange_stuck(void)
+{
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_MAIN_SELECTED[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x07, 0xd2, 0x00, 0xfd };
+	static const uint8_t C_SEL_MAIN[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x07, 0xd0, 0xfd };
+	static const uint8_t C_SEL_SUB[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x07, 0xd1, 0xfd };
+	static const uint8_t C_GET_BAND[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x07, 0xd2, 0xfd };
+	static const uint8_t C_ACK[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0xfb, 0xfd };
+	static const uint8_t C_FREQ_MAIN[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x25, 0x00, 0x00, 0x50, 0x37, 0x98, 0x12, 0xfd };
+	const struct radio_state *st = &G_RIG.st;
+	int64_t t = 0;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed_at(C_ID_9700, sizeof(C_ID_9700), t);
+	feed_at(C_MAIN_SELECTED, sizeof(C_MAIN_SELECTED), t);
+	feed_at(C_FREQ_MAIN, sizeof(C_FREQ_MAIN), t);
+	G.n = 0;
+	CHECK(tick_until(C_SEL_SUB, sizeof(C_SEL_SUB), 800, &t) >= 0);
+	feed_at(C_ACK, sizeof(C_ACK), t);
+
+	// The check reads MAIN, three times
+	for (int i = 0; i < 3; i++) {
+		CHECK(last_is(C_GET_BAND, sizeof(C_GET_BAND)));
+		feed_at(C_MAIN_SELECTED, sizeof(C_MAIN_SELECTED), t);
+	}
+
+	// MAIN selected back, SUB never given MAIN's frequency, no more exchanges
+	CHECK(last_is(C_SEL_MAIN, sizeof(C_SEL_MAIN)));
+	feed_at(C_ACK, sizeof(C_ACK), t);
+	CHECK(G_RIG.xchg_step == 0 && G_RIG.xchg_broken);
+	CHECK(!st->rx[1].freq_valid[0]);
+	CHECK(st->rx[0].freq_hz[0] == 1298375000u);
+	G.n = 0;
+	CHECK(tick_until(C_SEL_SUB, sizeof(C_SEL_SUB), 800, &t) < 0);
 }
 
 //
@@ -1590,6 +1639,7 @@ int main(void)
 	test_slow_poll();
 	test_trace();
 	test_band_exchange();
+	test_band_exchange_stuck();
 	test_tone_squelch();
 
 	if (G_FAILS != 0) {
