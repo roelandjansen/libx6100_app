@@ -660,18 +660,6 @@ static void set_interval(struct rig *r)
 
 static void xchg_setup(struct rig *r);	/* addition 27, below */
 
-//
-// Addition 32 (2026-11-29, not in wfview): the IC-9700 with Dualwatch on. Its SUB band
-// is then on the MAIN band: selecting it gave the MAIN frequency again, and SUB showed
-// it. The band exchange rests while Dualwatch is on; the unselected frequency and mode
-// (25 01 / 26 01, the Dualwatch frequency) are SUB's
-//
-
-static bool xchg_dualwatch(const struct rig *r)
-{
-	return r->xchg_capable && r->st.dual_watch.valid && r->st.dual_watch.value != 0;
-}
-
 static void have_rig_id(struct rig *r, int model)
 {
 	char err[256];
@@ -1103,10 +1091,6 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 		vfo = ke->kind == K_FREQ_UNSEL ? 1 : 0;
 		r->st.rx[receiver].freq_hz[vfo] = bcd_freq(d, dl);
 		r->st.rx[receiver].freq_valid[vfo] = true;
-		if (vfo == 1 && receiver == 0 && xchg_dualwatch(r)) {	/* addition 32 */
-			r->st.rx[1].freq_hz[0] = r->st.rx[0].freq_hz[1];
-			r->st.rx[1].freq_valid[0] = true;
-		}
 		return RADIO_CHG_FREQ;
 
 	case K_MODE_RX:
@@ -1148,8 +1132,6 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 			}
 		}
 		set_mode(r, m, reg, data, filter);
-		if (vfo == 1 && receiver == 0 && xchg_dualwatch(r))	/* addition 32 */
-			set_mode(r, &r->st.rx[1].mode[0], reg, data, filter);
 		return RADIO_CHG_MODE;
 	}
 
@@ -1188,9 +1170,6 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 				r->xchg_next_ms = 0;
 			}
 		}
-		// Addition 32: Dualwatch off, the band exchange reads SUB again at once
-		if (ke->field == offsetof(struct radio_state, dual_watch) && xchg_dualwatch(r) && bcd1(d[0]) == 0)
-			r->xchg_next_ms = 0;
 		store(r, ke, cmd, receiver, bcd1(d[0]));
 		// AGC per receiver too (2026-11-22): on a Command29 rig each receiver has its own and
 		// its answer carries the receiver byte; the single field is whichever came last
@@ -1553,8 +1532,6 @@ static bool xchg_tick(struct rig *r, int64_t now_ms)
 	}
 	if (!r->xchg_on || !r->xchg_capable || !r->st.rx_selected.valid || now_ms < r->xchg_next_ms)
 		return false;
-	if (xchg_dualwatch(r))
-		return false;	/* addition 32: SUB is on the MAIN band */
 	if (r->q[RIG_PRIO_IMMEDIATE].n != 0 || (r->st.transmit.valid && r->st.transmit.value != 0))
 		return false;
 	r->xchg_step = 1;

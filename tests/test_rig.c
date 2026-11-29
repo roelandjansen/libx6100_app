@@ -1521,48 +1521,6 @@ static void test_band_exchange(void)
 }
 
 //
-// Addition 32: the IC-9700 with Dualwatch on (frames from a real one): no band exchange
-// (selecting SUB gave the MAIN frequency), the unselected frequency and mode are SUB's;
-// Dualwatch off, the exchange at once
-//
-
-static void test_dualwatch(void)
-{
-	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
-	static const uint8_t C_MAIN_SELECTED[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x07, 0xd2, 0x00, 0xfd };
-	static const uint8_t C_SEL_SUB[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x07, 0xd1, 0xfd };
-	static const uint8_t C_DW_ON[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x16, 0x59, 0x01, 0xfd };
-	static const uint8_t C_DW_OFF[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x16, 0x59, 0x00, 0xfd };
-	static const uint8_t C_FREQ_MAIN[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x25, 0x00, 0x00, 0x50, 0x37, 0x98, 0x12, 0xfd };
-	static const uint8_t C_FREQ_UNSEL[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x25, 0x01, 0x00, 0x58, 0x37, 0x98, 0x12, 0xfd };
-	static const uint8_t C_MODE_UNSEL[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x26, 0x01, 0x05, 0x00, 0x01, 0xfd };
-	const struct radio_state *st = &G_RIG.st;
-	int64_t t = 0;
-
-	memset(&G, 0, sizeof(G));
-	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
-	tick_n(3, &t);
-	feed_at(C_ID_9700, sizeof(C_ID_9700), t);
-	feed_at(C_MAIN_SELECTED, sizeof(C_MAIN_SELECTED), t);
-	feed_at(C_DW_ON, sizeof(C_DW_ON), t);
-	feed_at(C_FREQ_MAIN, sizeof(C_FREQ_MAIN), t);
-	feed_at(C_FREQ_UNSEL, sizeof(C_FREQ_UNSEL), t);
-	feed_at(C_MODE_UNSEL, sizeof(C_MODE_UNSEL), t);
-	CHECK(st->rx[0].freq_hz[0] == 1298375000u);
-	CHECK(st->rx[1].freq_valid[0] && st->rx[1].freq_hz[0] == 1298375800u);
-	CHECK(st->rx[1].mode[0].valid && st->rx[1].mode[0].reg == 5);
-
-	// No exchange while Dualwatch is on
-	G.n = 0;
-	CHECK(tick_until(C_SEL_SUB, sizeof(C_SEL_SUB), 800, &t) < 0);
-
-	// Off: the exchange comes at once
-	feed_at(C_DW_OFF, sizeof(C_DW_OFF), t);
-	G.n = 0;
-	CHECK(tick_until(C_SEL_SUB, sizeof(C_SEL_SUB), 60, &t) >= 0);
-}
-
-//
 // Addition 29: Tone Squelch Type and DTCS Code/Polarity, read at start-up, set (IC-705)
 //
 
@@ -1632,7 +1590,6 @@ int main(void)
 	test_slow_poll();
 	test_trace();
 	test_band_exchange();
-	test_dualwatch();
 	test_tone_squelch();
 
 	if (G_FAILS != 0) {
