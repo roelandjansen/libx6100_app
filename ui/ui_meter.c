@@ -52,6 +52,9 @@ struct ui_meter {
 	lv_obj_t *canvas;
 	lv_obj_t *l_line1;
 	lv_obj_t *l_line2;
+	lv_obj_t *l_sign;	/* the dBm readout: sign, number, unit at fixed places */
+	lv_obj_t *l_num;
+	lv_obj_t *l_unit;
 	lv_font_t *f_small;
 	lv_font_t *f_big;
 	uint16_t *buf;
@@ -317,6 +320,55 @@ static int32_t left_of(const struct ui_meter *m, const char *widest)
 	return m->w - (int32_t)lround(8.0 * m->k) - sz.x;
 }
 
+//
+// The dBm readout in three parts at fixed places: the sign, the number right-aligned in
+// a box as wide as "888", the unit. With one label it moved with the number's length
+// ("-123dBm", "-97dBm"); now "-123dBm" and "- 97dBm" line up (2026-11-29)
+//
+
+static void set_text(lv_obj_t *l, const char *s);	/* below */
+
+static int32_t text_w(const lv_font_t *font, const char *s)
+{
+	lv_point_t sz;
+
+	lv_text_get_size(&sz, s, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	return sz.x;
+}
+
+static lv_obj_t *readout(struct ui_meter *m, const char *widest, int32_t right, lv_text_align_t align)
+{
+	const lv_font_t *font = lv_obj_get_style_text_font(m->l_line2, 0);
+	lv_obj_t *l = lv_label_create(m->canvas);
+
+	lv_obj_set_style_text_font(l, font, 0);
+	lv_obj_set_style_text_color(l, lv_color_hex(C_GREY), 0);
+	lv_obj_set_style_text_align(l, align, 0);
+	lv_obj_set_width(l, text_w(font, widest));
+	lv_label_set_text(l, "");
+	lv_obj_align(l, LV_ALIGN_BOTTOM_RIGHT, -right, -(int32_t)lround(4.0 * m->k));
+	return l;
+}
+
+static void dbm_text(struct ui_meter *m, double dbm)
+{
+	const long v = lround(dbm);
+	char num[24];
+
+	snprintf(num, sizeof(num), "%ld", v < 0 ? -v : v);
+	set_text(m->l_sign, v < 0 ? "-" : "");
+	set_text(m->l_num, num);
+	set_text(m->l_unit, "dBm");
+	set_text(m->l_line2, "");
+}
+
+static void dbm_clear(struct ui_meter *m)
+{
+	set_text(m->l_sign, "");
+	set_text(m->l_num, "");
+	set_text(m->l_unit, "");
+}
+
 struct ui_meter *ui_meter_create(lv_obj_t *parent, int32_t w, const void *ttf, size_t ttf_len)
 {
 	struct ui_meter *m = calloc(1, sizeof(*m));
@@ -355,6 +407,17 @@ struct ui_meter *ui_meter_create(lv_obj_t *parent, int32_t w, const void *ttf, s
 	lv_label_set_text(m->l_line2, "");
 	// dBm line right aligned: the unit stays put, the number grows to the left
 	lv_obj_align(m->l_line2, LV_ALIGN_BOTTOM_RIGHT, -(int32_t)lround(8.0 * m->k), -(int32_t)lround(4.0 * m->k));
+	{
+		// The dBm readout's parts, right to left: unit, number, sign
+		const lv_font_t *font = lv_obj_get_style_text_font(m->l_line2, 0);
+		const int32_t r0 = (int32_t)lround(8.0 * m->k);
+		const int32_t w_unit = text_w(font, "dBm");
+		const int32_t w_num = text_w(font, "888");
+
+		m->l_unit = readout(m, "dBm", r0, LV_TEXT_ALIGN_LEFT);
+		m->l_num = readout(m, "888", r0 + w_unit, LV_TEXT_ALIGN_RIGHT);
+		m->l_sign = readout(m, "-", r0 + w_unit + w_num, LV_TEXT_ALIGN_RIGHT);
+	}
 
 	redraw_scales(m);
 	return m;
@@ -436,7 +499,6 @@ void ui_meter_rx(struct ui_meter *m, bool valid, double db_over_s9)
 {
 	const double dbm = db_over_s9 - 73.0;
 	char l1[16];
-	char l2[16];
 	double f;
 
 	set_scale(m, SCALE_S, m->full_w);
@@ -444,6 +506,7 @@ void ui_meter_rx(struct ui_meter *m, bool valid, double db_over_s9)
 		ballistics(m, 0.0);
 		set_text(m->l_line1, "");
 		set_text(m->l_line2, "");
+		dbm_clear(m);
 		return;
 	}
 
@@ -466,11 +529,10 @@ void ui_meter_rx(struct ui_meter *m, bool valid, double db_over_s9)
 		else
 			snprintf(l1, sizeof(l1), "S9+%d", o);
 	}
-	snprintf(l2, sizeof(l2), "%.0fdBm", dbm);
 
 	ballistics(m, f);
 	set_text(m->l_line1, l1);
-	set_text(m->l_line2, l2);
+	dbm_text(m, dbm);
 }
 
 void ui_meter_tx(struct ui_meter *m, double watts, double swr, double full_w)
@@ -489,4 +551,5 @@ void ui_meter_tx(struct ui_meter *m, double watts, double swr, double full_w)
 	ballistics(m, f);
 	set_text(m->l_line1, l1);
 	set_text(m->l_line2, l2);
+	dbm_clear(m);
 }
