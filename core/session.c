@@ -132,6 +132,7 @@ struct session {
 	struct ctl_cmd ctlq[C_CTL_QUEUE];
 	atomic_uint step_hz;
 	atomic_bool freq_lock;
+	atomic_bool band_exchange;	/* addition 27: the IC-9700 SUB band read, copied to the rig each tick */
 	atomic_bool tx_mute;
 
 	//
@@ -1181,6 +1182,7 @@ static void *net_thread(void *arg)
 			civ_stream_tick(&s->civ, now);
 			audio_stream_tick(&s->audio, now);
 			if (s->rig_active) {
+				rig_set_band_exchange(&s->rig, atomic_load(&s->band_exchange));
 				rig_tick(&s->rig, now);
 				lanmod_poll(s, now);
 			}
@@ -1286,6 +1288,7 @@ int session_connect(struct session **out, const struct profile *p, const struct 
 	s->u_audio.fd = -1;
 	atomic_init(&s->step_hz, 100u);
 	atomic_init(&s->freq_lock, false);
+	atomic_init(&s->band_exchange, true);
 	atomic_init(&s->last_heartbeat, 0);
 	atomic_init(&s->tx_mute, false);
 	atomic_init(&s->ptt_timeout_en, p->ptt_timeout_enabled);
@@ -1630,6 +1633,11 @@ uint32_t session_get_step(struct session *s)
 void session_set_freq_lock(struct session *s, bool locked)
 {
 	atomic_store(&s->freq_lock, locked);
+}
+
+void session_set_band_exchange(struct session *s, bool on)
+{
+	atomic_store(&s->band_exchange, on);
 }
 
 bool session_get_freq_lock(struct session *s)

@@ -632,6 +632,8 @@ static void set_interval(struct rig *r)
 // Rig ID known: load rig file, set up the initial queue (getInitialRigState)
 //
 
+static void xchg_setup(struct rig *r);	/* addition 27, below */
+
 static void have_rig_id(struct rig *r, int model)
 {
 	char err[256];
@@ -664,6 +666,7 @@ static void have_rig_id(struct rig *r, int model)
 	r->scope_seen = false;	/* Scope On/Off recurs until the first row (below) */
 	r->n_slow = 0;		/* addition 25: filled with the read-once values below */
 	r->slow_next = 0;
+	xchg_setup(r);		/* addition 27 */
 
 	for (i = 0; i < r->def.n_periodic; i++) {
 		const struct rig_periodic *p = &r->def.periodic[i];
@@ -988,6 +991,13 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 		return 0;
 	}
 
+	// Addition 27: the rig's ack (FB) or NG (FA) of a band select of the exchange
+	if ((r->xchg_step == 1 || r->xchg_step == 4) && (p[0] == 0xfb || p[0] == 0xfa)) {
+		r->xchg_ng = p[0] == 0xfa;
+		r->xchg_due = true;
+		return 0;
+	}
+
 	if (r->def.has_command29 && len >= 2 && p[0] == 0x29) {
 		receiver = p[1];
 		p += 2;
@@ -1022,6 +1032,21 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 
 	if (ke == NULL)
 		return 0;
+
+	// Addition 27: during the band exchange the asked frequency / mode is the other
+	// band's (rx[1]); any other frequency, mode or band frame is of the band selected
+	// only for the moment: dropped
+	if (r->xchg_step != 0) {
+		const bool sel = ke->kind == K_BCD1 && ke->field == offsetof(struct radio_state, rx_selected);
+
+		if ((r->xchg_step == 2 && cmd == r->xchg_freq) || (r->xchg_step == 3 && cmd == r->xchg_mode)) {
+			receiver = 1;
+			r->xchg_due = true;
+		} else if (sel || ke->kind == K_FREQ || ke->kind == K_FREQ_UNSEL || ke->kind == K_MODE ||
+				ke->kind == K_MODE_UNSEL || ke->kind == K_DATAMODE_FILTER) {
+			return 0;
+		}
+	}
 
 	switch (ke->kind) {
 	case K_FREQ_RX:
@@ -1096,6 +1121,25 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 			for (rx = 0; rx < (uint8_t)r->st.receivers; rx++) {
 				add_named(r, RIG_PRIO_IMMEDIATE, "RX Frequency", false, rx, false, 0);
 				add_named(r, RIG_PRIO_IMMEDIATE, "RX Mode", false, rx, false, 0);
+			}
+			// Addition 27: the band exchange rig has no RX Frequency: what was selected is
+			// now the other band, swapped at once; the new one read, the other soon
+			if (r->xchg_capable && r->st.rx_selected.valid) {
+				struct radio_rx *a = &r->st.rx[0];
+				struct radio_rx *b = &r->st.rx[1];
+				const uint64_t hz = a->freq_hz[0];
+				const bool hz_ok = a->freq_valid[0];
+				const struct radio_mode m = a->mode[0];
+
+				a->freq_hz[0] = b->freq_hz[0];
+				a->freq_valid[0] = b->freq_valid[0];
+				a->mode[0] = b->mode[0];
+				b->freq_hz[0] = hz;
+				b->freq_valid[0] = hz_ok;
+				b->mode[0] = m;
+				add_named(r, RIG_PRIO_IMMEDIATE, r->def.cmds[r->xchg_freq].type, false, 0, false, 0);
+				add_named(r, RIG_PRIO_IMMEDIATE, r->def.cmds[r->xchg_mode].type, false, 0, false, 0);
+				r->xchg_next_ms = 0;
 			}
 		}
 		store(r, ke, cmd, receiver, bcd1(d[0]));
@@ -1370,6 +1414,121 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 }
 
 //
+// Addition 27 (2026-11-29, not in wfview): the band exchange. A two-receiver rig without
+// Command29 (IC-9700) answers frequency and mode for the selected band only; wfview
+// shows that one. Every C_XCHG_MS, with nothing queued and not in TX, the other band
+// is selected a moment and read: select (ack), frequency, mode, select back (ack). Each
+// step waits for the rig's answer (C_XCHG_STEP_MS at most) and the queue waits for the
+// whole exchange, so a reply is never taken for the wrong band and a PTT goes out on
+// the band the user selected. Unasked frequency / mode frames in between are dropped
+//
+
+#define C_XCHG_MS	3000
+#define C_XCHG_STEP_MS	300
+
+static void xchg_send(struct rig *r, int cmd)
+{
+	struct rig_item it;
+
+	memset(&it, 0, sizeof(it));
+	it.cmd = cmd;
+	send_item(r, &it);
+}
+
+static bool sub_is_selected(const struct rig *r)
+{
+	return r->st.rx_selected.valid && r->st.rx_selected.value == 1;
+}
+
+enum xchg_why {
+	XCHG_OK,		/* the ack or the reply */
+	XCHG_NG,		/* the rig refused */
+	XCHG_TIMEOUT
+};
+
+// The next step after an answer or a time-out
+static void xchg_advance(struct rig *r, int64_t now_ms, enum xchg_why why)
+{
+	switch (r->xchg_step) {
+	case 1:
+		if (why == XCHG_NG) {
+			// NG: the rig did not change bands, nothing to undo
+			r->xchg_step = 0;
+			r->xchg_next_ms = now_ms + C_XCHG_MS;
+			return;
+		}
+		if (why == XCHG_TIMEOUT) {
+			// No answer: it may have changed bands, select back
+			r->xchg_step = 4;
+			xchg_send(r, r->xchg_sel[sub_is_selected(r) ? 1 : 0]);
+			break;
+		}
+		r->xchg_step = 2;
+		xchg_send(r, r->xchg_freq);
+		break;
+	case 2:
+		r->xchg_step = 3;
+		xchg_send(r, r->xchg_mode);
+		break;
+	case 3:
+		r->xchg_step = 4;
+		xchg_send(r, r->xchg_sel[sub_is_selected(r) ? 1 : 0]);
+		break;
+	default:
+		r->xchg_step = 0;
+		r->xchg_next_ms = now_ms + C_XCHG_MS;
+		return;
+	}
+	r->xchg_deadline_ms = now_ms + C_XCHG_STEP_MS;
+}
+
+// From rig_tick: true while the exchange holds the line (the queue waits)
+static bool xchg_tick(struct rig *r, int64_t now_ms)
+{
+	if (r->xchg_step != 0) {
+		if (now_ms >= r->xchg_deadline_ms)
+			xchg_advance(r, now_ms, XCHG_TIMEOUT);
+		return r->xchg_step != 0;
+	}
+	if (!r->xchg_on || !r->xchg_capable || !r->st.rx_selected.valid || now_ms < r->xchg_next_ms)
+		return false;
+	if (r->q[RIG_PRIO_IMMEDIATE].n != 0 || (r->st.transmit.valid && r->st.transmit.value != 0))
+		return false;
+	r->xchg_step = 1;
+	r->xchg_deadline_ms = now_ms + C_XCHG_STEP_MS;
+	xchg_send(r, r->xchg_sel[sub_is_selected(r) ? 0 : 1]);
+	return true;
+}
+
+// At the rig file: can this rig do it
+static void xchg_setup(struct rig *r)
+{
+	const int f_sel = rig_cmd_index(r, "Selected Freq");
+	const int m_sel = rig_cmd_index(r, "Selected Mode");
+
+	r->xchg_step = 0;
+	r->xchg_due = false;
+	r->xchg_next_ms = 0;
+	r->xchg_sel[0] = rig_cmd_index(r, "VFO Main Select");
+	r->xchg_sel[1] = rig_cmd_index(r, "VFO Sub Select");
+	r->xchg_freq = f_sel >= 0 ? f_sel : rig_cmd_index(r, "Freq Get");
+	r->xchg_mode = m_sel >= 0 ? m_sel : rig_cmd_index(r, "Mode Get");
+	r->xchg_capable = r->st.receivers > 1 && !r->def.has_command29 && r->xchg_sel[0] >= 0 &&
+		r->xchg_sel[1] >= 0 && rig_cmd_index(r, "VFO Main/Sub Band") >= 0 && r->xchg_freq >= 0 &&
+		r->xchg_mode >= 0;
+}
+
+void rig_set_band_exchange(struct rig *r, bool on)
+{
+	r->xchg_on = on;
+}
+
+bool rig_band_exchange_active(const struct rig *r)
+{
+	return r->xchg_on && r->xchg_capable;
+}
+
+//
 // parseData: split on FD, check FE FE and the "to" address
 //
 
@@ -1421,6 +1580,11 @@ void rig_input(struct rig *r, const uint8_t *civ, size_t len, int64_t now_ms)
 				start++;
 			if (start + 1 < r->in_len)
 				groups |= parse_frame(r, r->in + start, r->in_len - start, now_ms);
+			if (r->xchg_due) {
+				r->xchg_due = false;
+				xchg_advance(r, now_ms, r->xchg_ng && r->xchg_step == 1 ? XCHG_NG : XCHG_OK);
+				r->xchg_ng = false;
+			}
 			r->in_len = 0;
 			if (r->failed)
 				return;
@@ -1448,10 +1612,15 @@ void rig_init(struct rig *r, const char *rig_dir, uint32_t baudrate, int poll_ms
 	r->ev = *ev;
 	r->civ_addr = 0x00;
 	r->counter = RIG_PRIO_IMMEDIATE;
+	r->xchg_on = true;	/* addition 27 */
 	for (i = 0; i < RADIO_MAX_RX; i++)
 		scope_asm_reset(&r->scope[i]);
 	set_interval(r);
 	r->t_next = now_ms + r->interval_ms;
+
+	// Addition 27: the band exchange holds the line while it runs
+	if (xchg_tick(r, now_ms))
+		return;
 
 	it.cmd = RIG_CMD_ID;
 	it.receiver = 0;
@@ -1477,6 +1646,10 @@ void rig_tick(struct rig *r, int64_t now_ms)
 	if (r->failed || now_ms < r->t_next)
 		return;
 	r->t_next = now_ms + r->interval_ms;
+
+	// Addition 27: the band exchange holds the line while it runs
+	if (xchg_tick(r, now_ms))
+		return;
 
 	if (r->q[RIG_PRIO_IMMEDIATE].n == 0) {
 		const unsigned int c = r->counter;

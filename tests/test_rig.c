@@ -1357,6 +1357,112 @@ static void test_slow_poll(void)
 	CHECK(G_RIG.st.rx[1].manual_notch.valid && G_RIG.st.rx[1].manual_notch.value == 1);
 }
 
+//
+// Addition 27: the band exchange (IC-9700, two receivers, no Command29): the other band
+// selected, read into rx[1] and selected back, each step after the rig's answer; the
+// queue waits; unasked frequency frames dropped; a band change swaps; not in TX
+//
+
+static void feed_at(const uint8_t *f, size_t len, int64_t t)
+{
+	rig_input(&G_RIG, f, len, t);
+}
+
+static bool last_is(const uint8_t *f, size_t len)
+{
+	return G.n > 0 && G.n <= C_MAX_OUT && G.len[G.n - 1] == len && memcmp(G.f[G.n - 1], f, len) == 0;
+}
+
+// Tick until the last frame sent is f (at most n ticks): the ticks it took, -1 never
+static int tick_until(const uint8_t *f, size_t len, int n, int64_t *t)
+{
+	for (int i = 0; i < n; i++) {
+		tick_n(1, t);
+		if (last_is(f, len))
+			return i;
+	}
+	return -1;
+}
+
+static void test_band_exchange(void)
+{
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_MAIN_SELECTED[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x07, 0xd2, 0x00, 0xfd };
+	static const uint8_t C_SUB_SELECTED[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x07, 0xd2, 0x01, 0xfd };
+	static const uint8_t C_SEL_MAIN[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x07, 0xd0, 0xfd };
+	static const uint8_t C_SEL_SUB[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x07, 0xd1, 0xfd };
+	static const uint8_t C_GET_FREQ[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x25, 0x00, 0xfd };
+	static const uint8_t C_GET_MODE[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x26, 0x00, 0xfd };
+	static const uint8_t C_ACK[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0xfb, 0xfd };
+	static const uint8_t C_FREQ_MAIN[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x25, 0x00, 0x00, 0x00, 0x30, 0x44, 0x01, 0xfd };
+	static const uint8_t C_FREQ_SUB[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x25, 0x00, 0x00, 0x00, 0x00, 0x35, 0x04, 0xfd };
+	static const uint8_t C_MODE_SUB[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x26, 0x00, 0x05, 0x00, 0x01, 0xfd };
+	static const uint8_t C_BCAST_FREQ[] = { 0xfe, 0xfe, 0x00, 0xa2, 0x00, 0x00, 0x00, 0x00, 0x35, 0x04, 0xfd };
+	static const uint8_t C_TX_ON[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x1c, 0x00, 0x01, 0xfd };
+	static const uint8_t C_TX_OFF[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x1c, 0x00, 0x00, 0xfd };
+	const struct radio_state *st = &G_RIG.st;
+	int64_t t = 0;
+	size_t n0;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed_at(C_ID_9700, sizeof(C_ID_9700), t);
+	CHECK(G_RIG.have_caps && st->receivers == 2 && rig_band_exchange_active(&G_RIG));
+	feed_at(C_MAIN_SELECTED, sizeof(C_MAIN_SELECTED), t);
+	feed_at(C_FREQ_MAIN, sizeof(C_FREQ_MAIN), t);
+	CHECK(st->rx[0].freq_valid[0] && st->rx[0].freq_hz[0] == 144300000u);
+
+	// The start-up reads first, then SUB selected for the exchange
+	G.n = 0;
+	CHECK(tick_until(C_SEL_SUB, sizeof(C_SEL_SUB), 800, &t) >= 0);
+
+	// Waiting for the ack: nothing else goes out; a broadcast of the SUB frequency
+	// (selected for the moment) does not land on MAIN
+	n0 = G.n;
+	tick_n(5, &t);
+	CHECK(G.n == n0);
+	feed_at(C_BCAST_FREQ, sizeof(C_BCAST_FREQ), t);
+	CHECK(st->rx[0].freq_hz[0] == 144300000u);
+
+	// Ack: the frequency read, its answer into rx[1]; then the mode; then MAIN again
+	feed_at(C_ACK, sizeof(C_ACK), t);
+	CHECK(last_is(C_GET_FREQ, sizeof(C_GET_FREQ)));
+	feed_at(C_FREQ_SUB, sizeof(C_FREQ_SUB), t);
+	CHECK(st->rx[1].freq_valid[0] && st->rx[1].freq_hz[0] == 435000000u);
+	CHECK(st->rx[0].freq_hz[0] == 144300000u);
+	CHECK(last_is(C_GET_MODE, sizeof(C_GET_MODE)));
+	feed_at(C_MODE_SUB, sizeof(C_MODE_SUB), t);
+	CHECK(st->rx[1].mode[0].valid && st->rx[1].mode[0].reg == 5);
+	CHECK(last_is(C_SEL_MAIN, sizeof(C_SEL_MAIN)));
+	feed_at(C_ACK, sizeof(C_ACK), t);
+	CHECK(G_RIG.xchg_step == 0);
+
+	// No answer at all: after the step time-out MAIN is selected again all the same
+	G.n = 0;
+	CHECK(tick_until(C_SEL_SUB, sizeof(C_SEL_SUB), 400, &t) >= 0);
+	CHECK(tick_until(C_SEL_MAIN, sizeof(C_SEL_MAIN), 40, &t) >= 0);
+	tick_n(40, &t);
+	CHECK(G_RIG.xchg_step == 0);
+
+	// In TX: no exchange
+	feed_at(C_TX_ON, sizeof(C_TX_ON), t);
+	G.n = 0;
+	CHECK(tick_until(C_SEL_SUB, sizeof(C_SEL_SUB), 400, &t) < 0);
+	feed_at(C_TX_OFF, sizeof(C_TX_OFF), t);
+
+	// SUB selected on the rig: MAIN's values now the other band's, SUB's selected
+	feed_at(C_SUB_SELECTED, sizeof(C_SUB_SELECTED), t);
+	CHECK(st->rx[0].freq_hz[0] == 435000000u && st->rx[1].freq_hz[0] == 144300000u);
+	CHECK(st->rx[0].mode[0].reg == 5);
+
+	// Turned off: no more exchanges
+	rig_set_band_exchange(&G_RIG, false);
+	CHECK(!rig_band_exchange_active(&G_RIG));
+	G.n = 0;
+	CHECK(tick_until(C_SEL_MAIN, sizeof(C_SEL_MAIN), 400, &t) < 0);
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -1380,6 +1486,7 @@ int main(void)
 	test_fixed_edges();
 	test_tone();
 	test_slow_poll();
+	test_band_exchange();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_rig: %d failure(s)\n", G_FAILS);
