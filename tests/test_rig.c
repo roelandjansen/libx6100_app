@@ -94,8 +94,8 @@ static void test_rigfile(void)
 	CHECK(G_DEF.n_filters == 3);
 	CHECK(G_DEF.n_spans == 6);
 	CHECK(G_DEF.n_meters == 42);
-	CHECK(strcmp(G_DEF.spans[4].name, "\xc2\xb1" "24 kHz") == 0);
-	CHECK(G_DEF.spans[4].freq == 24000);
+	CHECK(strcmp(G_DEF.spans[4].name, "\xc2\xb1" "25 kHz") == 0);
+	CHECK(G_DEF.spans[4].freq == 25000);
 
 	c = rigfile_cmd(&G_DEF, "S Meter");
 	CHECK(c != NULL && c->n == 2 && c->bytes[0] == 0x15 && c->bytes[1] == 0x02 && c->max == 255);
@@ -1143,7 +1143,7 @@ static void test_controls(void)
 	static const uint8_t C_USB[] = { 0xfe, 0xfe, 0x61, 0xe1, 0x26, 0x00, 0x01, 0x00, 0x02, 0xfd };
 	static const uint8_t C_AGC2[] = { 0xfe, 0xfe, 0x61, 0xe1, 0x16, 0x12, 0x02, 0xfd };
 	static const uint8_t C_RFG[] = { 0xfe, 0xfe, 0x61, 0xe1, 0x14, 0x02, 0x01, 0x28, 0xfd };
-	static const uint8_t C_SPAN[] = { 0xfe, 0xfe, 0x61, 0xe1, 0x27, 0x15, 0x00, 0x00, 0x40, 0x02, 0x00, 0x00, 0xfd };
+	static const uint8_t C_SPAN[] = { 0xfe, 0xfe, 0x61, 0xe1, 0x27, 0x15, 0x00, 0x00, 0x50, 0x02, 0x00, 0x00, 0xfd };
 	static const uint8_t C_SMODE[] = { 0xfe, 0xfe, 0x61, 0xe1, 0x27, 0x14, 0x00, 0x01, 0xfd };
 	static const uint8_t C_PRE[] = { 0xfe, 0xfe, 0x61, 0xe1, 0x16, 0x02, 0x01, 0xfd };
 	static const uint8_t C_AGC_GET[] = { 0xfe, 0xfe, 0x61, 0xe1, 0x16, 0x12, 0xfd };
@@ -1211,7 +1211,7 @@ static void test_controls(void)
 
 	// Scope: span from the rig file list only, mode fixed
 	G.n = 0;
-	CHECK(rig_set_span(&G_RIG, 0, 24000) == 0);
+	CHECK(rig_set_span(&G_RIG, 0, 25000) == 0);
 	CHECK(rig_set_span(&G_RIG, 0, 7000) == RIG_ERR_RANGE);
 	CHECK(rig_set_value(&G_RIG, "Scope Mode", 0, 1) == 0);
 	drain(&t);
