@@ -113,6 +113,14 @@ static void test_rigfile(void)
 	CHECK(rigfile_load(&G_DEF, "rigs/IC-7760.rig", err, sizeof(err)) == 0);
 	CHECK(G_DEF.receivers == 2);
 
+	// IC-9700: the MAIN / SUB band exchange (07 B0) can be sent (CHANGE); no M=S, the
+	// two receivers are never on one band
+	CHECK(rigfile_load(&G_DEF, "rigs/IC-9700.rig", err, sizeof(err)) == 0);
+	CHECK(G_DEF.receivers == 2);
+	c = rigfile_cmd(&G_DEF, "VFO Swap M/S");
+	CHECK(c != NULL && c->n == 2 && c->bytes[0] == 0x07 && c->bytes[1] == 0xb0 && c->set);
+	CHECK(rigfile_cmd(&G_DEF, "VFO Equal MS") == NULL);
+
 	// Directory scan by CI-V address
 	CHECK(rigfile_find(&G_DEF, "rigs", 0x61, err, sizeof(err)) == 0);
 	CHECK(strcmp(G_DEF.model, "X6100") == 0);
