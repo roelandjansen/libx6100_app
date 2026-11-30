@@ -170,6 +170,22 @@ struct radio_scope_edge {
 	uint64_t high_hz;
 };
 
+//
+// A band stacking register as read from the rig (addition 39): the band's code (the rig
+// file's BSR), the register (1 the latest) and what it holds
+//
+
+struct radio_band_stack {
+	bool valid;
+	int bsr;
+	int reg;
+	uint64_t freq_hz;
+	int mode_reg;		/* the CI-V mode code (as radio_mode.reg) */
+	int mode_num;		/* the rig file's mode Num, -1 when the file has no such mode */
+	int filter;		/* FIL1-3 */
+	int data;		/* 0 off, 1-3 D1-D3 */
+};
+
 struct radio_state {
 
 	//

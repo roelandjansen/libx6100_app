@@ -255,7 +255,8 @@ enum session_ctl_op {
 	SESSION_CTL_RX_TUNE,
 	SESSION_CTL_CW,		/* addition 16: name = up to 30 characters, a = 1 stop */
 	SESSION_CTL_MEM,	/* addition 18: a = channel, b = 0 read, 1 select, 2 write, 3 to VFO, 4 clear (19) */
-	SESSION_CTL_EDGE	/* addition 20: a = range, b = edge, vfo = 0 read / 1 set, u = low, c = high */
+	SESSION_CTL_EDGE,	/* addition 20: a = range, b = edge, vfo = 0 read / 1 set, u = low, c = high */
+	SESSION_CTL_BSTACK	/* addition 39: a = the band's BSR code */
 };
 
 int session_set_freq(struct session *s, uint8_t vfo, uint64_t hz);
@@ -327,6 +328,12 @@ int session_read_fixed_edge(struct session *s, int range, int edge);
 int session_set_fixed_edge(struct session *s, int range, int edge, uint64_t low_hz, uint64_t high_hz);
 bool session_get_fixed_edge(struct session *s, int range, int edge, struct radio_scope_edge *out);
 uint32_t session_fixed_edge_seq(struct session *s);
+
+// Addition 39: read a band's latest band stacking register (bsr: the rig file band's BSR);
+// the last answer and a count of the answers (it changes when one comes)
+int session_read_band_stack(struct session *s, int bsr);
+bool session_get_band_stack(struct session *s, struct radio_band_stack *out);
+uint32_t session_band_stack_seq(struct session *s);
 void tx_set_ptt_timeout(struct session *s, int enabled, int seconds);
 
 //

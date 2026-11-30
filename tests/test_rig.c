@@ -1664,6 +1664,63 @@ static void test_tone_squelch(void)
 	CHECK(sent(C_SET_TYPE, sizeof(C_SET_TYPE)));
 }
 
+// Addition 39: the band stacking register, read with its band and register, decoded
+static void test_band_stack(void)
+{
+	static const uint8_t C_ID_705[] = { 0xfe, 0xfe, 0xe1, 0xa4, 0x19, 0x00, 0xa4, 0xfd };
+	static const uint8_t C_READ_80M[] = { 0xfe, 0xfe, 0xa4, 0xe1, 0x1a, 0x01, 0x02, 0x01, 0xfd };
+	static const uint8_t C_READ_20M[] = { 0xfe, 0xfe, 0xa4, 0xe1, 0x1a, 0x01, 0x05, 0x01, 0xfd };
+	static const uint8_t C_BSR_80M[] = {
+		0xfe, 0xfe, 0xe1, 0xa4, 0x1a, 0x01, 0x02, 0x01,
+		0x00, 0x00, 0x70, 0x03, 0x00,	/* 3.700 MHz */
+		0x00, 0x02,			/* LSB, FIL2 */
+		0x10,				/* data on, no tone */
+		0x00, 0x08, 0x85, 0x00, 0x08, 0x85,
+		0xfd
+	};
+	static const uint8_t C_BSR_SHORT[] = {
+		0xfe, 0xfe, 0xe1, 0xa4, 0x1a, 0x01, 0x05, 0x01,
+		0x00, 0x00, 0x07, 0x14, 0x00,	/* 14.070 MHz */
+		0x01, 0x01,			/* USB, FIL1; no data byte */
+		0xfd
+	};
+	struct radio_band_stack *b = &G_RIG.bstack;
+	int64_t t = 0;
+	int ticks;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_705, sizeof(C_ID_705));
+	CHECK(G_RIG.have_caps);
+
+	CHECK(rig_read_band_stack(&G_RIG, 0) == RIG_ERR_RANGE);
+	CHECK(rig_read_band_stack(&G_RIG, 100) == RIG_ERR_RANGE);
+
+	// Two band keys before the first goes out: only the later read is sent (unique)
+	G.n = 0;
+	CHECK(rig_read_band_stack(&G_RIG, 5) == 0);
+	CHECK(rig_read_band_stack(&G_RIG, 2) == 0);
+	for (ticks = 0; ticks < 600 && !sent(C_READ_80M, sizeof(C_READ_80M)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_READ_80M, sizeof(C_READ_80M)));
+	CHECK(!sent(C_READ_20M, sizeof(C_READ_20M)));
+	CHECK(!b->valid && G_RIG.bstack_seq == 0);
+
+	feed(C_BSR_80M, sizeof(C_BSR_80M));
+	CHECK(G_RIG.bstack_seq == 1);
+	CHECK(b->valid && b->bsr == 2 && b->reg == 1);
+	CHECK(b->freq_hz == 3700000);
+	CHECK(b->mode_reg == 0 && b->mode_num == 0);	/* LSB */
+	CHECK(b->filter == 2 && b->data == 1);
+
+	// Without the data / tone byte: data off
+	feed(C_BSR_SHORT, sizeof(C_BSR_SHORT));
+	CHECK(G_RIG.bstack_seq == 2);
+	CHECK(b->valid && b->bsr == 5 && b->freq_hz == 14070000);
+	CHECK(b->mode_num == 1 && b->filter == 1 && b->data == 0);
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -1692,6 +1749,7 @@ int main(void)
 	test_band_exchange_stuck();
 	test_smeter_both();
 	test_tone_squelch();
+	test_band_stack();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_rig: %d failure(s)\n", G_FAILS);

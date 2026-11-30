@@ -124,6 +124,8 @@ struct session {
 	uint32_t mem_seq;
 	struct radio_scope_edge edge[RIG_MAX_EDGE_RANGES][4];	/* addition 20 */
 	uint32_t edge_seq;
+	struct radio_band_stack bstack;	/* addition 39 */
+	uint32_t bstack_seq;
 
 	//
 	// Control queue (under lock) and client-side settings
@@ -465,6 +467,10 @@ static void rig_changed(void *ctx, uint32_t groups)
 	if (s->rig.mem_seq != s->mem_seq) {
 		memcpy(s->mem, s->rig.mem, sizeof(s->mem));
 		s->mem_seq = s->rig.mem_seq;
+	}
+	if (s->rig.bstack_seq != s->bstack_seq) {
+		s->bstack = s->rig.bstack;
+		s->bstack_seq = s->rig.bstack_seq;
 	}
 	pthread_mutex_unlock(&s->lock);
 
@@ -1065,6 +1071,9 @@ static void flush_ctl(struct session *s)
 			case SESSION_CTL_EDGE:
 				rc = c->vfo != 0 ? rig_set_fixed_edge(&s->rig, c->a, c->b, c->u, (uint64_t)c->c) :
 					rig_read_fixed_edge(&s->rig, c->a, c->b);
+				break;
+			case SESSION_CTL_BSTACK:
+				rc = rig_read_band_stack(&s->rig, c->a);
 				break;
 			case SESSION_CTL_VALUE:
 				rc = rig_set_value(&s->rig, c->name, c->vfo, c->a);
@@ -1998,6 +2007,42 @@ uint32_t session_fixed_edge_seq(struct session *s)
 
 	pthread_mutex_lock(&s->lock);
 	seq = s->edge_seq;
+	pthread_mutex_unlock(&s->lock);
+	return seq;
+}
+
+//
+// Band stacking register (addition 39)
+//
+
+int session_read_band_stack(struct session *s, int bsr)
+{
+	struct ctl_cmd c;
+
+	memset(&c, 0, sizeof(c));
+	c.op = SESSION_CTL_BSTACK;
+	c.a = bsr;
+	return ctl_push(s, &c);
+}
+
+bool session_get_band_stack(struct session *s, struct radio_band_stack *out)
+{
+	bool ok;
+
+	pthread_mutex_lock(&s->lock);
+	ok = s->bstack.valid;
+	if (ok)
+		*out = s->bstack;
+	pthread_mutex_unlock(&s->lock);
+	return ok;
+}
+
+uint32_t session_band_stack_seq(struct session *s)
+{
+	uint32_t seq;
+
+	pthread_mutex_lock(&s->lock);
+	seq = s->bstack_seq;
 	pthread_mutex_unlock(&s->lock);
 	return seq;
 }

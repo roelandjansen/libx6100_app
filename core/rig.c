@@ -59,6 +59,7 @@ enum kind {
 	K_SCOPE_FIXED,		// addition 20: Scope Fixed Edge Freq: range, edge, low, high
 	K_TONE,			// addition 22: Tone / TSQL Frequency, BCD 100 / 10 Hz, 1 / 0.1 Hz after a 00 byte
 	K_DTCS,			// addition 29: DTCS Code/Polarity: polarity (TX, RX nibbles), 0 hundreds, tens / units
+	K_BAND_STACK,		// addition 39: Band Stacking Reg: band, register, freq, mode, filter, data / tone
 	K_IGNORE
 };
 
@@ -180,6 +181,7 @@ static const struct kind_entry C_KINDS[] = {
 	// Addition 20 (2026-11-28): the scope during TX, the scope fixed edges
 	{ "Scope During TX", K_BOOL, F(scope_during_tx), 0 },
 	{ "Scope Fixed Edge Freq", K_SCOPE_FIXED, 0, 0 },
+	{ "Band Stacking Reg", K_BAND_STACK, 0, 0 },		/* addition 39 */
 
 	{ "Scope Wave Data", K_SCOPE_WAVE, 0, 0 },
 	{ "Scope Mode", K_SCOPE_MODE, 0, 0 },
@@ -1349,6 +1351,33 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 		return RADIO_CHG_SCOPE_CFG;
 	}
 
+	case K_BAND_STACK: {
+		// Addition 39: 1A 01 band register freq(5) mode filter, then (most rigs) the data
+		// mode in the high nibble of the next byte with the tone type in the low one, and
+		// the tone settings after it (not used)
+		struct radio_band_stack *b = &r->bstack;
+
+		if (dl < 9)
+			return 0;
+		memset(b, 0, sizeof(*b));
+		b->bsr = bcd1(d[0]);
+		b->reg = bcd1(d[1]);
+		b->freq_hz = bcd_freq(d + 2, 5);
+		b->mode_reg = bcd1(d[7]);
+		b->filter = d[8];
+		b->data = dl >= 10 ? (d[9] >> 4) & 0x0f : 0;
+		b->mode_num = -1;
+		for (size_t m = 0; m < r->def.n_modes; m++) {
+			if (r->def.modes[m].reg == b->mode_reg) {
+				b->mode_num = r->def.modes[m].num;
+				break;
+			}
+		}
+		b->valid = b->freq_hz != 0;
+		r->bstack_seq++;
+		return RADIO_CHG_FLAGS;
+	}
+
 	case K_SCOPE_WAVE: {
 		struct radio_scope_row *row;
 
@@ -2507,6 +2536,38 @@ bool rig_get_fixed_edge(const struct rig *r, int range, int edge, struct radio_s
 		return false;
 	*out = r->edge[range - 1][edge - 1];
 	return true;
+}
+
+//
+// Band stacking register (addition 39): 1A 01 band 01, the band's latest register
+//
+
+int rig_read_band_stack(struct rig *r, int bsr)
+{
+	const int cmd = rig_cmd_index(r, "Band Stacking Reg");
+	struct rig_item it;
+
+	if (!r->have_caps)
+		return RIG_ERR_NO_CAPS;
+	if (cmd < 0 || !r->def.cmds[cmd].get)
+		return RIG_ERR_UNSUPPORTED;
+	if (bsr < 1 || bsr > 99)
+		return RIG_ERR_RANGE;
+
+	// A get with the band and the register as its argument; unique, a later band key
+	// takes the place of one still waiting
+	it.cmd = cmd;
+	it.receiver = 0;
+	it.recurring = false;
+	it.has_value = false;
+	it.value = 0;
+	it.range_check = false;
+	it.arg = true;
+	it.val[0] = bcd_encode_char(bsr);
+	it.val[1] = 0x01;
+	it.vlen = 2;
+	rig_queue_add(r, RIG_PRIO_IMMEDIATE, &it, true);
+	return 0;
 }
 
 //

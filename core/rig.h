@@ -153,6 +153,12 @@ struct rig {
 	//
 	struct radio_scope_edge edge[RIG_MAX_EDGE_RANGES][4];
 	uint32_t edge_seq;
+
+	//
+	// The last band stacking register read (addition 39)
+	//
+	struct radio_band_stack bstack;
+	uint32_t bstack_seq;
 };
 
 //
@@ -214,6 +220,10 @@ int rig_read_fixed_edge(struct rig *r, int range, int edge);
 int rig_set_fixed_edge(struct rig *r, int range, int edge, uint64_t low_hz, uint64_t high_hz);
 bool rig_get_fixed_edge(const struct rig *r, int range, int edge, struct radio_scope_edge *out);
 int rig_get(struct rig *r, const char *type, uint8_t receiver);
+
+// Addition 39: read a band's latest band stacking register (1A 01 band 01; band the rig
+// file's BSR of that band). The answer lands in bstack, bstack_seq counts the answers
+int rig_read_band_stack(struct rig *r, int bsr);
 uint64_t rig_round_frequency(uint64_t freq, int steps, uint32_t step_hz);
 
 //
