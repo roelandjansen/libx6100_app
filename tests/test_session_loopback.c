@@ -325,6 +325,43 @@ int main(void)
 	CHECK(f.mod_sets == 1);
 	CHECK(f.mod_value == 3);
 
+	// Addition 31: a rig file command without a value (VFO Swap A/B, 07 B0) is in the
+	// CI-V trace, which goes to stderr: caught in a file for the check
+	{
+		char path[] = "/tmp/test_trace_XXXXXX";
+		const int tfd = mkstemp(path);
+		const int saved = dup(STDERR_FILENO);
+		char text[65536];
+		size_t got = 0;
+		FILE *tf;
+
+		CHECK(tfd >= 0 && saved >= 0);
+		fflush(stderr);
+		dup2(tfd, STDERR_FILENO);
+		session_set_trace(s, true);
+		CHECK(session_send_cmd(s, "VFO Swap A/B") == 0);
+		until = clock_mono_ms() + 600;
+		while (clock_mono_ms() < until) {
+			srv_poll(&f, 20);
+			srv_send_data(&f);
+		}
+		session_set_trace(s, false);
+		srv_poll(&f, 100);
+		fflush(stderr);
+		dup2(saved, STDERR_FILENO);
+		close(saved);
+		tf = fdopen(tfd, "r");
+		CHECK(tf != NULL);
+		if (tf != NULL) {
+			rewind(tf);
+			got = fread(text, 1, sizeof(text) - 1, tf);
+			fclose(tf);
+		}
+		text[got] = '\0';
+		unlink(path);
+		CHECK(strstr(text, "civ > fe fe 61 e1 07 b0 fd\n") != NULL);
+	}
+
 	session_disconnect(s);
 
 	// Collect the disconnect packets: the token back, and 0x05 three times on each stream

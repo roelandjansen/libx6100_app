@@ -958,6 +958,19 @@ static void drain(struct session *s, struct udp_socket *u, int which, int64_t no
 // Send queued CI-V (network thread)
 //
 
+// Addition 31: the frames of our own (a rig file command without a value, power on / off,
+// DATA OFF MOD) in the CI-V trace too, as the rig layer writes its own ("civ > ...")
+static void trace_civ(struct session *s, const uint8_t *f, size_t n)
+{
+	if (!atomic_load(&s->trace))
+		return;
+	fputs("civ >", stderr);
+	for (size_t i = 0; i < n; i++)
+		fprintf(stderr, " %02x", f[i]);
+	fputc('\n', stderr);
+	fflush(stderr);
+}
+
 static void flush_civq(struct session *s, int64_t now)
 {
 	uint8_t local[C_CIV_QUEUE];
@@ -974,8 +987,10 @@ static void flush_civq(struct session *s, int64_t now)
 		const size_t n = (size_t)local[off] | ((size_t)local[off + 1] << 8);
 
 		off += 2;
-		if (s->streams_open)
+		if (s->streams_open) {
 			civ_stream_send(&s->civ, local + off, n, now);
+			trace_civ(s, local + off, n);
+		}
 		off += n;
 	}
 }
