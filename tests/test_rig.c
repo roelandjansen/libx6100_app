@@ -1766,6 +1766,55 @@ static void test_vsc(void)
 	CHECK(sent(C_SET_MAIN_ON, sizeof(C_SET_MAIN_ON)));
 }
 
+//
+// Addition 41: Scope Averaging, the rig's own (1A 05 0178 on the IC-705; the number per
+// rig from its CI-V manual): read at start-up, decoded, set
+//
+
+static void test_scope_avg(void)
+{
+	static const uint8_t C_ID_705[] = { 0xfe, 0xfe, 0xe1, 0xa4, 0x19, 0x00, 0xa4, 0xfd };
+	static const uint8_t C_GET[] = { 0xfe, 0xfe, 0xa4, 0xe1, 0x1a, 0x05, 0x01, 0x78, 0xfd };
+	static const uint8_t C_AVG_3[] = { 0xfe, 0xfe, 0xe1, 0xa4, 0x1a, 0x05, 0x01, 0x78, 0x02, 0xfd };
+	static const uint8_t C_SET_4[] = { 0xfe, 0xfe, 0xa4, 0xe1, 0x1a, 0x05, 0x01, 0x78, 0x03, 0xfd };
+	static const struct { const char *file; uint8_t hi; uint8_t lo; } C_RIGS[] = {
+		{ "rigs/IC-705.rig", 0x01, 0x78 }, { "rigs/IC-9700.rig", 0x01, 0x92 },
+		{ "rigs/IC-7610.rig", 0x01, 0x70 }, { "rigs/IC-785x.rig", 0x01, 0x87 },
+		{ "rigs/IC-7760.rig", 0x02, 0x12 },
+	};
+	const struct radio_state *st = &G_RIG.st;
+	const struct rig_cmd *c;
+	char err[256];
+	int64_t t = 0;
+	int ticks;
+
+	for (size_t i = 0; i < sizeof(C_RIGS) / sizeof(C_RIGS[0]); i++) {
+		CHECK(rigfile_load(&G_DEF, C_RIGS[i].file, err, sizeof(err)) == 0);
+		c = rigfile_cmd(&G_DEF, "Scope Averaging");
+		CHECK(c != NULL && c->n == 4 && c->bytes[0] == 0x1a && c->bytes[1] == 0x05 &&
+			c->bytes[2] == C_RIGS[i].hi && c->bytes[3] == C_RIGS[i].lo && c->get && c->set && c->max == 3);
+	}
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_705, sizeof(C_ID_705));
+	CHECK(G_RIG.have_caps);
+	G.n = 0;
+	for (ticks = 0; ticks < 600 && !sent(C_GET, sizeof(C_GET)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET, sizeof(C_GET)));
+	feed(C_AVG_3, sizeof(C_AVG_3));
+	CHECK(st->scope_avg.valid && st->scope_avg.value == 2);
+
+	G.n = 0;
+	CHECK(rig_set_value(&G_RIG, "Scope Averaging", 0, 3) == 0);
+	CHECK(rig_set_value(&G_RIG, "Scope Averaging", 0, 4) == RIG_ERR_RANGE);
+	for (ticks = 0; ticks < 100 && !sent(C_SET_4, sizeof(C_SET_4)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_SET_4, sizeof(C_SET_4)));
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -1796,6 +1845,7 @@ int main(void)
 	test_tone_squelch();
 	test_band_stack();
 	test_vsc();
+	test_scope_avg();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_rig: %d failure(s)\n", G_FAILS);

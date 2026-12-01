@@ -289,6 +289,7 @@ struct radio_state {
 	struct radio_value anti_vox;	/* Anti-Vox Gain: 0-255 */
 	struct radio_value mem_channel;	/* Memory Mode: the selected memory channel (addition 18) */
 	struct radio_value scope_during_tx;	/* Scope During TX: the scope runs in TX (addition 20) */
+	struct radio_value scope_avg;		/* Scope Averaging (addition 41): 0 off, 1-3 the rig averages 2-4 sweeps */
 
 	uint32_t frames_decoded;
 	uint32_t frames_unmatched;

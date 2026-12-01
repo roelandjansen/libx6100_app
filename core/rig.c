@@ -181,6 +181,7 @@ static const struct kind_entry C_KINDS[] = {
 
 	// Addition 20 (2026-11-28): the scope during TX, the scope fixed edges
 	{ "Scope During TX", K_BOOL, F(scope_during_tx), 0 },
+	{ "Scope Averaging", K_BCD1, F(scope_avg), 0 },		/* addition 41 */
 	{ "Scope Fixed Edge Freq", K_SCOPE_FIXED, 0, 0 },
 	{ "Band Stacking Reg", K_BAND_STACK, 0, 0 },		/* addition 39 */
 
@@ -775,6 +776,7 @@ static void have_rig_id(struct rig *r, int model)
 			"TSQL Frequency",					/* addition 23 */
 			"Tone Squelch Type", "DTCS Code/Polarity",		/* addition 29 */
 			"VSC Status",						/* addition 40 */
+			"Scope Averaging",					/* addition 41 */
 			"Vd Meter"	/* addition 30: the supply, a portable's 5 W on the battery */
 		};
 		size_t k;
