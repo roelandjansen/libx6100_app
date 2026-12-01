@@ -1721,6 +1721,51 @@ static void test_band_stack(void)
 	CHECK(b->mode_num == 1 && b->filter == 1 && b->data == 0);
 }
 
+//
+// Addition 40: VSC Status (16 4C, the IC-7851 CI-V manual), per receiver on Command29:
+// read at start-up for both, decoded, set
+//
+
+static void test_vsc(void)
+{
+	static const uint8_t C_ID_785X[] = { 0xfe, 0xfe, 0xe1, 0x8e, 0x19, 0x00, 0x8e, 0xfd };
+	static const uint8_t C_GET_MAIN[] = { 0xfe, 0xfe, 0x8e, 0xe1, 0x29, 0x00, 0x16, 0x4c, 0xfd };
+	static const uint8_t C_GET_SUB[] = { 0xfe, 0xfe, 0x8e, 0xe1, 0x29, 0x01, 0x16, 0x4c, 0xfd };
+	static const uint8_t C_VSC_SUB_ON[] = { 0xfe, 0xfe, 0xe1, 0x8e, 0x29, 0x01, 0x16, 0x4c, 0x01, 0xfd };
+	static const uint8_t C_VSC_MAIN_OFF[] = { 0xfe, 0xfe, 0xe1, 0x8e, 0x29, 0x00, 0x16, 0x4c, 0x00, 0xfd };
+	static const uint8_t C_SET_MAIN_ON[] = { 0xfe, 0xfe, 0x8e, 0xe1, 0x29, 0x00, 0x16, 0x4c, 0x01, 0xfd };
+	const struct radio_state *st = &G_RIG.st;
+	const struct rig_cmd *c;
+	char err[256];
+	int64_t t = 0;
+	int ticks;
+
+	CHECK(rigfile_load(&G_DEF, "rigs/IC-785x.rig", err, sizeof(err)) == 0);
+	c = rigfile_cmd(&G_DEF, "VSC Status");
+	CHECK(c != NULL && c->n == 2 && c->bytes[0] == 0x16 && c->bytes[1] == 0x4c && c->get && c->set && c->cmd29);
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_785X, sizeof(C_ID_785X));
+	CHECK(G_RIG.have_caps && st->receivers == 2);
+	G.n = 0;
+	for (ticks = 0; ticks < 600 && !(sent(C_GET_MAIN, sizeof(C_GET_MAIN)) && sent(C_GET_SUB, sizeof(C_GET_SUB))); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET_MAIN, sizeof(C_GET_MAIN)));
+	CHECK(sent(C_GET_SUB, sizeof(C_GET_SUB)));
+	feed(C_VSC_SUB_ON, sizeof(C_VSC_SUB_ON));
+	feed(C_VSC_MAIN_OFF, sizeof(C_VSC_MAIN_OFF));
+	CHECK(st->rx[1].vsc.valid && st->rx[1].vsc.value == 1);
+	CHECK(st->rx[0].vsc.valid && st->rx[0].vsc.value == 0);
+
+	G.n = 0;
+	CHECK(rig_set_value(&G_RIG, "VSC Status", 0, 1) == 0);
+	for (ticks = 0; ticks < 100 && !sent(C_SET_MAIN_ON, sizeof(C_SET_MAIN_ON)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_SET_MAIN_ON, sizeof(C_SET_MAIN_ON)));
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -1750,6 +1795,7 @@ int main(void)
 	test_smeter_both();
 	test_tone_squelch();
 	test_band_stack();
+	test_vsc();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_rig: %d failure(s)\n", G_FAILS);

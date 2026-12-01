@@ -150,6 +150,7 @@ static const struct kind_entry C_KINDS[] = {
 	{ "Twin Peak Filter", K_BCD1, F(twin_peak), R(twin_peak) },
 	{ "DIGI-Sel Status", K_BCD1, F(digisel), R(digisel) },
 	{ "DIGI-SEL Shift", K_BCD2, F(digisel_shift), R(digisel_shift) },
+	{ "VSC Status", K_BCD1, F(vsc), R(vsc) },			/* addition 40 */
 	{ "IP Plus Status", K_BCD1, F(ip_plus), R(ip_plus) },
 	{ "AF Mute Status", K_BCD1, F(af_mute), R(af_mute) },
 	{ "Various Squelch", K_BOOL, F(sql_open), R(sql_open) },
@@ -773,6 +774,7 @@ static void have_rig_id(struct rig *r, int model)
 			"Repeater Tone", "Repeater TSQL", "Tone Frequency",	/* addition 22 */
 			"TSQL Frequency",					/* addition 23 */
 			"Tone Squelch Type", "DTCS Code/Polarity",		/* addition 29 */
+			"VSC Status",						/* addition 40 */
 			"Vd Meter"	/* addition 30: the supply, a portable's 5 W on the battery */
 		};
 		size_t k;

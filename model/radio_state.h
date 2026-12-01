@@ -130,6 +130,7 @@ struct radio_rx {
 	struct radio_value twin_peak;
 	struct radio_value digisel;
 	struct radio_value digisel_shift;	/* 0-255 */
+	struct radio_value vsc;		/* VSC Status (addition 40): voice squelch control, 0 off, 1 on */
 	struct radio_value ip_plus;
 	struct radio_value af_mute;
 	struct radio_value sql_open;	/* Various Squelch: 1 the squelch is open */
@@ -264,6 +265,7 @@ struct radio_state {
 	struct radio_value twin_peak;
 	struct radio_value digisel;
 	struct radio_value digisel_shift;
+	struct radio_value vsc;
 	struct radio_value ip_plus;
 	struct radio_value af_mute;
 	struct radio_value sql_open;
