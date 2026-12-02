@@ -750,7 +750,8 @@ static void test_per_receiver(void)
 	CHECK(ticks < 300);
 
 	//
-	// Each receiver its own AF gain and S meter; the single fields the last answer
+	// Each receiver its own AF gain and S meter; the single fields the last answer (the
+	// S meter: MAIN's, receiver 0)
 	//
 	feed(C_AF_MAIN, sizeof(C_AF_MAIN));
 	feed(C_AF_SUB, sizeof(C_AF_SUB));
@@ -761,7 +762,7 @@ static void test_per_receiver(void)
 	feed(C_S_SUB, sizeof(C_S_SUB));
 	CHECK(st->rx[0].s_meter.valid && st->rx[0].s_meter.raw == 120);
 	CHECK(st->rx[1].s_meter.valid && st->rx[1].s_meter.raw == 45);
-	CHECK(st->meter[RADIO_METER_S].raw == 45);
+	CHECK(st->meter[RADIO_METER_S].raw == 120);	/* MAIN's: SUB's is not put in it (2026-12-02) */
 
 	//
 	// New decodes: antenna with RX-ANT, manual notch and TPF per receiver, the notch
@@ -1617,6 +1618,19 @@ static void test_smeter_both(void)
 	CHECK(sent(C_GET_S_SUB, sizeof(C_GET_S_SUB)));
 	feed(C_S_SUB, sizeof(C_S_SUB));
 	CHECK(G_RIG.st.rx[1].s_meter.valid && G_RIG.st.rx[1].s_meter.raw == 120);
+
+	// The rig's one S meter (the app's needle) stays MAIN's: SUB's reading is not put in
+	// it (2026-12-02: the needle jumped between the two receivers)
+	{
+		static const uint8_t C_S_MAIN[] = { 0xfe, 0xfe, 0xe1, 0x8e, 0x29, 0x00, 0x15, 0x02, 0x00, 0x40, 0xfd };
+
+		feed(C_S_MAIN, sizeof(C_S_MAIN));
+		CHECK(G_RIG.st.meter[RADIO_METER_S].valid && G_RIG.st.meter[RADIO_METER_S].raw == 40);
+		CHECK(G_RIG.st.rx[0].s_meter.raw == 40);
+		feed(C_S_SUB, sizeof(C_S_SUB));
+		CHECK(G_RIG.st.meter[RADIO_METER_S].raw == 40);
+		CHECK(G_RIG.st.rx[1].s_meter.raw == 120);
+	}
 }
 
 //

@@ -1276,18 +1276,26 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 	}
 
 	case K_METER: {
-		struct radio_meter_value *mv = &r->st.meter[ke->field];
+		struct radio_meter_value v;
+		const int ri = ke->field == RADIO_METER_S ? rx_index(r, cmd, receiver) : -1;
 		int raw;
 
 		if (dl < 2)
 			return 0;
 		raw = (uint8_t)bcd2(d[0], d[1]);
-		mv->valid = true;
-		mv->raw = raw;
-		mv->cal = meter_cal(&r->def, (int)ke->field, raw, &mv->red);
+		memset(&v, 0, sizeof(v));
+		v.valid = true;
+		v.raw = raw;
+		v.cal = meter_cal(&r->def, (int)ke->field, raw, &v.red);
+
 		// The S meter per receiver (addition 13): both are polled on a Command29 rig
-		if (ke->field == RADIO_METER_S && rx_index(r, cmd, receiver) >= 0)
-			r->st.rx[rx_index(r, cmd, receiver)].s_meter = *mv;
+		// (addition 33). The rig's one S meter (meter[]) only from receiver 0, as before
+		// addition 33: SUB's readings put in it too made a client's single needle jump
+		// between the two receivers several times a second (2026-12-02)
+		if (ri >= 0)
+			r->st.rx[ri].s_meter = v;
+		if (ri <= 0)
+			r->st.meter[ke->field] = v;
 		return RADIO_CHG_METER;
 	}
 
