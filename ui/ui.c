@@ -337,13 +337,25 @@ static lv_obj_t *button(lv_obj_t *parent, int32_t w, int32_t h, const char *txt,
 }
 
 //
+// The selected receiver (2026-12-02): rx[0] is MAIN and rx[1] SUB whichever is selected
+// where the core numbers them so (rx_absolute: Command29 rigs, addition 34; the IC-9700,
+// addition 35); else rx[0] is the selected one. The app shows and tunes the selected one
+// (with SUB selected it showed MAIN, and tuned it), the other is the second
+//
+
+static int act_rx(void)
+{
+	return G.st.rx_absolute && G.st.rx_selected.valid && G.st.rx_selected.value == 1 ? 1 : 0;
+}
+
+//
 // Choosers (popups) and their results
 //
 
 static void on_mode_chosen(int idx, void *ud)
 {
 	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
-	const struct radio_mode *m = &G.st.rx[0].mode[0];
+	const struct radio_mode *m = &G.st.rx[act_rx()].mode[0];
 
 	(void)ud;
 	if (r == NULL || idx < 0 || (size_t)idx >= r->n_modes)
@@ -363,7 +375,7 @@ static void on_mode(lv_event_t *e)
 		return;
 	for (i = 0; i < r->n_modes && i < UI_CHOOSER_MAX; i++) {
 		names[i] = r->modes[i].name;
-		if (G.st.rx[0].mode[0].valid && r->modes[i].num == G.st.rx[0].mode[0].num)
+		if (G.st.rx[act_rx()].mode[0].valid && r->modes[i].num == G.st.rx[act_rx()].mode[0].num)
 			cur = (int)i;
 	}
 	ui_chooser_open("Mode", names, i, cur, on_mode_chosen, NULL);
@@ -371,7 +383,7 @@ static void on_mode(lv_event_t *e)
 
 static void on_filter(lv_event_t *e)
 {
-	const struct radio_mode *m = &G.st.rx[0].mode[0];
+	const struct radio_mode *m = &G.st.rx[act_rx()].mode[0];
 	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
 	int next;
 
@@ -438,7 +450,7 @@ static void state_save(void)
 
 static void on_step_chosen(int idx, void *ud)
 {
-	const struct radio_mode *m = &G.st.rx[0].mode[0];
+	const struct radio_mode *m = &G.st.rx[act_rx()].mode[0];
 
 	(void)ud;
 	if (idx >= 0 && (size_t)idx < C_N_STEPS) {
@@ -456,7 +468,7 @@ static void on_step_chosen(int idx, void *ud)
 // the step kept for that mode, else the last one chosen
 static void mode_step_follow(void)
 {
-	const struct radio_mode *m = &G.st.rx[0].mode[0];
+	const struct radio_mode *m = &G.st.rx[act_rx()].mode[0];
 	uint32_t step;
 
 	if (!m->valid || m->num == G.last_mode)
@@ -487,7 +499,7 @@ static void on_filter_long(lv_event_t *e)
 {
 	static char texts[UI_CHOOSER_MAX][16];
 	const char *names[UI_CHOOSER_MAX];
-	const struct radio_mode *m = &G.st.rx[0].mode[0];
+	const struct radio_mode *m = &G.st.rx[act_rx()].mode[0];
 	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
 	const bool am = m->valid && strcmp(m->name, "AM") == 0;
 	char title[128];
@@ -591,7 +603,7 @@ static void on_band_chosen(int idx, void *ud)
 static int band_list(void)
 {
 	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
-	const int cur = G.st.rx[0].freq_valid[0] ? band_of(G.st.rx[0].freq_hz[0]) : -1;
+	const int cur = G.st.rx[act_rx()].freq_valid[0] ? band_of(G.st.rx[act_rx()].freq_hz[0]) : -1;
 	int sel = -1;
 	size_t i;
 	size_t j;
@@ -642,33 +654,54 @@ static void on_band(lv_event_t *e)
 
 //
 // << and >> above < and > (2026-11-21): the band below / above, round, to its last
-// frequency (as the band button); outside the bands the nearest one that way
+// frequency (as the band button); outside the bands the nearest one that way.
+// 2026-12-02: without the general coverage band (one whose range holds other bands:
+// the IC-705's Gen, 10 kHz - 470 MHz). It sorts first, so >> from 70 cm and << from
+// 2200 m went to it, to its start (10 kHz) the rig refuses: the bands did not go round.
+// The rig's band keys leave it out too (GENE is a key of its own); the chooser keeps it
 //
+
+static bool band_general(const struct rig_def *r, int b)
+{
+	for (size_t j = 0; j < G_BAND_N; j++) {
+		const int o = G_BAND_IDX[j];
+
+		if (o != b && r->bands[b].start <= r->bands[o].start && r->bands[b].end >= r->bands[o].end &&
+				strcmp(r->bands[o].name, r->bands[b].name) != 0)
+			return true;
+	}
+	return false;
+}
 
 static void on_band_step(lv_event_t *e)
 {
 	const int dir = lv_event_get_target(e) == G.l_band_up ? 1 : -1;
 	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
-	const uint64_t f = G.st.rx[0].freq_hz[0];
+	const uint64_t f = G.st.rx[act_rx()].freq_hz[0];
+	int step[UI_CHOOSER_MAX];	/* chooser lines of the bands stepped through, by start */
 	int cur = -1;	/* the highest band that starts at or below f */
 	bool inside = false;	/* f is within that band, not in the gap above it */
 	int sel;
-	int n;
+	int n = 0;
 	int i;
 
 	(void)band_list();	/* fills G_BAND_IDX / G_BAND_N, sorted by start */
 	if (r == NULL || G_BAND_N == 0)
 		return;
-	n = (int)G_BAND_N;
+	for (i = 0; i < (int)G_BAND_N; i++)
+		if (!band_general(r, G_BAND_IDX[i]))
+			step[n++] = i;
+	if (n == 0)
+		return;
 
 	// 2026-11-21: in GEN (outside the ham bands) band up / down jumped to the lowest /
 	// highest band; then down from a gap (27 MHz: between 12m and 10m) skipped the band
 	// below. Stepping ignores band membership (band_of matched a wide GEN entry): the band
 	// we are on is the highest whose start is at or below f
 	for (i = 0; i < n; i++)
-		if (r->bands[G_BAND_IDX[i]].start <= f) {
+		if (r->bands[G_BAND_IDX[step[i]]].start <= f) {
 			cur = i;
-			inside = f <= r->bands[G_BAND_IDX[i]].end;
+			inside = f <= r->bands[G_BAND_IDX[step[i]]].end;
 		}
 
 	if (cur < 0)
@@ -678,7 +711,7 @@ static void on_band_step(lv_event_t *e)
 	else
 		sel = (cur + dir + n) % n;	/* inside cur, or up: the next band that way */
 
-	on_band_chosen(sel, NULL);
+	on_band_chosen(step[sel], NULL);
 }
 
 //
@@ -694,13 +727,13 @@ static void on_freq_digit(lv_event_t *e)
 	lv_point_t p;
 	lv_point_t rel;
 	lv_area_t a;
-	uint64_t f = G.st.rx[0].freq_hz[0];
+	uint64_t f = G.st.rx[act_rx()].freq_hz[0];
 	uint64_t step = 1;
 	uint32_t i;
 	size_t k;
 
 	(void)e;
-	if (in == NULL || !G.st.rx[0].freq_valid[0] || G.ops.get_lock(G.ops.ctx))
+	if (in == NULL || !G.st.rx[act_rx()].freq_valid[0] || G.ops.get_lock(G.ops.ctx))
 		return;
 	lv_indev_get_point(in, &p);
 	lv_obj_get_coords(G.l_freq, &a);
@@ -1050,7 +1083,7 @@ static void on_scope_mode(lv_event_t *e)
 		return;
 	for (i = 0; i < r->n_spans && i < UI_CHOOSER_MAX; i++) {
 		names[i] = r->spans[i].name;
-		if (G.st.rx[0].scope.span_hz.valid && (int)r->spans[i].freq == G.st.rx[0].scope.span_hz.value)
+		if (G.st.rx[act_rx()].scope.span_hz.valid && (int)r->spans[i].freq == G.st.rx[act_rx()].scope.span_hz.value)
 			sel = (int)i;
 	}
 	ui_chooser_open("Span", names, i, sel, on_span_chosen, NULL);
@@ -1060,8 +1093,8 @@ static void on_scope_mode_long(lv_event_t *e)
 {
 	(void)e;
 	// Long press: centre <-> fixed
-	if (G.st.rx[0].scope.mode.valid)
-		G.ops.set_value(G.ops.ctx, "Scope Mode", G.st.rx[0].scope.mode.value == 0 ? 1 : 0);
+	if (G.st.rx[act_rx()].scope.mode.valid)
+		G.ops.set_value(G.ops.ctx, "Scope Mode", G.st.rx[act_rx()].scope.mode.value == 0 ? 1 : 0);
 }
 
 //
@@ -1616,7 +1649,7 @@ static uint64_t tx_freq(void)
 
 	if (G.st.split.valid && G.st.split.value && other_freq(&f))
 		return f;
-	return G.st.rx[0].freq_valid[0] ? G.st.rx[0].freq_hz[0] : 0;
+	return G.st.rx[act_rx()].freq_valid[0] ? G.st.rx[act_rx()].freq_hz[0] : 0;
 }
 
 // The full power of the band TX is on, and of the strongest band, in W; 0 not known
@@ -1730,7 +1763,7 @@ static void set_text_if(lv_obj_t *l, const char *txt)
 
 static void update_lines(void)
 {
-	const struct radio_rx *rx = &G.st.rx[0];
+	const struct radio_rx *rx = &G.st.rx[act_rx()];
 	const struct radio_mode *m = &rx->mode[0];
 	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
 	const bool tx = G.st.transmit.valid && G.st.transmit.value != 0;
@@ -1920,7 +1953,7 @@ static void update_lines(void)
 		band_powers(&here, &strongest);
 		if (here > 0.0) {
 			const struct radio_mode *tm = G.st.split.valid && G.st.split.value && other_mode() != NULL
-				? other_mode() : &G.st.rx[0].mode[0];
+				? other_mode() : &G.st.rx[act_rx()].mode[0];
 			const bool am = tm->valid && strncmp(tm->name, "AM", 2) == 0;
 			const double w = here * (am ? 0.25 : 1.0) * (double)G.st.rf_power.value / 255.0;
 
@@ -1942,15 +1975,15 @@ static void update_lines(void)
 	// and the command. The other receiver (Icom 25 01 / 26 01: the unselected one, the
 	// sub while main is selected) over the spectrum while it is on
 	//
-	// Step 2: rx[0] is Icom's selected receiver (the active one: tuning, mode and filter
-	// go there), rx[1] the other. The big frequency is the active one, tagged MAIN or
+	// Step 2: rx[act_rx()] is Icom's selected receiver (the active one: tuning, mode and filter
+	// go there), rx[1 - act_rx()] the other. The big frequency is the active one, tagged MAIN or
 	// SUB; the line over the spectrum the other, a tap swaps. Shown while dual watch is
 	// on, or while the sub is the active one (so the way back stays)
 	//
 	if (rig_has_dw() && G.st.dual_watch.valid) {
 		const bool dw = G.st.dual_watch.value != 0;
 		const bool on_sub = G.st.rx_selected.valid && G.st.rx_selected.value != 0;
-		const struct radio_rx *other = &G.st.rx[1];
+		const struct radio_rx *other = &G.st.rx[1 - act_rx()];
 
 		set_text_if(G.l_dw, "DW");
 		lv_obj_set_style_text_color(G.l_dw, lv_color_hex(dw ? C_AMBER : C_DIM), 0);
@@ -2107,21 +2140,21 @@ static void update_overlay(void)
 static bool other_freq(uint64_t *hz)
 {
 	if (rig_has_ms()) {
-		if (!G.st.rx[1].freq_valid[0])
+		if (!G.st.rx[1 - act_rx()].freq_valid[0])
 			return false;
-		*hz = G.st.rx[1].freq_hz[0];
+		*hz = G.st.rx[1 - act_rx()].freq_hz[0];
 		return true;
 	}
-	if (!G.st.rx[0].freq_valid[1])
+	if (!G.st.rx[act_rx()].freq_valid[1])
 		return false;
-	*hz = G.st.rx[0].freq_hz[1];
+	*hz = G.st.rx[act_rx()].freq_hz[1];
 	return true;
 }
 
 // ... and its mode, NULL while not known
 static const struct radio_mode *other_mode(void)
 {
-	const struct radio_mode *m = rig_has_ms() ? &G.st.rx[1].mode[0] : &G.st.rx[0].mode[1];
+	const struct radio_mode *m = rig_has_ms() ? &G.st.rx[1 - act_rx()].mode[0] : &G.st.rx[act_rx()].mode[1];
 
 	return m->valid ? m : NULL;
 }
@@ -2133,7 +2166,7 @@ static void update_markers(void)
 	const bool second = ms ? G.st.rx_selected.valid && G.st.rx_selected.value != 0 : G.vfo_b[0];
 	const bool split = G.st.split.valid && G.st.split.value;
 	const bool dw = G.st.dual_watch.valid && G.st.dual_watch.value != 0;
-	const struct radio_rx *r0 = &G.st.rx[0];
+	const struct radio_rx *r0 = &G.st.rx[act_rx()];
 	uint64_t other = 0;
 	const bool other_ok = other_freq(&other);
 
@@ -2200,10 +2233,10 @@ void ui_poll(void)
 		ui_scope_push(&G.scope, &G.row, G.st.amp_max > 0 ? G.st.amp_max : 160);
 	}
 
-	if (G.st.rx[0].freq_valid[0] && G.st.rx[0].mode[0].valid) {
-		const struct radio_mode *m = &G.st.rx[0].mode[0];
+	if (G.st.rx[act_rx()].freq_valid[0] && G.st.rx[act_rx()].mode[0].valid) {
+		const struct radio_mode *m = &G.st.rx[act_rx()].mode[0];
 
-		ui_scope_set_passband(&G.scope, G.st.rx[0].freq_hz[0], m->name,
+		ui_scope_set_passband(&G.scope, G.st.rx[act_rx()].freq_hz[0], m->name,
 				G.st.filter_width.valid ? G.st.filter_width.value : 0);
 		update_markers();
 	}

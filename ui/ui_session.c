@@ -34,19 +34,34 @@ static const struct rig_def *op_get_rig(void *ctx)
 	return session_rig_def(ctx);
 }
 
+// The selected receiver's rx[] slot: 1 with SUB selected where the core keeps MAIN in
+// rx[0] and SUB in rx[1] whichever is selected (Command29 rigs, addition 34; the IC-9700,
+// addition 35), else 0. The app showed and tuned MAIN with SUB selected (2026-12-02)
+static uint8_t sel_slot(void *ctx)
+{
+	struct radio_state st;
+
+	session_get_state(ctx, &st);
+	return st.rx_absolute && st.rx_selected.valid && st.rx_selected.value == 1 ? 1 : 0;
+}
+
 static int op_set_freq(void *ctx, uint64_t hz)
 {
-	return session_set_freq(ctx, 0, hz);
+	const uint8_t i = sel_slot(ctx);
+
+	return i != 0 ? session_set_rx_freq(ctx, i, hz) : session_set_freq(ctx, 0, hz);
 }
 
 static int op_tune(void *ctx, int steps)
 {
-	return session_tune(ctx, 0, steps);
+	const uint8_t i = sel_slot(ctx);
+
+	return i != 0 ? session_tune_rx(ctx, i, steps) : session_tune(ctx, 0, steps);
 }
 
 static int op_set_mode(void *ctx, int mode_num, int data, int filter)
 {
-	return session_set_mode(ctx, 0, mode_num, data, filter);
+	return session_set_mode(ctx, sel_slot(ctx), mode_num, data, filter);
 }
 
 static int op_set_value(void *ctx, const char *type, int value)
