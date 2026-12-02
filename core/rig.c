@@ -60,6 +60,7 @@ enum kind {
 	K_TONE,			// addition 22: Tone / TSQL Frequency, BCD 100 / 10 Hz, 1 / 0.1 Hz after a 00 byte
 	K_DTCS,			// addition 29: DTCS Code/Polarity: polarity (TX, RX nibbles), 0 hundreds, tens / units
 	K_BAND_STACK,		// addition 39: Band Stacking Reg: band, register, freq, mode, filter, data / tone
+	K_FREQ_OFFSET,		// addition 44: Read Freq Offset (0C): the duplex offset, BCD 100 Hz .. 10 MHz
 	K_IGNORE
 };
 
@@ -184,6 +185,7 @@ static const struct kind_entry C_KINDS[] = {
 	{ "Scope Averaging", K_BCD1, F(scope_avg), 0 },		/* addition 41 */
 	{ "Scope Fixed Edge Freq", K_SCOPE_FIXED, 0, 0 },
 	{ "Band Stacking Reg", K_BAND_STACK, 0, 0 },		/* addition 39 */
+	{ "Read Freq Offset", K_FREQ_OFFSET, F(dup_offset), 0 },	/* addition 44 */
 
 	{ "Scope Wave Data", K_SCOPE_WAVE, 0, 0 },
 	{ "Scope Mode", K_SCOPE_MODE, 0, 0 },
@@ -508,6 +510,19 @@ static void add_named(struct rig *r, enum rig_prio prio, const char *type, bool 
 // changed again before the read went out reads once. Receiver 1 only on a Command29 rig
 //
 
+// A one-off read of a command the rig file can get, at Immediate, unique (receiver 0)
+static void read_named(struct rig *r, const char *type)
+{
+	const int cmd = rig_cmd_index(r, type);
+	struct rig_item it;
+
+	if (cmd < 0 || !r->def.cmds[cmd].get)
+		return;
+	memset(&it, 0, sizeof(it));
+	it.cmd = cmd;
+	rig_queue_add(r, RIG_PRIO_IMMEDIATE, &it, true);
+}
+
 static void read_mode_values(struct rig *r, uint8_t receiver)
 {
 	static const char *const C_PER_MODE[] = { "AGC Status", "Filter Width", "Filter Shape" };
@@ -821,6 +836,7 @@ static void have_rig_id(struct rig *r, int model)
 			"Scope Averaging",					/* addition 41 */
 			"AGC Status",						/* addition 42: per receiver */
 			"Mic Gain", "Tuner/ATU Status",				/* addition 43: never read */
+			"Read Freq Offset",					/* addition 44 */
 			"Vd Meter"	/* addition 30: the supply, a portable's 5 W on the battery */
 		};
 		size_t k;
@@ -1249,7 +1265,20 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 	case K_RAW1:
 		if (dl < 1)
 			return 0;
+		// Addition 44: duplex on, or another duplex: its offset read (the rig keeps one
+		// per band, the TX frequency is the receiver's plus or minus it)
+		if (ke->field == offsetof(struct radio_state, split) &&
+				(!r->st.split.valid || r->st.split.value != d[0]) && (d[0] == 0x11 || d[0] == 0x12))
+			read_named(r, "Read Freq Offset");
 		store(r, ke, cmd, receiver, d[0]);
+		return RADIO_CHG_FLAGS;
+
+	case K_FREQ_OFFSET:
+		// Addition 44: 0C, three BCD bytes, 100 Hz digit first (the IC-9700 / IC-705 CI-V
+		// manuals: Duplex Offset frequency setting)
+		if (dl < 3)
+			return 0;
+		set_value(r, ke->field, (int)(bcd_freq(d, 3) * 100u));
 		return RADIO_CHG_FLAGS;
 
 	case K_BCD2:
@@ -1317,6 +1346,11 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 				else
 					queue_del(r, rig_cmd_index(r, C_TX_METERS[m]), 0);
 			}
+
+			// Addition 44: TX on with duplex: the offset read again (the TX frequency
+			// shown is the receiver's plus or minus it)
+			if (d[0] != 0 && r->st.split.valid && (r->st.split.value == 0x11 || r->st.split.value == 0x12))
+				read_named(r, "Read Freq Offset");
 		}
 		store(r, ke, cmd, receiver, d[0] != 0);
 		return RADIO_CHG_FLAGS;

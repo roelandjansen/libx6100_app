@@ -237,7 +237,8 @@ struct radio_state {
 	struct radio_value scope_dual;	// Scope Single/Dual: 0 one scope, 1 both receivers (addition 10)
 	struct radio_value scope_on;	// Scope On/Off
 	struct radio_value scope_output;	// Scope Data Output: the rig sends Scope Wave Data
-	struct radio_value split;
+	struct radio_value split;	/* Split/Duplex, the raw byte: 00 off, 01 split, 10 simplex, 11 DUP-, 12 DUP+ */
+	struct radio_value dup_offset;	/* Read Freq Offset (addition 44): the duplex offset in Hz */
 	struct radio_value transmit;
 	struct radio_value noise_blanker;
 	struct radio_value noise_reduction;

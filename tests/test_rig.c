@@ -1926,6 +1926,55 @@ static void test_sub_polled(void)
 	CHECK(sent(C_MIC_GET, sizeof(C_MIC_GET)));
 }
 
+//
+// Addition 44: the duplex offset (0C, IC-9700): read when duplex comes on and at TX on
+// with duplex, decoded (three BCD bytes, 100 Hz first)
+//
+
+static void test_dup_offset(void)
+{
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_GET_OFF[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x0c, 0xfd };
+	static const uint8_t C_SPLIT_ON[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x0f, 0x01, 0xfd };
+	static const uint8_t C_DUP_PLUS[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x0f, 0x12, 0xfd };
+	static const uint8_t C_OFF_1600K[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x0c, 0x00, 0x60, 0x01, 0xfd };
+	static const uint8_t C_TX_ON[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x1c, 0x00, 0x01, 0xfd };
+	const struct radio_state *st = &G_RIG.st;
+	int64_t t = 0;
+	int ticks;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_9700, sizeof(C_ID_9700));
+	CHECK(G_RIG.have_caps);
+	feed(C_SPLIT_ON, sizeof(C_SPLIT_ON));
+	tick_n(600, &t);	/* the start-up reads out of the way */
+
+	// Split is no duplex: no offset read for it
+	G.n = 0;
+	for (ticks = 0; ticks < 6; ticks++)
+		tick_n(1, &t);
+	CHECK(!sent(C_GET_OFF, sizeof(C_GET_OFF)));
+
+	// DUP+: the offset read at once, decoded
+	G.n = 0;
+	feed(C_DUP_PLUS, sizeof(C_DUP_PLUS));
+	CHECK(st->split.valid && st->split.value == 0x12);
+	for (ticks = 0; ticks < 8 && !sent(C_GET_OFF, sizeof(C_GET_OFF)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET_OFF, sizeof(C_GET_OFF)));
+	feed(C_OFF_1600K, sizeof(C_OFF_1600K));
+	CHECK(st->dup_offset.valid && st->dup_offset.value == 1600000);
+
+	// TX on with duplex: read again
+	G.n = 0;
+	feed(C_TX_ON, sizeof(C_TX_ON));
+	for (ticks = 0; ticks < 8 && !sent(C_GET_OFF, sizeof(C_GET_OFF)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET_OFF, sizeof(C_GET_OFF)));
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -1959,6 +2008,7 @@ int main(void)
 	test_scope_avg();
 	test_agc_follows_mode();
 	test_sub_polled();
+	test_dup_offset();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_rig: %d failure(s)\n", G_FAILS);

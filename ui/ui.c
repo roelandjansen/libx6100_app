@@ -349,6 +349,38 @@ static int act_rx(void)
 }
 
 //
+// Split / Duplex (2026-12-02): the rig's byte is 00 off, 01 split, 10 simplex, 11 DUP-,
+// 12 DUP+. Split is 01 only: DUP+ on an IC-9700 counted as split, so TX showed the other
+// receiver's frequency (and SPLIT switched split off, which it was not). With duplex TX
+// is the receiver's frequency minus / plus the offset (core addition 44)
+//
+
+static bool split_on(void)
+{
+	return G.st.split.valid && G.st.split.value == 0x01;
+}
+
+static int dup_dir(void)
+{
+	if (!G.st.split.valid)
+		return 0;
+	return G.st.split.value == 0x12 ? 1 : G.st.split.value == 0x11 ? -1 : 0;
+}
+
+// The duplex TX frequency, false without duplex or while the offset is not known
+static bool dup_tx(uint64_t *hz)
+{
+	const struct radio_rx *rx = &G.st.rx[act_rx()];
+	const int dir = dup_dir();
+
+	if (dir == 0 || !G.st.dup_offset.valid || !rx->freq_valid[0])
+		return false;
+	*hz = dir > 0 ? rx->freq_hz[0] + (uint64_t)G.st.dup_offset.value :
+		rx->freq_hz[0] - (uint64_t)G.st.dup_offset.value;
+	return true;
+}
+
+//
 // Choosers (popups) and their results
 //
 
@@ -873,7 +905,7 @@ static void on_dw(lv_event_t *e)
 // off, amber while on (it shifted the row when it came and went); a tap switches it
 static void on_split(lv_event_t *e)
 {
-	const bool on = G.st.split.valid && G.st.split.value != 0;
+	const bool on = split_on();
 
 	(void)e;
 	G.ops.set_value(G.ops.ctx, "Split/Duplex", on ? 0 : 1);
@@ -1313,7 +1345,7 @@ static bool rig_has_ab(void)
 static void vfo_text(char *buf, size_t n)
 {
 	const bool sub = G.st.rx_selected.valid && G.st.rx_selected.value != 0;
-	const bool split = G.st.split.valid && G.st.split.value;
+	const bool split = split_on();
 
 	if (rig_has_ms() && rig_has_ab())
 		snprintf(buf, n, "%s %s%s", sub ? "SUB" : "MAIN", G.vfo_b[sub ? 1 : 0] ? "B" : "A", split ? " SPLIT" : "");
@@ -1647,7 +1679,9 @@ static uint64_t tx_freq(void)
 {
 	uint64_t f = 0;
 
-	if (G.st.split.valid && G.st.split.value && other_freq(&f))
+	if (split_on() && other_freq(&f))
+		return f;
+	if (dup_tx(&f))
 		return f;
 	return G.st.rx[act_rx()].freq_valid[0] ? G.st.rx[act_rx()].freq_hz[0] : 0;
 }
@@ -1834,8 +1868,8 @@ static void update_lines(void)
 		G.ptt_release_t = lv_tick_get() != 0 ? lv_tick_get() : 1;
 	G.ptt_was = G.info.ptt;
 	const bool tx_shown = G.info.ptt || (tx && (G.ptt_release_t == 0 || lv_tick_get() - G.ptt_release_t >= 1500u));
-	const bool show_tx = tx_shown && G.st.split.valid && G.st.split.value && other_freq(&tx_hz);
-	const struct radio_mode *dm = show_tx && other_mode() != NULL ? other_mode() : m;
+	const bool show_tx = tx_shown && ((split_on() && other_freq(&tx_hz)) || dup_tx(&tx_hz));
+	const struct radio_mode *dm = show_tx && split_on() && other_mode() != NULL ? other_mode() : m;
 
 	if (show_tx || rx->freq_valid[0]) {
 		fmt_freq(buf, sizeof(buf), show_tx ? tx_hz : rx->freq_hz[0]);
@@ -1899,28 +1933,34 @@ static void update_lines(void)
 	}
 
 	if (r != NULL && rigfile_cmd(r, "Split/Duplex") != NULL) {
-		const bool sp = G.st.split.valid && G.st.split.value != 0;
+		const int dd = dup_dir();
+		const bool sp = split_on() || dd != 0;
 
-		set_text_if(G.l_split, "SPLIT");
+		// Duplex: DUP+ / DUP- there (a tap switches split on, as on the rig)
+		set_text_if(G.l_split, dd > 0 ? "DUP+" : dd < 0 ? "DUP-" : "SPLIT");
 		lv_obj_set_style_text_color(G.l_split, lv_color_hex(sp ? C_AMBER : C_DIM), 0);
 		lv_obj_remove_flag(G.l_split, LV_OBJ_FLAG_HIDDEN);
 	} else {
 		lv_obj_add_flag(G.l_split, LV_OBJ_FLAG_HIDDEN);
 	}
 
-	// Split: SPLIT TX and the frequency and mode of the other VFO / receiver on the scope,
+	// Split: SPLIT TX and the frequency and mode of the other VFO / receiver on the scope;
+	// duplex: DUP+ / DUP- TX and the receiver's frequency plus / minus the offset;
 	// under the sub line while that shows
 	{
 		uint64_t txhz = 0;
+		const bool sp = split_on() && other_freq(&txhz);
+		const bool dp = !sp && dup_tx(&txhz);
 
-		if (G.st.split.valid && G.st.split.value && other_freq(&txhz)) {
-			const struct radio_mode *om = other_mode();
+		if (sp || dp) {
+			const struct radio_mode *om = sp ? other_mode() : &G.st.rx[act_rx()].mode[0];
 			const int32_t lh = lv_font_get_line_height(G.f_med);
 			char f[32];
 			char line[128];
 
 			fmt_freq(f, sizeof(f), txhz);
-			snprintf(line, sizeof(line), "SPLIT TX %s  %s%s", f, om != NULL ? om->name : "",
+			snprintf(line, sizeof(line), "%s TX %s  %s%s", sp ? "SPLIT" : dup_dir() > 0 ? "DUP+" : "DUP-", f,
+					om != NULL && om->valid ? om->name : "",
 					om != NULL && om->data ? "-D" : "");
 			set_text_if(G.l_txf, line);
 			lv_obj_align(G.l_txf, LV_ALIGN_TOP_LEFT, U(4),
@@ -1952,7 +1992,7 @@ static void update_lines(void)
 		// 2.5 W of 10 on 23 cm); 0 % reads 0, a little under the rig's real minimum
 		band_powers(&here, &strongest);
 		if (here > 0.0) {
-			const struct radio_mode *tm = G.st.split.valid && G.st.split.value && other_mode() != NULL
+			const struct radio_mode *tm = split_on() && other_mode() != NULL
 				? other_mode() : &G.st.rx[act_rx()].mode[0];
 			const bool am = tm->valid && strncmp(tm->name, "AM", 2) == 0;
 			const double w = here * (am ? 0.25 : 1.0) * (double)G.st.rf_power.value / 255.0;
@@ -2164,7 +2204,7 @@ static void update_markers(void)
 	struct ui_scope_marker mk[3];
 	const bool ms = rig_has_ms();
 	const bool second = ms ? G.st.rx_selected.valid && G.st.rx_selected.value != 0 : G.vfo_b[0];
-	const bool split = G.st.split.valid && G.st.split.value;
+	const bool split = split_on();
 	const bool dw = G.st.dual_watch.valid && G.st.dual_watch.value != 0;
 	const struct radio_rx *r0 = &G.st.rx[act_rx()];
 	uint64_t other = 0;
@@ -2190,7 +2230,11 @@ static void update_markers(void)
 		mk[second ? 0 : 1].hz = other;
 	}
 	mk[2].on = true;
-	mk[2].hz = other_ok && split ? other : r0->freq_hz[0];
+	{
+		uint64_t dhz = 0;
+
+		mk[2].hz = other_ok && split ? other : dup_tx(&dhz) ? dhz : r0->freq_hz[0];
+	}
 	ui_scope_set_markers(&G.scope, mk);
 }
 
