@@ -501,6 +501,33 @@ static void add_named(struct rig *r, enum rig_prio prio, const char *type, bool 
 }
 
 //
+// Addition 42 (2026-12-02, not in wfview): the values an Icom keeps per mode (AGC, the
+// filter's width and shape), read again for a receiver whose mode changed (on the rig,
+// or set by a client): the rig switches them with the mode, the client showed the old
+// mode's until a slow poll came round (AGC: Medium Low, MAIN's only). Unique: a mode
+// changed again before the read went out reads once. Receiver 1 only on a Command29 rig
+//
+
+static void read_mode_values(struct rig *r, uint8_t receiver)
+{
+	static const char *const C_PER_MODE[] = { "AGC Status", "Filter Width", "Filter Shape" };
+	struct rig_item it;
+
+	for (size_t i = 0; i < sizeof(C_PER_MODE) / sizeof(C_PER_MODE[0]); i++) {
+		const int cmd = rig_cmd_index(r, C_PER_MODE[i]);
+
+		if (cmd < 0 || !r->def.cmds[cmd].get)
+			continue;
+		if (receiver > 0 && !(r->def.has_command29 && r->def.cmds[cmd].cmd29))
+			continue;
+		memset(&it, 0, sizeof(it));
+		it.cmd = cmd;
+		it.receiver = receiver;
+		rig_queue_add(r, RIG_PRIO_IMMEDIATE, &it, true);
+	}
+}
+
+//
 // Addition 31 (2026-11-29, not in wfview): a CI-V trace, every frame sent and received
 // in hex, for what a rig answers (the IC-9700 with Dualwatch on)
 //
@@ -750,7 +777,16 @@ static void have_rig_id(struct rig *r, int model)
 	// recurring polls rotate ahead of a one-off read, so on an IC-785x the REF
 	// level showed after some ten seconds. VBW was never read. Addition 21: the CENTER type
 	// too (a client's scope settings showed it unknown until set)
-	add_named(r, RIG_PRIO_IMMEDIATE, "AGC Status", false, 0, false, 0);
+	// AGC first, for each receiver the rig addresses (addition 42: MAIN's only was read;
+	// it is in the read-once list below as well, so SUB's changed on the rig shows too)
+	{
+		const int agc = rig_cmd_index(r, "AGC Status");
+		const uint8_t n_agc = agc >= 0 && r->def.has_command29 && r->def.cmds[agc].cmd29 ?
+			(uint8_t)r->st.receivers : 1;
+
+		for (rx = 0; rx < n_agc; rx++)
+			add_named(r, RIG_PRIO_IMMEDIATE, "AGC Status", false, rx, false, 0);
+	}
 	if (r->def.has_spectrum) {
 		for (rx = 0; rx < (uint8_t)r->st.receivers; rx++) {
 			add_named(r, RIG_PRIO_IMMEDIATE, "Scope Span", false, rx, false, 0);
@@ -777,6 +813,7 @@ static void have_rig_id(struct rig *r, int model)
 			"Tone Squelch Type", "DTCS Code/Polarity",		/* addition 29 */
 			"VSC Status",						/* addition 40 */
 			"Scope Averaging",					/* addition 41 */
+			"AGC Status",						/* addition 42: per receiver */
 			"Vd Meter"	/* addition 30: the supply, a portable's 5 W on the battery */
 		};
 		size_t k;
@@ -1159,7 +1196,16 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 				filter = d[2];
 			}
 		}
-		set_mode(r, m, reg, data, filter);
+		{
+			const bool was_valid = m->valid;
+			const int was_reg = m->reg;
+
+			set_mode(r, m, reg, data, filter);
+
+			// Addition 42: a new mode brings that mode's AGC and filter on the rig
+			if (was_valid && was_reg != reg && vfo == 0 && r->xchg_step == 0)
+				read_mode_values(r, receiver);
+		}
 		return RADIO_CHG_MODE;
 	}
 

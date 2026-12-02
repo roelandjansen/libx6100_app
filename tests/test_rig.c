@@ -1815,6 +1815,61 @@ static void test_scope_avg(void)
 	CHECK(sent(C_SET_4, sizeof(C_SET_4)));
 }
 
+//
+// Addition 42: AGC read for each receiver at start-up, and again (with the filter) for a
+// receiver whose mode changed: the rig keeps AGC per mode (IC-785x, RX Mode 26 rr)
+//
+
+static void test_agc_follows_mode(void)
+{
+	static const uint8_t C_ID_785X[] = { 0xfe, 0xfe, 0xe1, 0x8e, 0x19, 0x00, 0x8e, 0xfd };
+	static const uint8_t C_GET_AGC_MAIN[] = { 0xfe, 0xfe, 0x8e, 0xe1, 0x29, 0x00, 0x16, 0x12, 0xfd };
+	static const uint8_t C_GET_AGC_SUB[] = { 0xfe, 0xfe, 0x8e, 0xe1, 0x29, 0x01, 0x16, 0x12, 0xfd };
+	static const uint8_t C_MAIN_USB[] = { 0xfe, 0xfe, 0xe1, 0x8e, 0x26, 0x00, 0x01, 0x00, 0x01, 0xfd };
+	static const uint8_t C_MAIN_CW[] = { 0xfe, 0xfe, 0xe1, 0x8e, 0x26, 0x00, 0x03, 0x00, 0x01, 0xfd };
+	static const uint8_t C_SUB_USB[] = { 0xfe, 0xfe, 0xe1, 0x8e, 0x26, 0x01, 0x01, 0x00, 0x01, 0xfd };
+	static const uint8_t C_SUB_AM[] = { 0xfe, 0xfe, 0xe1, 0x8e, 0x26, 0x01, 0x02, 0x00, 0x01, 0xfd };
+	static const uint8_t C_AGC_MAIN_FAST[] = { 0xfe, 0xfe, 0xe1, 0x8e, 0x29, 0x00, 0x16, 0x12, 0x01, 0xfd };
+	int64_t t = 0;
+	int ticks;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_785X, sizeof(C_ID_785X));
+	CHECK(G_RIG.have_caps && G_RIG.st.receivers == 2);
+
+	// Start-up: both receivers' AGC
+	G.n = 0;
+	for (ticks = 0; ticks < 600 && !(sent(C_GET_AGC_MAIN, sizeof(C_GET_AGC_MAIN)) &&
+			sent(C_GET_AGC_SUB, sizeof(C_GET_AGC_SUB))); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET_AGC_MAIN, sizeof(C_GET_AGC_MAIN)));
+	CHECK(sent(C_GET_AGC_SUB, sizeof(C_GET_AGC_SUB)));
+
+	// The modes known; let the start-up reads go out
+	feed(C_MAIN_USB, sizeof(C_MAIN_USB));
+	feed(C_SUB_USB, sizeof(C_SUB_USB));
+	tick_n(600, &t);
+
+	// MAIN to CW: its AGC read within a few ticks (the queue's next turn), SUB's not
+	G.n = 0;
+	feed(C_MAIN_CW, sizeof(C_MAIN_CW));
+	for (ticks = 0; ticks < 8 && !sent(C_GET_AGC_MAIN, sizeof(C_GET_AGC_MAIN)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET_AGC_MAIN, sizeof(C_GET_AGC_MAIN)));
+	CHECK(!sent(C_GET_AGC_SUB, sizeof(C_GET_AGC_SUB)));
+	feed(C_AGC_MAIN_FAST, sizeof(C_AGC_MAIN_FAST));
+	CHECK(G_RIG.st.rx[0].agc.valid && G_RIG.st.rx[0].agc.value == 1);
+
+	// SUB to AM: SUB's
+	G.n = 0;
+	feed(C_SUB_AM, sizeof(C_SUB_AM));
+	for (ticks = 0; ticks < 8 && !sent(C_GET_AGC_SUB, sizeof(C_GET_AGC_SUB)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET_AGC_SUB, sizeof(C_GET_AGC_SUB)));
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -1846,6 +1901,7 @@ int main(void)
 	test_band_stack();
 	test_vsc();
 	test_scope_avg();
+	test_agc_follows_mode();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_rig: %d failure(s)\n", G_FAILS);
