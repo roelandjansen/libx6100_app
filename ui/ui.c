@@ -368,15 +368,25 @@ static int dup_dir(void)
 }
 
 // The duplex TX frequency, false without duplex or while the offset is not known
+// From the receive frequency kept from before the key-down: while keyed the IC-9700
+// reports its TX frequency itself, and the offset added to that showed 433.325 for
+// 431.725 (2026-12-02)
 static bool dup_tx(uint64_t *hz)
 {
+	static uint64_t G_RX_HZ;	/* the receive frequency while not keyed */
 	const struct radio_rx *rx = &G.st.rx[act_rx()];
+	const bool keyed = (G.st.transmit.valid && G.st.transmit.value != 0) || G.info.ptt;
 	const int dir = dup_dir();
+	uint64_t base;
 
-	if (dir == 0 || !G.st.dup_offset.valid || !rx->freq_valid[0])
+	if (!keyed)
+		G_RX_HZ = rx->freq_valid[0] ? rx->freq_hz[0] : 0;
+	base = keyed && G_RX_HZ != 0 ? G_RX_HZ : rx->freq_valid[0] ? rx->freq_hz[0] : 0;
+	if (dir == 0 || !G.st.dup_offset.valid || G.st.dup_offset.value <= 0 || base == 0)
 		return false;
-	*hz = dir > 0 ? rx->freq_hz[0] + (uint64_t)G.st.dup_offset.value :
-		rx->freq_hz[0] - (uint64_t)G.st.dup_offset.value;
+	if (dir < 0 && base <= (uint64_t)G.st.dup_offset.value)
+		return false;
+	*hz = dir > 0 ? base + (uint64_t)G.st.dup_offset.value : base - (uint64_t)G.st.dup_offset.value;
 	return true;
 }
 
