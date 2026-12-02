@@ -751,9 +751,15 @@ static void have_rig_id(struct rig *r, int model)
 			prio = RIG_PRIO_HIGH;
 
 		// Addition 33 (2026-11-29, not in wfview): the S meter of every receiver on a
-		// Command29 rig. The IC-785x file polls it for MAIN only (VFO=0): SUB never had one
-		if (p->vfo == -1 || (strcmp(p->command, "S Meter") == 0 && r->def.has_command29 &&
-				r->st.receivers > 1)) {
+		// Command29 rig. The IC-785x file polls it for MAIN only (VFO=0): SUB never had one.
+		// Addition 43 (2026-12-02): every receiver value the file polls for MAIN only on a
+		// Command29 rig (IC-785x: P.AMP, ATT, AGC, ANT, RF Gain): SUB's showed only what a
+		// client had set, never what the rig had
+		const int pc = rig_cmd_index(r, p->command);
+		const bool per_rx = pc >= 0 && r->def.cmds[pc].cmd29;
+
+		if (p->vfo == -1 || (r->def.has_command29 && r->st.receivers > 1 &&
+				(per_rx || strcmp(p->command, "S Meter") == 0))) {
 			for (rx = 0; rx < (uint8_t)r->st.receivers; rx++)
 				add_named(r, prio, p->command, true, rx, false, 0);
 		} else {
@@ -814,6 +820,7 @@ static void have_rig_id(struct rig *r, int model)
 			"VSC Status",						/* addition 40 */
 			"Scope Averaging",					/* addition 41 */
 			"AGC Status",						/* addition 42: per receiver */
+			"Mic Gain", "Tuner/ATU Status",				/* addition 43: never read */
 			"Vd Meter"	/* addition 30: the supply, a portable's 5 W on the battery */
 		};
 		size_t k;

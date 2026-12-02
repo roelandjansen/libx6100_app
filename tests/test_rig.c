@@ -1870,6 +1870,48 @@ static void test_agc_follows_mode(void)
 	CHECK(sent(C_GET_AGC_SUB, sizeof(C_GET_AGC_SUB)));
 }
 
+//
+// Addition 43: on a Command29 rig the receiver values the rig file polls for MAIN only
+// are polled for SUB as well (IC-785x: P.AMP, ATT, RF Gain, ANT); Mic Gain read (IC-705)
+//
+
+static void test_sub_polled(void)
+{
+	static const uint8_t C_ID_785X[] = { 0xfe, 0xfe, 0xe1, 0x8e, 0x19, 0x00, 0x8e, 0xfd };
+	static const uint8_t C_ID_705[] = { 0xfe, 0xfe, 0xe1, 0xa4, 0x19, 0x00, 0xa4, 0xfd };
+	static const uint8_t C_PRE_SUB[] = { 0xfe, 0xfe, 0x8e, 0xe1, 0x29, 0x01, 0x16, 0x02, 0xfd };
+	static const uint8_t C_ATT_SUB[] = { 0xfe, 0xfe, 0x8e, 0xe1, 0x29, 0x01, 0x11, 0xfd };
+	static const uint8_t C_RFG_SUB[] = { 0xfe, 0xfe, 0x8e, 0xe1, 0x29, 0x01, 0x14, 0x02, 0xfd };
+	static const uint8_t C_ANT_SUB[] = { 0xfe, 0xfe, 0x8e, 0xe1, 0x29, 0x01, 0x12, 0xfd };
+	static const uint8_t C_MIC_GET[] = { 0xfe, 0xfe, 0xa4, 0xe1, 0x14, 0x0b, 0xfd };
+	int64_t t = 0;
+	int ticks;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_785X, sizeof(C_ID_785X));
+	CHECK(G_RIG.have_caps && G_RIG.st.receivers == 2);
+	G.n = 0;
+	for (ticks = 0; ticks < 3000 && !(sent(C_PRE_SUB, sizeof(C_PRE_SUB)) && sent(C_ATT_SUB, sizeof(C_ATT_SUB)) &&
+			sent(C_RFG_SUB, sizeof(C_RFG_SUB)) && sent(C_ANT_SUB, sizeof(C_ANT_SUB))); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_PRE_SUB, sizeof(C_PRE_SUB)));
+	CHECK(sent(C_ATT_SUB, sizeof(C_ATT_SUB)));
+	CHECK(sent(C_RFG_SUB, sizeof(C_RFG_SUB)));
+	CHECK(sent(C_ANT_SUB, sizeof(C_ANT_SUB)));
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_705, sizeof(C_ID_705));
+	CHECK(G_RIG.have_caps);
+	G.n = 0;
+	for (ticks = 0; ticks < 600 && !sent(C_MIC_GET, sizeof(C_MIC_GET)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_MIC_GET, sizeof(C_MIC_GET)));
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -1902,6 +1944,7 @@ int main(void)
 	test_vsc();
 	test_scope_avg();
 	test_agc_follows_mode();
+	test_sub_polled();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_rig: %d failure(s)\n", G_FAILS);
