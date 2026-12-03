@@ -233,3 +233,28 @@ Before this fix, the app took the selected band's duplex and showed the shift on
 - Sometimes the display goes into the swap and highlight cycle (likely satellite
   mode, tracking and Doppler). The sequence that starts it is not known yet; see the
   IC-9700 manual.
+
+### From the IC-9700 manuals (Basic 6, Advanced 2, CI-V 4)
+
+- **Knobs** (Basic, p. 2-2, item 9): a push selects MAIN or SUB. Holding M/S (upper)
+  for 1 s exchanges MAIN's and SUB's frequency and mode. Holding OFF (lower) for 1 s
+  turns Dual Watch on or off.
+- **MAIN / SUB** (Basic, p. 3-2): MAIN is the upper half, SUB the lower. TX is on MAIN
+  only, except in split. The selected band's readout is clear, the other's greyed out.
+  The same frequency cannot be set on both bands.
+- **Satellite mode** (Basic, section 7): entered with MENU » SATELLITE, by touching
+  [SATELLITE] for 1 s; touching it for 1 s again exits.
+  - **MAIN is the downlink (RX) and SUB the uplink (TX)**, the reverse of normal
+    operation.
+  - NOR / REV tracking: the uplink moves with the dial, or the other way.
+  - Modes B / J / L: 435 up and 145 down, 145 up and 435 down, 1270 up and 435 down.
+  - This was the display "dance" seen: both readouts moving together.
+- **CI-V:**
+  - 16 5A 00/01 reads and sets satellite mode. The rig file has it, but it is not polled
+    or decoded yet.
+  - In satellite mode, 07 00 selects the VFO mode and 07 01 is refused (FA).
+- **Next, addition 48:** poll Satellite Mode. While it is on:
+  - show SAT in the app and wfba2;
+  - TX frequency = SUB's frequency;
+  - no DUP± TX frequency;
+  - the other band's key is not exchanged.
