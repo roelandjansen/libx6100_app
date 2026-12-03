@@ -69,8 +69,9 @@ One rule for both rigs:
 
 - **Dual watch off (16 59 = 00) is "MAIN alone"**: select SUB (07 D1, 07 D2 01) is
   refused (FA). The SUB band read (addition 27 / 35) could not work and tried again
-  every few seconds; the rig showed the short flicks to S. With dual watch on
-  (16 59 = 01) 07 D1 is FB, 03 / 04 read SUB (430.125 FM), 07 D0 goes back.
+  every few seconds. With dual watch on
+  (16 59 = 01) 07 D1 is FB, 03 / 04 read SUB (430.125 FM), 07 D0 goes back: those are
+  the short flicks to S on the rig's display (Option > SUB band read turns them off).
   Rule: with dual watch off there is no SUB. The core does not try the SUB read, and
   the clients show SUB as off (wfba2: SUB half dim, no SUB band read).
 - **25 00 and 25 01 both give MAIN's frequency** (145.575), selected receiver or not.
