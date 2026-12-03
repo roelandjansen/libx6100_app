@@ -219,3 +219,17 @@ Before this fix, the app took the selected band's duplex and showed the shift on
   Doppler). Not in scope until MAIN/SUB works.
 - App on the radio: selecting SUB shows SUB's frequency and plays SUB's audio
   (correct).
+
+### Knob pushes by mode (20261203, radio)
+
+| Mode | Short MAIN | Short SUB | Long MAIN | Long SUB |
+|------|-----------|-----------|-----------|----------|
+| MAIN only (DW off) | nothing | nothing | exchange: MAIN takes the band left on SUB (145 became 430) | SUB on (MAIN and SUB) |
+| MAIN and SUB (DW on) | select MAIN | select SUB | exchange (M/S) | SUB off (MAIN only) |
+
+- In MAIN only mode SUB keeps its band unseen; a long MAIN push brings it to MAIN.
+  The core does not read SUB then (`sub_off`), and MAIN's new band arrives as an
+  ordinary MAIN frequency and band change (0F / 0C read again).
+- Sometimes the display goes into the swap and highlight cycle (likely satellite
+  mode, tracking and Doppler). The sequence that starts it is not known yet; see the
+  IC-9700 manual.
