@@ -241,6 +241,11 @@ struct radio_state {
 	struct radio_value scope_output;	// Scope Data Output: the rig sends Scope Wave Data
 	struct radio_value split;	/* Split/Duplex, the raw byte: 00 off, 01 split, 10 simplex, 11 DUP-, 12 DUP+ */
 	struct radio_value dup_offset;	/* Read Freq Offset (addition 44): the duplex offset in Hz */
+	/* Addition 46: the TX band's duplex and offset. The IC-9700 transmits on MAIN with
+	 * MAIN's duplex whichever band is selected; 0F / 0C answer for the selected band, so
+	 * these follow split / dup_offset only while MAIN is selected. Other rigs: the same */
+	struct radio_value tx_split;
+	struct radio_value tx_dup_offset;
 	struct radio_value transmit;
 	struct radio_value noise_blanker;
 	struct radio_value noise_reduction;

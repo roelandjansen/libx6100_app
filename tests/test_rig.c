@@ -2066,6 +2066,58 @@ static void test_band_groups(void)
 	CHECK(sent(C_GET_PBT_IN, sizeof(C_GET_PBT_IN)));
 }
 
+//
+// Addition 46: the IC-9700 transmits on MAIN with MAIN's duplex; with SUB selected 0F /
+// 0C answer for SUB: tx_split / tx_dup_offset keep MAIN's, 0F read again back on MAIN
+//
+
+static void test_tx_dup_main(void)
+{
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_SEL_MAIN[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x07, 0xd2, 0x00, 0xfd };
+	static const uint8_t C_SEL_SUB[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x07, 0xd2, 0x01, 0xfd };
+	static const uint8_t C_DUP_MINUS[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x0f, 0x11, 0xfd };
+	static const uint8_t C_DUP_PLUS[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x0f, 0x12, 0xfd };
+	static const uint8_t C_OFF_600K[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x0c, 0x00, 0x60, 0x00, 0xfd };
+	static const uint8_t C_OFF_1600K[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x0c, 0x00, 0x60, 0x01, 0xfd };
+	static const uint8_t C_GET_SPLIT[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x0f, 0xfd };
+	const struct radio_state *st = &G_RIG.st;
+	int64_t t = 0;
+	int ticks;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_9700, sizeof(C_ID_9700));
+	CHECK(G_RIG.have_caps && G_RIG.xchg_capable);
+	tick_n(600, &t);
+
+	// MAIN selected: DUP- 600 kHz, the TX band's too
+	feed(C_SEL_MAIN, sizeof(C_SEL_MAIN));
+	feed(C_DUP_MINUS, sizeof(C_DUP_MINUS));
+	feed(C_OFF_600K, sizeof(C_OFF_600K));
+	CHECK(st->tx_split.valid && st->tx_split.value == 0x11);
+	CHECK(st->tx_dup_offset.valid && st->tx_dup_offset.value == 600000);
+
+	// SUB selected: SUB's DUP+ 1.6 MHz shown as the selected band's, TX keeps MAIN's
+	feed(C_SEL_SUB, sizeof(C_SEL_SUB));
+	feed(C_DUP_PLUS, sizeof(C_DUP_PLUS));
+	feed(C_OFF_1600K, sizeof(C_OFF_1600K));
+	CHECK(st->split.value == 0x12 && st->dup_offset.value == 1600000);
+	CHECK(st->tx_split.value == 0x11 && st->tx_dup_offset.value == 600000);
+
+	// Back on MAIN: 0F read at once, MAIN's answers the TX band's again
+	G.n = 0;
+	feed(C_SEL_MAIN, sizeof(C_SEL_MAIN));
+	for (ticks = 0; ticks < 8 && !sent(C_GET_SPLIT, sizeof(C_GET_SPLIT)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET_SPLIT, sizeof(C_GET_SPLIT)));
+	feed(C_DUP_MINUS, sizeof(C_DUP_MINUS));
+	feed(C_OFF_600K, sizeof(C_OFF_600K));
+	CHECK(st->tx_split.value == 0x11 && st->tx_dup_offset.value == 600000);
+	CHECK(st->split.value == 0x11 && st->dup_offset.value == 600000);
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -2101,6 +2153,7 @@ int main(void)
 	test_sub_polled();
 	test_dup_offset();
 	test_band_groups();
+	test_tx_dup_main();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_rig: %d failure(s)\n", G_FAILS);

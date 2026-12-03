@@ -360,33 +360,43 @@ static bool split_on(void)
 	return G.st.split.valid && G.st.split.value == 0x01;
 }
 
+// The duplex direction in a Split/Duplex byte: +1 DUP+, -1 DUP-, 0 none
+static int dup_dir_of(const struct radio_value *v)
+{
+	if (!v->valid)
+		return 0;
+	return v->value == 0x12 ? 1 : v->value == 0x11 ? -1 : 0;
+}
+
+// The TX band's duplex (addition 46): the IC-9700 transmits on MAIN with MAIN's duplex
+// whichever band is selected; the app showed SUB's shift on SUB (2026-12-03)
 static int dup_dir(void)
 {
-	if (!G.st.split.valid)
-		return 0;
-	return G.st.split.value == 0x12 ? 1 : G.st.split.value == 0x11 ? -1 : 0;
+	return dup_dir_of(&G.st.tx_split);
 }
 
 // The duplex TX frequency, false without duplex or while the offset is not known
 // From the receive frequency kept from before the key-down: while keyed the IC-9700
 // reports its TX frequency itself, and the offset added to that showed 433.325 for
-// 431.725 (2026-12-02)
+// 431.725 (2026-12-02). From rx[0]: MAIN where the core keeps MAIN / SUB apart, the
+// receiver otherwise (addition 46)
 static bool dup_tx(uint64_t *hz)
 {
 	static uint64_t G_RX_HZ;	/* the receive frequency while not keyed */
-	const struct radio_rx *rx = &G.st.rx[act_rx()];
+	const struct radio_rx *rx = &G.st.rx[0];
 	const bool keyed = (G.st.transmit.valid && G.st.transmit.value != 0) || G.info.ptt;
 	const int dir = dup_dir();
+	const struct radio_value *off = &G.st.tx_dup_offset;
 	uint64_t base;
 
 	if (!keyed)
 		G_RX_HZ = rx->freq_valid[0] ? rx->freq_hz[0] : 0;
 	base = keyed && G_RX_HZ != 0 ? G_RX_HZ : rx->freq_valid[0] ? rx->freq_hz[0] : 0;
-	if (dir == 0 || !G.st.dup_offset.valid || G.st.dup_offset.value <= 0 || base == 0)
+	if (dir == 0 || !off->valid || off->value <= 0 || base == 0)
 		return false;
-	if (dir < 0 && base <= (uint64_t)G.st.dup_offset.value)
+	if (dir < 0 && base <= (uint64_t)off->value)
 		return false;
-	*hz = dir > 0 ? base + (uint64_t)G.st.dup_offset.value : base - (uint64_t)G.st.dup_offset.value;
+	*hz = dir > 0 ? base + (uint64_t)off->value : base - (uint64_t)off->value;
 	return true;
 }
 
@@ -1921,7 +1931,9 @@ static void update_lines(void)
 		G.ptt_release_t = lv_tick_get() != 0 ? lv_tick_get() : 1;
 	G.ptt_was = G.info.ptt;
 	const bool tx_shown = G.info.ptt || (tx && (G.ptt_release_t == 0 || lv_tick_get() - G.ptt_release_t >= 1500u));
-	const bool show_tx = tx_shown && ((split_on() && other_freq(&tx_hz)) || dup_tx(&tx_hz));
+	// Duplex TX is MAIN's (addition 46): on the big display only with MAIN selected, else on
+	// the MAIN line below
+	const bool show_tx = tx_shown && ((split_on() && other_freq(&tx_hz)) || (act_rx() == 0 && dup_tx(&tx_hz)));
 	const struct radio_mode *dm = show_tx && split_on() && other_mode() != NULL ? other_mode() : m;
 
 	if (show_tx || rx->freq_valid[0]) {
@@ -1986,7 +1998,7 @@ static void update_lines(void)
 	}
 
 	if (r != NULL && rigfile_cmd(r, "Split/Duplex") != NULL) {
-		const int dd = dup_dir();
+		const int dd = dup_dir_of(&G.st.split);	/* the selected band's: a tap sets it */
 		const bool sp = split_on() || dd != 0;
 
 		// Duplex: DUP+ / DUP- there (a tap switches split on, as on the rig)
@@ -2006,7 +2018,7 @@ static void update_lines(void)
 		const bool dp = !sp && dup_tx(&txhz);
 
 		if (sp || dp) {
-			const struct radio_mode *om = sp ? other_mode() : &G.st.rx[act_rx()].mode[0];
+			const struct radio_mode *om = sp ? other_mode() : &G.st.rx[0].mode[0];	/* duplex: MAIN's */
 			const int32_t lh = lv_font_get_line_height(G.f_med);
 			char f[32];
 			char line[128];
@@ -2091,13 +2103,24 @@ static void update_lines(void)
 		}
 
 		if ((dw || on_sub) && other->freq_valid[0]) {
+			const bool keyed = (G.st.transmit.valid && G.st.transmit.value != 0) || G.info.ptt;
+			uint64_t txhz = 0;
 			char f[32];
 			char line[128];
 
-			fmt_freq(f, sizeof(f), other->freq_hz[0]);
-			snprintf(line, sizeof(line), "%s  %s  %s%s", on_sub ? "MAIN" : "SUB", f,
-					other->mode[0].valid ? other->mode[0].name : "",
-					other->mode[0].valid && other->mode[0].data ? "-D" : "");
+			// Addition 46: SUB selected and keyed with duplex: MAIN transmits, its TX
+			// frequency on the MAIN line (the rig shows it there too)
+			if (keyed && act_rx() == 1 && dup_tx(&txhz)) {
+				fmt_freq(f, sizeof(f), txhz);
+				snprintf(line, sizeof(line), "MAIN TX  %s  %s%s", f,
+						other->mode[0].valid ? other->mode[0].name : "",
+						other->mode[0].valid && other->mode[0].data ? "-D" : "");
+			} else {
+				fmt_freq(f, sizeof(f), other->freq_hz[0]);
+				snprintf(line, sizeof(line), "%s  %s  %s%s", on_sub ? "MAIN" : "SUB", f,
+						other->mode[0].valid ? other->mode[0].name : "",
+						other->mode[0].valid && other->mode[0].data ? "-D" : "");
+			}
 			set_text_if(G.l_sub, line);
 			lv_obj_remove_flag(G.l_sub, LV_OBJ_FLAG_HIDDEN);
 		} else {

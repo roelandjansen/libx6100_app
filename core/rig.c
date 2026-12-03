@@ -532,6 +532,19 @@ static void read_dup_offset(struct rig *r)
 		read_named(r, "Read Freq Offset");
 }
 
+static bool sub_is_selected(const struct rig *r);	/* addition 27, below */
+
+// Addition 46: the TX band's duplex and offset follow the selected band's while MAIN is
+// selected (the IC-9700 transmits on MAIN with MAIN's duplex; with SUB selected 0F / 0C
+// answer for SUB). Rigs without the band exchange: always
+static void tx_dup_follow(struct rig *r)
+{
+	if (r->xchg_capable && sub_is_selected(r))
+		return;
+	r->st.tx_split = r->st.split;
+	r->st.tx_dup_offset = r->st.dup_offset;
+}
+
 // The rig file band a frequency is in (its first entry), -1 none
 static int band_index(const struct rig *r, uint64_t hz)
 {
@@ -592,7 +605,6 @@ void rig_set_trace(struct rig *r, FILE *out)
 // receiver they are for is in FM, WFM or DV. Sets go out as asked
 //
 
-static bool sub_is_selected(const struct rig *r);	/* addition 27, below */
 
 static bool refused_in_mode(const struct rig *r, const struct rig_item *it)
 {
@@ -1318,6 +1330,9 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 				r->xchg_next_ms = 0;
 			r->st.rx_selected.valid = true;		/* the offset read goes by the new selection */
 			r->st.rx_selected.value = bcd1(d[0]);
+			// Addition 46: back on MAIN, the TX band: its duplex read (0F answered SUB's)
+			if (r->xchg_capable && !sub_is_selected(r))
+				read_named(r, "Split/Duplex");
 			read_dup_offset(r);			/* addition 45: the selected band's */
 		}
 
@@ -1348,6 +1363,8 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 				(!r->st.split.valid || r->st.split.value != d[0]) && (d[0] == 0x11 || d[0] == 0x12))
 			read_named(r, "Read Freq Offset");
 		store(r, ke, cmd, receiver, d[0]);
+		if (ke->field == offsetof(struct radio_state, split))
+			tx_dup_follow(r);		/* addition 46 */
 		return RADIO_CHG_FLAGS;
 
 	case K_FREQ_OFFSET:
@@ -1356,6 +1373,7 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 		if (dl < 3)
 			return 0;
 		set_value(r, ke->field, (int)(bcd_freq(d, 3) * 100u));
+		tx_dup_follow(r);			/* addition 46 */
 		return RADIO_CHG_FLAGS;
 
 	case K_BCD2:
