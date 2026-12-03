@@ -1975,6 +1975,97 @@ static void test_dup_offset(void)
 	CHECK(sent(C_GET_OFF, sizeof(C_GET_OFF)));
 }
 
+//
+// Addition 45: band groups (IC-9700: one band each), dual watch off is MAIN alone (no SUB
+// read), the duplex offset read again on a selection or band change, no PBT read in FM
+//
+
+static void test_band_groups(void)
+{
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_DW_OFF[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x16, 0x59, 0x00, 0xfd };
+	static const uint8_t C_DW_ON[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x16, 0x59, 0x01, 0xfd };
+	static const uint8_t C_SEL_MAIN[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x07, 0xd2, 0x00, 0xfd };
+	static const uint8_t C_SEL_SUB[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x07, 0xd2, 0x01, 0xfd };
+	static const uint8_t C_GET_SUB_SEL[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x07, 0xd1, 0xfd };
+	static const uint8_t C_DUP_PLUS[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x0f, 0x12, 0xfd };
+	static const uint8_t C_GET_OFF[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x0c, 0xfd };
+	static const uint8_t C_MAIN_145[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x25, 0x00, 0x00, 0x50, 0x57, 0x45, 0x01, 0xfd };
+	static const uint8_t C_MAIN_1298[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x25, 0x00, 0x00, 0x00, 0x30, 0x98, 0x12, 0xfd };
+	static const uint8_t C_MAIN_FM[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x26, 0x00, 0x05, 0x00, 0x01, 0xfd };
+	static const uint8_t C_MAIN_USB[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x26, 0x00, 0x01, 0x00, 0x01, 0xfd };
+	static const uint8_t C_GET_PBT_IN[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x14, 0x07, 0xfd };
+	const struct radio_state *st = &G_RIG.st;
+	char err[256];
+	uint64_t lo = 0;
+	uint64_t hi = 0;
+	int64_t t = 0;
+	int ticks;
+
+	// The groups and the band spans from the rig file
+	CHECK(rigfile_load(&G_DEF, "rigs/IC-9700.rig", err, sizeof(err)) == 0);
+	CHECK(rigfile_band_group(&G_DEF, 145575000) == 1);
+	CHECK(rigfile_band_group(&G_DEF, 430125000) == 2);
+	CHECK(rigfile_band_group(&G_DEF, 1298378100) == 3);
+	CHECK(rigfile_band_group(&G_DEF, 50000000) == 0);
+	CHECK(rigfile_band_span(&G_DEF, 145575000, &lo, &hi) && lo == 144000000 && hi == 148000000);
+	CHECK(rigfile_band_span(&G_DEF, 435000000, &lo, &hi) && lo == 420000000 && hi == 450000000);
+	CHECK(!rigfile_band_span(&G_DEF, 50000000, &lo, &hi));
+	CHECK(rigfile_load(&G_DEF, "rigs/IC-7760.rig", err, sizeof(err)) == 0);
+	CHECK(rigfile_band_group(&G_DEF, 14074000) == 0);
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_9700, sizeof(C_ID_9700));
+	CHECK(G_RIG.have_caps);
+	feed(C_SEL_MAIN, sizeof(C_SEL_MAIN));
+	feed(C_MAIN_145, sizeof(C_MAIN_145));
+
+	// Dual watch off: MAIN alone, SUB shown off and not read
+	feed(C_DW_OFF, sizeof(C_DW_OFF));
+	CHECK(st->sub_off);
+	G.n = 0;
+	tick_n(600, &t);
+	CHECK(!sent(C_GET_SUB_SEL, sizeof(C_GET_SUB_SEL)));
+
+	// On again: SUB read soon
+	feed(C_DW_ON, sizeof(C_DW_ON));
+	CHECK(!st->sub_off);
+	G.n = 0;
+	for (ticks = 0; ticks < 600 && !sent(C_GET_SUB_SEL, sizeof(C_GET_SUB_SEL)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET_SUB_SEL, sizeof(C_GET_SUB_SEL)));
+	tick_n(50, &t);
+
+	// Duplex on: the offset read again when SUB is selected, and on MAIN's band change
+	feed(C_DUP_PLUS, sizeof(C_DUP_PLUS));
+	tick_n(50, &t);
+	G.n = 0;
+	feed(C_SEL_SUB, sizeof(C_SEL_SUB));
+	for (ticks = 0; ticks < 8 && !sent(C_GET_OFF, sizeof(C_GET_OFF)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET_OFF, sizeof(C_GET_OFF)));
+	feed(C_SEL_MAIN, sizeof(C_SEL_MAIN));
+	tick_n(50, &t);
+	G.n = 0;
+	feed(C_MAIN_1298, sizeof(C_MAIN_1298));
+	for (ticks = 0; ticks < 8 && !sent(C_GET_OFF, sizeof(C_GET_OFF)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET_OFF, sizeof(C_GET_OFF)));
+
+	// FM: no PBT read (the rig refuses it); USB: read
+	feed(C_MAIN_FM, sizeof(C_MAIN_FM));
+	G.n = 0;
+	tick_n(1200, &t);
+	CHECK(!sent(C_GET_PBT_IN, sizeof(C_GET_PBT_IN)));
+	feed(C_MAIN_USB, sizeof(C_MAIN_USB));
+	G.n = 0;
+	for (ticks = 0; ticks < 1200 && !sent(C_GET_PBT_IN, sizeof(C_GET_PBT_IN)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET_PBT_IN, sizeof(C_GET_PBT_IN)));
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -2009,6 +2100,7 @@ int main(void)
 	test_agc_follows_mode();
 	test_sub_polled();
 	test_dup_offset();
+	test_band_groups();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_rig: %d failure(s)\n", G_FAILS);

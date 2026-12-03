@@ -94,6 +94,7 @@ struct rig_band {
 	int bytes;
 	double power;		/* the band's full TX power in W (Power; 0 none, 0.5 on the IC-905's 10 GHz), 2026-11-27 */
 	double range_mhz;	/* addition 20: the top of its scope fixed edge range (Range; 0 none) */
+	int group;		/* addition 45: MAIN and SUB never in one group (Group; 0 none: unrestricted) */
 	char region[16];
 	char name[RIG_NAME_LEN];
 };
@@ -174,6 +175,12 @@ int rigfile_find(struct rig_def *r, const char *dir, int civ_address, char *err,
 // end (addition 20)
 int rigfile_edge_range(const struct rig_def *r, uint64_t hz);
 bool rigfile_edge_range_hz(const struct rig_def *r, int range, uint64_t *low, uint64_t *high);
+
+// Addition 45: the band group a frequency is in (the Group of a band holding it; 0 none,
+// unrestricted), and the span of the band it is in (every entry of that band name, the
+// regions together) for tuning that wraps within the band as the IC-9700 does
+int rigfile_band_group(const struct rig_def *r, uint64_t hz);
+bool rigfile_band_span(const struct rig_def *r, uint64_t hz, uint64_t *low, uint64_t *high);
 
 //
 // Lookup

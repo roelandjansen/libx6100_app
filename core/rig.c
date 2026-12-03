@@ -523,6 +523,25 @@ static void read_named(struct rig *r, const char *type)
 	rig_queue_add(r, RIG_PRIO_IMMEDIATE, &it, true);
 }
 
+// Addition 45: the duplex offset is the selected band's (an IC-9700 trace: 600 kHz with
+// MAIN on 2 m selected, 1.6 MHz with SUB on 70 cm): read again when the selection or
+// the selected receiver's band changes, while duplex is on
+static void read_dup_offset(struct rig *r)
+{
+	if (r->st.split.valid && (r->st.split.value == 0x11 || r->st.split.value == 0x12))
+		read_named(r, "Read Freq Offset");
+}
+
+// The rig file band a frequency is in (its first entry), -1 none
+static int band_index(const struct rig *r, uint64_t hz)
+{
+	for (size_t i = 0; i < r->def.n_bands && i < RIG_MAX_BANDS; i++) {
+		if (hz >= r->def.bands[i].start && hz <= r->def.bands[i].end)
+			return (int)i;
+	}
+	return -1;
+}
+
 static void read_mode_values(struct rig *r, uint8_t receiver)
 {
 	static const char *const C_PER_MODE[] = { "AGC Status", "Filter Width", "Filter Shape" };
@@ -567,12 +586,48 @@ void rig_set_trace(struct rig *r, FILE *out)
 // Build and send one command (receiveCommand / getCommand)
 //
 
+//
+// Addition 45: reads the rig refuses in FM (an IC-9700 trace: PBT 14 07 / 14 08, filter
+// width 1A 03 and shape 16 56 FA while the receiver was in FM): not sent while the
+// receiver they are for is in FM, WFM or DV. Sets go out as asked
+//
+
+static bool sub_is_selected(const struct rig *r);	/* addition 27, below */
+
+static bool refused_in_mode(const struct rig *r, const struct rig_item *it)
+{
+	static const char *const C_NAMES[] = { "PBT Inner", "PBT Outer", "Filter Width", "Filter Shape" };
+	const struct rig_cmd *c;
+	const struct radio_mode *m;
+	bool named = false;
+	int ri;
+
+	if (it->cmd < 0 || it->has_value)
+		return false;
+	c = &r->def.cmds[it->cmd];
+	for (size_t i = 0; i < sizeof(C_NAMES) / sizeof(C_NAMES[0]); i++)
+		named = named || strcmp(c->type, C_NAMES[i]) == 0;
+	if (!named)
+		return false;
+
+	// The receiver: the one named on a Command29 rig, else the selected one
+	if (r->def.has_command29 && c->cmd29 && it->receiver < RADIO_MAX_RX && r->st.receivers > 1)
+		ri = it->receiver;
+	else
+		ri = r->st.rx_absolute && sub_is_selected(r) ? 1 : 0;
+	m = &r->st.rx[ri].mode[0];
+	return m->valid && (strcmp(m->name, "FM") == 0 || strcmp(m->name, "WFM") == 0 || strcmp(m->name, "DV") == 0);
+}
+
 static void send_item(struct rig *r, const struct rig_item *it)
 {
 	uint8_t f[64];
 	size_t n = 0;
 	const struct rig_cmd *c;
 	int k;
+
+	if (refused_in_mode(r, it))
+		return;
 
 	f[n++] = 0xfe;
 	f[n++] = 0xfe;
@@ -705,7 +760,6 @@ static void set_interval(struct rig *r)
 //
 
 static void xchg_setup(struct rig *r);	/* addition 27, below */
-static bool sub_is_selected(const struct rig *r);	/* addition 27, below */
 
 static void have_rig_id(struct rig *r, int model)
 {
@@ -1177,7 +1231,17 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 		if (dl == 0 || receiver >= RADIO_MAX_RX)
 			return 0;
 		vfo = ke->kind == K_FREQ_UNSEL ? 1 : 0;
-		r->st.rx[receiver].freq_hz[vfo] = bcd_freq(d, dl);
+		{
+			const uint64_t hz = bcd_freq(d, dl);
+			const struct radio_rx *x = &r->st.rx[receiver];
+			const int sel_slot = r->st.rx_absolute && sub_is_selected(r) ? 1 : 0;
+
+			// Addition 45: the selected receiver on another band: that band's offset
+			if (vfo == 0 && receiver == sel_slot && r->xchg_step == 0 && x->freq_valid[0] &&
+					band_index(r, x->freq_hz[0]) != band_index(r, hz))
+				read_dup_offset(r);
+			r->st.rx[receiver].freq_hz[vfo] = hz;
+		}
 		r->st.rx[receiver].freq_valid[vfo] = true;
 		return RADIO_CHG_FREQ;
 
@@ -1252,6 +1316,19 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 			// other band is read soon
 			if (r->xchg_capable)
 				r->xchg_next_ms = 0;
+			r->st.rx_selected.valid = true;		/* the offset read goes by the new selection */
+			r->st.rx_selected.value = bcd1(d[0]);
+			read_dup_offset(r);			/* addition 45: the selected band's */
+		}
+
+		// Addition 45: on the band exchange rig (IC-9700) dual watch off is MAIN alone, SUB
+		// cannot be selected (07 D1 refused): no SUB read, SUB shown off; on again, SUB read
+		if (ke->field == offsetof(struct radio_state, dual_watch) && r->xchg_capable) {
+			const bool off = bcd1(d[0]) == 0;
+
+			if (r->st.sub_off && !off)
+				r->xchg_next_ms = 0;
+			r->st.sub_off = off;
 		}
 		store(r, ke, cmd, receiver, bcd1(d[0]));
 		// AGC per receiver too (2026-11-22): on a Command29 rig each receiver has its own and
@@ -1697,6 +1774,8 @@ static bool xchg_tick(struct rig *r, int64_t now_ms)
 	}
 	if (!r->xchg_capable || !r->st.rx_selected.valid || now_ms < r->xchg_next_ms)
 		return false;
+	if (r->st.sub_off)
+		return false;	/* addition 45: dual watch off, MAIN alone: no SUB to read */
 	if (r->q[RIG_PRIO_IMMEDIATE].n != 0)
 		return false;
 	r->xchg_target = 1;	/* addition 35: SUB is read; MAIN comes with 25 / 26 */

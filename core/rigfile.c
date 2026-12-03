@@ -297,6 +297,8 @@ static void rig_key(struct rig_def *r, const char *key, const char *val)
 		grow(&r->n_bands, i);
 		if (strcmp(f, "Num") == 0)
 			b->num = to_int(val);
+		else if (strcmp(f, "Group") == 0)
+			b->group = to_int(val);
 		else if (strcmp(f, "BSR") == 0)
 			b->bsr = to_int(val);
 		else if (strcmp(f, "Start") == 0)
@@ -527,4 +529,40 @@ bool rigfile_edge_range_hz(const struct rig_def *r, int range, uint64_t *low, ui
 	*low = range == 1 ? 30000u : r->edge_top_hz[range - 2];
 	*high = r->edge_top_hz[range - 1];
 	return true;
+}
+
+//
+// Addition 45: band groups (MAIN and SUB never in one) and the span of a band
+//
+
+int rigfile_band_group(const struct rig_def *r, uint64_t hz)
+{
+	for (size_t i = 0; i < r->n_bands && i < RIG_MAX_BANDS; i++) {
+		if (r->bands[i].group != 0 && hz >= r->bands[i].start && hz <= r->bands[i].end)
+			return r->bands[i].group;
+	}
+	return 0;
+}
+
+bool rigfile_band_span(const struct rig_def *r, uint64_t hz, uint64_t *low, uint64_t *high)
+{
+	const char *name = NULL;
+	bool found = false;
+
+	for (size_t i = 0; i < r->n_bands && i < RIG_MAX_BANDS && name == NULL; i++) {
+		if (r->bands[i].group != 0 && hz >= r->bands[i].start && hz <= r->bands[i].end)
+			name = r->bands[i].name;
+	}
+	if (name == NULL)
+		return false;
+	for (size_t i = 0; i < r->n_bands && i < RIG_MAX_BANDS; i++) {
+		if (strcmp(r->bands[i].name, name) != 0)
+			continue;
+		if (!found || r->bands[i].start < *low)
+			*low = r->bands[i].start;
+		if (!found || r->bands[i].end > *high)
+			*high = r->bands[i].end;
+		found = true;
+	}
+	return found;
 }
