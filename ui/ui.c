@@ -668,8 +668,10 @@ static uint64_t band_wrap(uint64_t cur, uint64_t target)
 	return lo + (uint64_t)off;
 }
 
-// The other receiver's band (addition 45): that receiver made the active one, as on the
-// rig, no frequency set; else the band's last frequency (or its start)
+// The other receiver's band (addition 45, 47): the IC-9700 transmits on MAIN, so the
+// band chosen goes to MAIN, as the rig's CHANGE: with MAIN selected the bands exchanged
+// (VFO Swap M/S, 07 B0), with SUB selected MAIN (already on it) selected; no frequency
+// set. Else the band's last frequency (or its start)
 static void on_band_chosen(int idx, void *ud)
 {
 	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
@@ -680,6 +682,9 @@ static void on_band_chosen(int idx, void *ud)
 		return;
 	b = G_BAND_IDX[idx];
 	if (band_of_other(r, b)) {
+		if (act_rx() == 0 && G.ops.send_cmd != NULL && rigfile_cmd(r, "VFO Swap M/S") != NULL &&
+				G.ops.send_cmd(G.ops.ctx, "VFO Swap M/S") == 0)
+			return;
 		select_other_rx();
 		return;
 	}

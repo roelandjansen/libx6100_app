@@ -1995,6 +1995,7 @@ static void test_band_groups(void)
 	static const uint8_t C_MAIN_FM[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x26, 0x00, 0x05, 0x00, 0x01, 0xfd };
 	static const uint8_t C_MAIN_USB[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x26, 0x00, 0x01, 0x00, 0x01, 0xfd };
 	static const uint8_t C_GET_PBT_IN[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x14, 0x07, 0xfd };
+	static const uint8_t C_GET_SPLIT[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x0f, 0xfd };
 	const struct radio_state *st = &G_RIG.st;
 	char err[256];
 	uint64_t lo = 0;
@@ -2053,6 +2054,7 @@ static void test_band_groups(void)
 	for (ticks = 0; ticks < 8 && !sent(C_GET_OFF, sizeof(C_GET_OFF)); ticks++)
 		tick_n(1, &t);
 	CHECK(sent(C_GET_OFF, sizeof(C_GET_OFF)));
+	CHECK(sent(C_GET_SPLIT, sizeof(C_GET_SPLIT)));	/* addition 47 */
 
 	// FM: no PBT read (the rig refuses it); USB: read
 	feed(C_MAIN_FM, sizeof(C_MAIN_FM));

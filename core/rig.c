@@ -1250,8 +1250,10 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 
 			// Addition 45: the selected receiver on another band: that band's offset
 			if (vfo == 0 && receiver == sel_slot && r->xchg_step == 0 && x->freq_valid[0] &&
-					band_index(r, x->freq_hz[0]) != band_index(r, hz))
+					band_index(r, x->freq_hz[0]) != band_index(r, hz)) {
+				read_named(r, "Split/Duplex");	/* addition 47: the band's own duplex (CHANGE) */
 				read_dup_offset(r);
+			}
 			r->st.rx[receiver].freq_hz[vfo] = hz;
 		}
 		r->st.rx[receiver].freq_valid[vfo] = true;
