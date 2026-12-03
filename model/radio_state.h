@@ -198,6 +198,7 @@ struct radio_state {
 	int receivers;
 	bool rx_absolute;	// addition 34: rx[0] / rx[1] are MAIN / SUB (Command29 rigs: 25 / 26 and the
 				// receiver byte name the receiver); else the selected / the other one
+	struct radio_value sat_mode;	// addition 48: Satellite Mode (16 5A), 0 off, 1 on; switched off at once for now
 	bool sub_off;		// addition 45: SUB not in use (an IC-9700 with dual watch off: MAIN alone, SUB
 				// cannot be selected); clients show it off
 	int amp_max;

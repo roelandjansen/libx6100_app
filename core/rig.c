@@ -95,6 +95,7 @@ static const struct kind_entry C_KINDS[] = {
 	{ "Break-In Status", K_BCD1, F(break_in), 0 },
 	{ "Tuner/ATU Status", K_BCD1, F(tuner), 0 },
 	{ "VFO Dual Watch", K_BCD1, F(dual_watch), 0 },
+	{ "Satellite Mode", K_BCD1, F(sat_mode), 0 },		/* addition 48 */
 	{ "VFO Main/Sub Band", K_BCD1, F(rx_selected), 0 },
 	{ "Scope Main/Sub", K_BCD1, F(scope_rx), 0 },
 	{ "Scope Single/Dual", K_BCD1, F(scope_dual), 0 },
@@ -1348,6 +1349,14 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 			r->st.sub_off = off;
 		}
 		store(r, ke, cmd, receiver, bcd1(d[0]));
+		// Addition 48 (2026-12-03): satellite mode (IC-9700) turns MAIN into the downlink
+		// and SUB into the TX uplink, which the clients do not handle yet: switched off at
+		// once (16 5A 00)
+		if (ke->field == offsetof(struct radio_state, sat_mode) && bcd1(d[0]) != 0) {
+			if (r->trace != NULL)
+				fprintf(r->trace, "rig: satellite mode on, switched off\n");
+			(void)rig_set_value(r, "Satellite Mode", 0, 0);
+		}
 		// AGC per receiver too (2026-11-22): on a Command29 rig each receiver has its own and
 		// its answer carries the receiver byte; the single field is whichever came last
 		if (ke->field == offsetof(struct radio_state, agc) && receiver < RADIO_MAX_RX) {

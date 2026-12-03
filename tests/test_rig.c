@@ -2120,6 +2120,41 @@ static void test_tx_dup_main(void)
 	CHECK(st->split.value == 0x11 && st->dup_offset.value == 600000);
 }
 
+//
+// Addition 48: satellite mode (IC-9700) polled; seen on, switched off at once
+//
+
+static void test_sat_mode_off(void)
+{
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_GET_SAT[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x16, 0x5a, 0xfd };
+	static const uint8_t C_SAT_ON[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x16, 0x5a, 0x01, 0xfd };
+	static const uint8_t C_SAT_OFF_SET[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x16, 0x5a, 0x00, 0xfd };
+	const struct radio_state *st = &G_RIG.st;
+	int64_t t = 0;
+	int ticks;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_9700, sizeof(C_ID_9700));
+	CHECK(G_RIG.have_caps);
+
+	// Polled
+	G.n = 0;
+	for (ticks = 0; ticks < 3000 && !sent(C_GET_SAT, sizeof(C_GET_SAT)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET_SAT, sizeof(C_GET_SAT)));
+
+	// On: switched off
+	G.n = 0;
+	feed(C_SAT_ON, sizeof(C_SAT_ON));
+	CHECK(st->sat_mode.valid && st->sat_mode.value == 1);
+	for (ticks = 0; ticks < 8 && !sent(C_SAT_OFF_SET, sizeof(C_SAT_OFF_SET)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_SAT_OFF_SET, sizeof(C_SAT_OFF_SET)));
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -2156,6 +2191,7 @@ int main(void)
 	test_dup_offset();
 	test_band_groups();
 	test_tx_dup_main();
+	test_sat_mode_off();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_rig: %d failure(s)\n", G_FAILS);
