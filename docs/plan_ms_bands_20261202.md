@@ -195,6 +195,9 @@ Before this fix, the app took the selected band's duplex and showed the shift on
   - With SUB selected, the MAIN line shows it, as "MAIN TX".
   - The DUP+/- label stays the selected band's, since a tap sets the selected band.
 - **wfba2** (`0622c33`): the TX frequency is shown on the MAIN half only.
-- **Open:** for a BAND key on the other receiver's band, which behaviour to keep:
-  - (a) select that receiver, as built now;
-  - (b) exchange the bands (07 B0), so the chosen band becomes MAIN, the TX band.
+- **Decided (b), addition 47** (app `10c0340`, wfba2 `9cdf704`): a band key for the
+  band the other receiver is on puts that band on MAIN, the TX band.
+  - MAIN selected: the bands are exchanged (VFO Swap M/S, 07 B0, the rig's CHANGE).
+  - SUB selected (the key is for MAIN's band): MAIN is selected.
+  - The core reads Split/Duplex again when the selected receiver changes band, since
+    each band keeps its own duplex.
