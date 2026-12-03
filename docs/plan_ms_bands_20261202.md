@@ -178,3 +178,23 @@ is next.
   receiver, tuning and digit taps wrap within the band.
 - Not yet: T11 (the DUAL-W lamp right after connecting) to be seen on the radio; the
   IC-7110 (Q7).
+
+### TX is on MAIN (20261203, radio)
+
+On the IC-9700, TX is always on MAIN, with MAIN's DUP+/- and offset, whichever band is
+selected. Selecting SUB only changes what 0F and 0C report: they then answer for SUB.
+Before this fix, the app took the selected band's duplex and showed the shift on SUB.
+
+- **Core**, addition 46 (`b999010`):
+  - New fields `tx_split` and `tx_dup_offset` hold MAIN's duplex and offset.
+  - They follow `split` and `dup_offset` only while MAIN is selected.
+  - 0F is read again when MAIN is selected.
+  - Test: `test_tx_dup_main`.
+- **App:** the duplex TX frequency comes from MAIN's frequency and offset.
+  - With MAIN selected, the big display shows it.
+  - With SUB selected, the MAIN line shows it, as "MAIN TX".
+  - The DUP+/- label stays the selected band's, since a tap sets the selected band.
+- **wfba2** (`0622c33`): the TX frequency is shown on the MAIN half only.
+- **Open:** for a BAND key on the other receiver's band, which behaviour to keep:
+  - (a) select that receiver, as built now;
+  - (b) exchange the bands (07 B0), so the chosen band becomes MAIN, the TX band.
