@@ -201,3 +201,21 @@ Before this fix, the app took the selected band's duplex and showed the shift on
   - SUB selected (the key is for MAIN's band): MAIN is selected.
   - The core reads Split/Duplex again when the selected receiver changes band, since
     each band keeps its own duplex.
+
+### The IC-9700 front panel, confirmed (20261203, radio, photos and video)
+
+- The **upper band is MAIN** and transmits, with its own DUP+/- and offset. The lower
+  band is SUB. In wfba2, MAIN is the left half and SUB the right.
+- **MAIN knob**, short press: MAIN selected (the upper band lit). Long press (M/S): the
+  bands are exchanged (07 B0), so the lower band goes on top and becomes the TX band.
+- **SUB knob**, short press: SUB selected (the lower band lit), and TX stays on MAIN.
+  Long press (OFF): SUB off, which is Dual Watch off, MAIN alone.
+- **One scope**, showing MAIN or SUB (Scope Main/Sub), set apart from the selection.
+  wfba2 (`1e0fa32`) has one scope window following it, with the SUB scope tile
+  greyed out.
+- Offsets seen per band: 2 m 600 kHz; 70 cm 1.6 or 7.6 MHz; 23 cm about 28 MHz. The
+  core reads each from the rig (0C).
+- The display flipping as a matter of course belongs to satellite mode (tracking and
+  Doppler). Not in scope until MAIN/SUB works.
+- App on the radio: selecting SUB shows SUB's frequency and plays SUB's audio
+  (correct).
