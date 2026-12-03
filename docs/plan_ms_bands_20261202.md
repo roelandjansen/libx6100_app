@@ -22,13 +22,13 @@ Nothing gets built before these are answered. Each answer decides a rule below.
 
 | # | Question | Rig | How to find out |
 |---|---|---|---|
-| Q1 | Front panel: MAIN on 2 m, SUB on 70 cm; pick 70 cm on MAIN. Refused, or MAIN and SUB swap bands? | 9700 | front panel |
+| Q1 | Front panel: MAIN on 2 m, SUB on 70 cm; pick 70 cm on MAIN. Refused, or MAIN and SUB swap bands? **Partly answered (20261203):** MAIN alone, or MAIN and SUB on two different bands of the three, in any order (2/70, 2/23, 70/2, 70/23, 23/2, 23/70); never one band on both. Still open: the reaction to picking the band the other receiver is on | 9700 | front panel |
 | Q2 | Same over CI-V: set a 70 cm frequency on MAIN (25 00 / 05) while SUB is on 70 cm. FB, FA, or a swap? | 9700 | wfba2 `--trace` and the rig display |
 | Q3 | Band stacking register read (1A 01) for the band SUB is on, while MAIN is selected: does it answer? Does it give SUB's current frequency? | 9700 | `--trace` |
-| Q4 | Tuning MAIN past the band edge into SUB's band (dial, digit click): stops at the edge, or swaps? | 9700 | wfba2 and the app |
-| Q5 | Duplex offset after a band change with DUP+ kept on (70 cm to 2 m): does the rig change the offset per band (1.6 / 5 MHz to 600 kHz)? Do we read it again? | 9700 | `--trace` (0C) |
+| Q4 | Tuning MAIN past the band edge into SUB's band (dial, digit click): stops at the edge, or swaps? **Answered (20261203):** neither, tuning wraps within the band (2 m: 144 - 148 - 144 - 148); it never spills into another band | 9700 | wfba2 and the app |
+| Q5 | Duplex offset after a band change with DUP+ kept on (70 cm to 2 m): does the rig change the offset per band (1.6 / 5 MHz to 600 kHz)? Do we read it again? **Answered (20261203):** each band has its own offset. So the core reads it again on every band change of the selected receiver, not only when duplex is switched or at TX on | 9700 | `--trace` (0C) |
 | Q6 | CHANGE (07 B0) with SUB selected: which receiver is selected afterwards? | 9700 | rig display |
-| Q7 | IC-7110: how are MAIN / SUB done over CI-V (07 D0 / D1, Command29, Selected / Unselected)? Can either receiver be HF, or is MAIN always HF? | 7110 | its CI-V manual |
+| Q7 | IC-7110: how are MAIN / SUB done over CI-V (07 D0 / D1, Command29, Selected / Unselected)? Can either receiver be HF, or is MAIN always HF? **Partly answered (20261203):** HF is 160 m up to and including 6 m and 4 m; with dual watch it is HF plus VHF or UHF (never V and U together). The CI-V side is still open | 7110 | its CI-V manual |
 | Q8 | IC-7110: 4 m is in the HF group. Is that per region, and does its band stacking register have a code for it? | 7110 | its CI-V manual |
 
 ## Model (to agree on before code)
@@ -38,9 +38,12 @@ One rule for both rigs:
 - **Exclusion groups.** Every band belongs to an exclusion group. MAIN and SUB are never
   in the same group at the same time.
   - IC-9700: each band is its own group (2 m, 70 cm and 23 cm separately).
-  - IC-7110: two groups, HF up to and including 4 m, and VHF / UHF (2 m, 70 cm, and
-    airband / WFM receive if it is a band there).
+  - IC-7110: two groups. HF is 160 m up to and including 6 m and 4 m. The other group
+    is VHF and UHF (2 m, 70 cm, and airband / WFM receive if it is a band there). With
+    dual watch one receiver is on HF and the other on VHF or on UHF, never on both.
   - All other rigs: no groups, nothing changes.
+  - MAIN alone (dual watch off, SUB not used): no group is taken by SUB. Still to
+    check: may MAIN then go to the band SUB was on?
 - **Where the groups come from.** The rig files carry no such data. Proposal: a new
   optional field per band in our rig files, `Bands\N\Group=<n>` (bands without it are
   unrestricted), read by rigfile.c. The alternative, a table in the code per model, is
@@ -50,14 +53,23 @@ One rule for both rigs:
   - If the rig swaps: the client allows it and shows the swap once the rig reports it.
   - If the rig refuses: the client skips the band (`<<` / `>>`), and shows it dim, or
     leaves it out, in the chooser and on wfba2's BAND keys.
+- **Tuning wraps within the band (Q4).** A step, digit click, dial or scope click past a
+  band edge lands at the other edge of the same band, as the rig: 148.000 plus a step is
+  144.000. The client computes the wrap itself, so it never sends a set outside the band
+  for the rig to refuse. The band edges come from the rig file's band entry the
+  frequency is in.
+- **Duplex offset per band (Q5).** The rig keeps an offset per band. The core reads it
+  again whenever the selected receiver's band changes, besides when duplex is switched
+  and at TX on (core addition 44).
 
 ## Fakerig (so this can be tested without the radios)
 
 - Model the groups: from the rig file field above, or from a fakerig table until then.
 - A set into the other receiver's group does what Q2 says the real rig does: NG, or a
   swap of MAIN and SUB.
-- Duplex offset per band (2 m 600 kHz, 70 cm 1.6 MHz, 23 cm 20 MHz), once Q5 says the
-  rig does so.
+- Duplex offset per band (2 m 600 kHz, 70 cm 1.6 MHz, 23 cm 20 MHz), as the rig keeps
+  one per band (Q5).
+- Tuning that wraps within the band (Q4): a set outside every band refused (FA).
 - The TX frequency reported while keyed with duplex (already done).
 - An IC-7110 profile once Q7 is known.
 
@@ -78,9 +90,9 @@ SUB selected, in the app (A) and in wfba2 (W):
 | T3 | Band chooser / BAND key: the other receiver's band | per Q1 / Q2: swap, or not offered | | |
 | T4 | CHANGE | M and S bands exchanged, the selection as Q6 | | |
 | T5 | Typed frequency (app keypad) in the other receiver's band | per Q2 | | |
-| T6 | Digit click or dial across the band edge | per Q4 | | |
+| T6 | Digit click, dial, keypad or scope click across the band edge | wraps within the band as the rig (148.000 + a step: 144.000); never a set outside the band | | |
 | T7 | DUP+ / DUP- TX on 2 m and on 70 cm | the TX frequency is RX ± that band's offset | | |
-| T8 | Band change with DUP+ kept on, then TX | the offset of the new band (Q5) | | |
+| T8 | Band change with DUP+ kept on, then TX | the new band's own offset, read at the band change (Q5) | | |
 | T9 | SUB display after each of the above | SUB's real band and frequency (SUB band read) | | |
 | T10 | Scope windows after T1-T4 | each scope on its own receiver's band | | |
 
