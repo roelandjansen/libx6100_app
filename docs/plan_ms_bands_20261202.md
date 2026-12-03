@@ -83,7 +83,15 @@ One rule for both rigs:
 - **FM refuses PBT and the IF filter**: 14 07 / 14 08 (PBT), 1A 03 (filter width) and
   16 56 (filter shape) are FA in FM. Harmless, but the polls are wasted: skip them while
   the receiver is in FM (and DV).
-- Q2 still open: the 430 BAND key was not pressed in this session.
+- **Second trace (18:48):** the rig had dual watch on at connect (16 59 read 01 twice);
+  the first DUAL-W press sent 16 59 00 and switched it off, the second on again. Check
+  (T11): wfba2's DUAL-W lamp shows the rig's state from the first read, so a press
+  does what it shows.
+- **MAIN / SUB select from wfba2 (07 D2 00 / 01): FB every time**, the selection read
+  back at once. With SUB selected SUB is read straight (03 / 04: 430.125 FM), without
+  the select-and-back; with MAIN selected the SUB read runs again. 25 00 stays MAIN's
+  145.575 throughout, the duplex offset follows the selection (600 kHz / 1.6 MHz).
+- Q2 still open: the 430 BAND key was not pressed in either session.
 
 ## Fakerig (so this can be tested without the radios)
 
@@ -118,6 +126,7 @@ SUB selected, in the app (A) and in wfba2 (W):
 | T8 | Band change with DUP+ kept on, then TX | the new band's own offset, read at the band change (Q5) | | |
 | T9 | SUB display after each of the above | SUB's real band and frequency (SUB band read) | | |
 | T10 | Scope windows after T1-T4 | each scope on its own receiver's band | | |
+| T11 | DUAL-W right after connecting, with dual watch already on at the rig | the lamp lit from the first read; a press switches it off | | |
 
 The pass rule for every cell: the client shows what the rig's own display shows, within a
 second, and never sends a set the rig refuses.
