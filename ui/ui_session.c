@@ -5,6 +5,9 @@
 
 #include "ui/ui.h"
 
+#include "core/rig.h"
+#include "core/rigfile.h"
+
 static void op_get_state(void *ctx, struct radio_state *out)
 {
 	session_get_state(ctx, out);
