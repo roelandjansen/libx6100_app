@@ -1513,12 +1513,43 @@ static void test_band_exchange(void)
 	feed_at(C_ACK, sizeof(C_ACK), t);
 	CHECK(G_RIG.xchg_step == 0);
 
-	// No answer at all: after the step time-out MAIN is selected again all the same
-	G.n = 0;
-	CHECK(tick_until(C_SEL_SUB, sizeof(C_SEL_SUB), 400, &t) >= 0);
-	CHECK(tick_until(C_SEL_MAIN, sizeof(C_SEL_MAIN), 40, &t) >= 0);
-	tick_n(40, &t);
-	CHECK(G_RIG.xchg_step == 0);
+	// Addition 49: SUB's band known (70 cm, band stacking register 02): from now SUB is
+	// read from that register, no band selected (the rig lit SUB a moment every 3 s)
+	{
+		static const uint8_t C_GET_BSR_70[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x1a, 0x01, 0x02, 0x01, 0xfd };
+		static const uint8_t C_BSR_70[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x1a, 0x01, 0x02, 0x01,
+			0x00, 0x00, 0x10, 0x35, 0x04, 0x05, 0x01, 0x00, 0xfd };
+		static const uint8_t C_FREQ_MAIN_70[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x25, 0x00, 0x00, 0x00, 0x10, 0x35, 0x04, 0xfd };
+		static const uint8_t C_FREQ_MAIN_2M[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x25, 0x00, 0x00, 0x00, 0x30, 0x44, 0x01, 0xfd };
+		static const uint8_t C_GET_BSR_2M[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x1a, 0x01, 0x01, 0x01, 0xfd };
+
+		G.n = 0;
+		CHECK(tick_until(C_GET_BSR_70, sizeof(C_GET_BSR_70), 400, &t) >= 0);
+		CHECK(!sent(C_SEL_SUB, sizeof(C_SEL_SUB)));
+		CHECK(G_RIG.xchg_step == 6);
+		feed_at(C_BSR_70, sizeof(C_BSR_70), t);
+		tick_n(1, &t);
+		CHECK(G_RIG.xchg_step == 0);
+		CHECK(st->rx[1].freq_hz[0] == 435100000u && st->rx[1].mode[0].reg == 5);
+		CHECK(!G_RIG.bstack.valid);	/* not taken for a band key's answer */
+
+		// No answer: given up after the step time, nothing selected
+		G.n = 0;
+		CHECK(tick_until(C_GET_BSR_70, sizeof(C_GET_BSR_70), 400, &t) >= 0);
+		tick_n(40, &t);
+		CHECK(G_RIG.xchg_step == 0 && !sent(C_SEL_SUB, sizeof(C_SEL_SUB)));
+
+		// MAIN onto SUB's band (M/S held): SUB took MAIN's band, read from 2 m's register
+		feed_at(C_FREQ_MAIN_70, sizeof(C_FREQ_MAIN_70), t);
+		CHECK(st->rx[0].freq_hz[0] == 435100000u && st->rx[1].freq_hz[0] == 144300000u);
+		G.n = 0;
+		CHECK(tick_until(C_GET_BSR_2M, sizeof(C_GET_BSR_2M), 400, &t) >= 0);
+		tick_n(40, &t);
+
+		// And back, for what follows: MAIN on 2 m, SUB on 70 cm
+		feed_at(C_FREQ_MAIN_2M, sizeof(C_FREQ_MAIN_2M), t);
+		CHECK(st->rx[0].freq_hz[0] == 144300000u && st->rx[1].freq_hz[0] == 435100000u);
+	}
 
 	// In TX: no exchange
 	feed_at(C_TX_ON, sizeof(C_TX_ON), t);
@@ -1529,7 +1560,7 @@ static void test_band_exchange(void)
 	// SUB selected on the rig (addition 35): MAIN and SUB stay put; SUB is read as it is
 	// (Freq Get / Mode Get, no band change), the rig's own knob tunes SUB
 	feed_at(C_SUB_SELECTED, sizeof(C_SUB_SELECTED), t);
-	CHECK(st->rx[0].freq_hz[0] == 144300000u && st->rx[1].freq_hz[0] == 435000000u);
+	CHECK(st->rx[0].freq_hz[0] == 144300000u && st->rx[1].freq_hz[0] == 435100000u);
 	G.n = 0;
 	CHECK(tick_until(C_GET_FREQ, sizeof(C_GET_FREQ), 400, &t) >= 0);
 	CHECK(count_sent(C_SEL_SUB, sizeof(C_SEL_SUB)) == 0);

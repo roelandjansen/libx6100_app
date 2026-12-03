@@ -1160,7 +1160,8 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 	}
 
 	// Addition 27: the rig's ack (FB) or NG (FA) of a band select of the exchange
-	if ((r->xchg_step == 1 || r->xchg_step == 4) && (p[0] == 0xfb || p[0] == 0xfa)) {
+	if (((r->xchg_step == 1 || r->xchg_step == 4) && (p[0] == 0xfb || p[0] == 0xfa)) ||
+			(r->xchg_step == 6 && p[0] == 0xfa)) {	/* addition 49: the quiet read refused */
 		r->xchg_ng = p[0] == 0xfa;
 		r->xchg_due = true;
 		return 0;
@@ -1204,7 +1205,8 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 	// Addition 27: during the band exchange the asked frequency / mode is the other
 	// band's (rx[1]); any other frequency, mode or band frame is of the band selected
 	// only for the moment: dropped
-	if (r->xchg_step != 0) {
+	// (Addition 49: not during the quiet SUB read, step 6: no band is selected for it)
+	if (r->xchg_step != 0 && r->xchg_step != 6) {
 		const bool sel = ke->kind == K_BCD1 && ke->field == offsetof(struct radio_state, rx_selected);
 
 		// Addition 32: the band check's answer, not the band selected (that stays)
@@ -1254,6 +1256,17 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 					band_index(r, x->freq_hz[0]) != band_index(r, hz)) {
 				read_named(r, "Split/Duplex");	/* addition 47: the band's own duplex (CHANGE) */
 				read_dup_offset(r);
+			}
+			// Addition 49: MAIN onto SUB's band (the bands exchanged: M/S held, CHANGE)
+			// means SUB took MAIN's band: SUB there at once, so its next quiet read asks
+			// the right band's register
+			if (r->xchg_capable && vfo == 0 && receiver == 0 && (r->xchg_step == 0 || r->xchg_step == 6) &&
+					x->freq_valid[0] && r->st.rx[1].freq_valid[0] &&
+					band_index(r, hz) != band_index(r, x->freq_hz[0]) &&
+					band_index(r, hz) == band_index(r, r->st.rx[1].freq_hz[0])) {
+				r->st.rx[1].freq_hz[0] = x->freq_hz[0];
+				r->st.rx[1].mode[0] = x->mode[0];
+				r->xchg_next_ms = 0;
 			}
 			r->st.rx[receiver].freq_hz[vfo] = hz;
 		}
@@ -1564,6 +1577,19 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 
 		if (dl < 9)
 			return 0;
+		// Addition 49: the quiet SUB read's answer is SUB's frequency and mode, not a
+		// band key's register (that stays as it was)
+		if (r->xchg_step == 6 && bcd1(d[0]) == r->xchg_quiet_bsr && bcd1(d[1]) == 1) {
+			const uint64_t hz = bcd_freq(d + 2, 5);
+
+			r->xchg_due = true;
+			if (hz == 0)
+				return 0;
+			r->st.rx[1].freq_hz[0] = hz;
+			r->st.rx[1].freq_valid[0] = true;
+			set_mode(r, &r->st.rx[1].mode[0], bcd1(d[7]), dl >= 10 ? (d[9] >> 4) & 0x0f : 0, d[8]);
+			return RADIO_CHG_FREQ;
+		}
 		memset(b, 0, sizeof(*b));
 		b->bsr = bcd1(d[0]);
 		b->reg = bcd1(d[1]);
@@ -1707,6 +1733,7 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 
 #define C_XCHG_MS	3000
 #define C_XCHG_STEP_MS	300
+#define C_XCHG_QUIET_MS	1000	/* addition 49: the quiet SUB read, nothing to see on the rig */
 #define C_XCHG_CHECKS	3	/* band checks before the exchange is given up (addition 32) */
 
 static void xchg_send(struct rig *r, int cmd)
@@ -1776,6 +1803,12 @@ static void xchg_advance(struct rig *r, int64_t now_ms, enum xchg_why why)
 		r->xchg_step = 3;
 		xchg_send(r, r->xchg_mode);
 		break;
+	case 6:
+		// Addition 49: the quiet SUB read answered, refused or timed out: no band to
+		// select back
+		r->xchg_step = 0;
+		r->xchg_next_ms = now_ms + C_XCHG_QUIET_MS;
+		return;
 	case 3:
 		if (r->xchg_direct) {	/* addition 35: SUB was selected, nothing to select back */
 			r->xchg_step = 0;
@@ -1817,6 +1850,30 @@ static bool xchg_tick(struct rig *r, int64_t now_ms)
 		xchg_send(r, r->xchg_freq);
 		return true;
 	}
+	// Addition 49 (2026-12-03): MAIN selected and SUB's band known: SUB read from that
+	// band's stacking register (1A 01 band 01, which holds SUB's frequency and mode as they
+	// are, an IC-9700 trace), no band selected for it. Selecting SUB for the read lit the
+	// lower band a moment every 3 s on the rig (seen as the display "dance")
+	if (r->xchg_on && r->xchg_bstack >= 0 && r->st.rx[1].freq_valid[0]) {
+		const int b = band_index(r, r->st.rx[1].freq_hz[0]);
+		const int bsr = b >= 0 ? r->def.bands[b].bsr : 0;
+
+		if (bsr > 0 && bsr <= 99) {
+			struct rig_item it;
+
+			memset(&it, 0, sizeof(it));
+			it.cmd = r->xchg_bstack;
+			it.arg = true;
+			it.val[0] = bcd_encode_char(bsr);
+			it.val[1] = 0x01;
+			it.vlen = 2;
+			r->xchg_direct = false;
+			r->xchg_quiet_bsr = bsr;
+			r->xchg_step = 6;
+			send_item(r, &it);
+			return true;
+		}
+	}
 	if (!r->xchg_on || r->xchg_broken || (r->st.transmit.valid && r->st.transmit.value != 0))
 		return false;
 	r->xchg_direct = false;
@@ -1843,6 +1900,8 @@ static void xchg_setup(struct rig *r)
 	r->xchg_mode = m_get >= 0 ? m_get : rig_cmd_index(r, "Selected Mode");
 	r->xchg_direct = false;
 	r->xchg_band = rig_cmd_index(r, "VFO Main/Sub Band");
+	r->xchg_bstack = rig_cmd_index(r, "Band Stacking Reg");	/* addition 49 */
+	r->xchg_quiet_bsr = 0;
 	r->xchg_broken = false;
 	r->xchg_capable = r->st.receivers > 1 && !r->def.has_command29 && r->xchg_sel[0] >= 0 &&
 		r->xchg_sel[1] >= 0 && rig_cmd_index(r, "VFO Main/Sub Band") >= 0 && r->xchg_freq >= 0 &&
