@@ -22,7 +22,7 @@ Nothing gets built before these are answered. Each answer decides a rule below.
 
 | # | Question | Rig | How to find out |
 |---|---|---|---|
-| Q1 | Front panel: MAIN on 2 m, SUB on 70 cm; pick 70 cm on MAIN. Refused, or MAIN and SUB swap bands? **Partly answered (20261203):** MAIN alone, or MAIN and SUB on two different bands of the three, in any order (2/70, 2/23, 70/2, 70/23, 23/2, 23/70); never one band on both. Still open: the reaction to picking the band the other receiver is on | 9700 | front panel |
+| Q1 | Front panel: MAIN on 2 m, SUB on 70 cm; pick 70 cm on MAIN. Refused, or MAIN and SUB swap bands? **Answered (20261203):** MAIN alone, or MAIN and SUB on two different bands of the three, in any order (2/70, 2/23, 70/2, 70/23, 23/2, 23/70); never one band on both. **Answered (20261203):** a receiver is not moved onto the other one's band; instead the active receiver (upper or lower, the one that transmits) is switched between the two | 9700 | front panel |
 | Q2 | Same over CI-V: set a 70 cm frequency on MAIN (25 00 / 05) while SUB is on 70 cm. FB, FA, or a swap? | 9700 | wfba2 `--trace` and the rig display |
 | Q3 | Band stacking register read (1A 01) for the band SUB is on, while MAIN is selected: does it answer? Does it give SUB's current frequency? | 9700 | `--trace` |
 | Q4 | Tuning MAIN past the band edge into SUB's band (dial, digit click): stops at the edge, or swaps? **Answered (20261203):** neither, tuning wraps within the band (2 m: 144 - 148 - 144 - 148); it never spills into another band | 9700 | wfba2 and the app |
@@ -42,17 +42,20 @@ One rule for both rigs:
     is VHF and UHF (2 m, 70 cm, and airband / WFM receive if it is a band there). With
     dual watch one receiver is on HF and the other on VHF or on UHF, never on both.
   - All other rigs: no groups, nothing changes.
-  - MAIN alone (dual watch off, SUB not used): no group is taken by SUB. Still to
-    check: may MAIN then go to the band SUB was on?
+  - MAIN alone (dual watch off, SUB not used): no group is taken by SUB, MAIN may be on
+    any band (20261203; the IC-7110 the same).
 - **Where the groups come from.** The rig files carry no such data. Proposal: a new
   optional field per band in our rig files, `Bands\N\Group=<n>` (bands without it are
   unrestricted), read by rigfile.c. The alternative, a table in the code per model, is
   worse: the core is meant to be driven by the rig files.
-- **What the client does with a band in the other receiver's group.** This follows
-  Q1 / Q2:
-  - If the rig swaps: the client allows it and shows the swap once the rig reports it.
-  - If the rig refuses: the client skips the band (`<<` / `>>`), and shows it dim, or
-    leaves it out, in the chooser and on wfba2's BAND keys.
+- **What the client does with a band in the other receiver's group.** The rigs do not
+  move a receiver onto the other one's band; the operator switches which receiver is
+  active, the one that transmits (Q1, 20261203; the IC-7110 the same, its TX band the
+  "master"):
+  - `<<` / `>>` skip the other receiver's band (group) and go round the rest.
+  - Proposal, to agree on: the chooser and wfba2's BAND keys keep that band, and picking
+    it makes that receiver the active one (as M/S select), not a frequency set.
+  - MAIN alone (SUB off): every band is free (see above).
 - **Tuning wraps within the band (Q4).** A step, digit click, dial or scope click past a
   band edge lands at the other edge of the same band, as the rig: 148.000 plus a step is
   144.000. The client computes the wrap itself, so it never sends a set outside the band
@@ -87,7 +90,7 @@ SUB selected, in the app (A) and in wfba2 (W):
 |---|---|---|---|---|
 | T1 | `>>` | the next band, skipping the other receiver's | | |
 | T2 | `<<` | the previous band, skipping the other receiver's | | |
-| T3 | Band chooser / BAND key: the other receiver's band | per Q1 / Q2: swap, or not offered | | |
+| T3 | Band chooser / BAND key: the other receiver's band | that receiver becomes the active one (TX), the bands stay (if agreed) | | |
 | T4 | CHANGE | M and S bands exchanged, the selection as Q6 | | |
 | T5 | Typed frequency (app keypad) in the other receiver's band | per Q2 | | |
 | T6 | Digit click, dial, keypad or scope click across the band edge | wraps within the band as the rig (148.000 + a step: 144.000); never a set outside the band | | |
