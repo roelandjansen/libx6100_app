@@ -177,6 +177,10 @@ static struct {
 	int bw_bsr;
 	uint32_t bw_seq;
 	uint32_t bw_from;	/* lv_tick_get() of the read */
+	/* The band last gone to and its frequency: the rig's band stacking register can hold a
+	 * frequency outside the rig file's band (70 cm at 440+), << / >> then went there again */
+	int went_band;
+	uint64_t went_hz;
 	lv_obj_t *l_left;	/* the arrows beside the frequency */
 	lv_obj_t *l_right;
 	lv_obj_t *l_band;	/* the band button in the mode row */
@@ -677,9 +681,13 @@ static uint64_t band_wrap(uint64_t cur, uint64_t target)
 
 // To a band: the frequency, then the mode where known (the rig's mode stayed: 80 m in
 // LSB, every band after it LSB, an IC-705, 2026-12-03)
-static void band_go(uint64_t hz, const struct radio_mode *m)
+static void band_go(int b, uint64_t hz, const struct radio_mode *m)
 {
-	if (G.ops.set_freq(G.ops.ctx, hz) != 0 || m == NULL || !m->valid || m->num < 0)
+	if (G.ops.set_freq(G.ops.ctx, hz) != 0)
+		return;
+	G.went_band = b;
+	G.went_hz = hz;
+	if (m == NULL || !m->valid || m->num < 0)
 		return;
 	G.ops.set_mode(G.ops.ctx, m->num, m->data, m->filter >= 1 ? m->filter : 1);
 }
@@ -689,9 +697,9 @@ static void band_go(uint64_t hz, const struct radio_mode *m)
 static void band_go_kept(const struct rig_def *r, int b)
 {
 	if (G.band_hz[b] != 0)
-		band_go(G.band_hz[b], &G.band_mode[b]);
+		band_go(b, G.band_hz[b], &G.band_mode[b]);
 	else
-		band_go(r->bands[b].start, NULL);
+		band_go(b, r->bands[b].start, NULL);
 }
 
 // The band stacking register answer for the band chosen (frequency and mode as the
@@ -713,7 +721,7 @@ static void band_wait_check(void)
 			.filter = bs.filter };
 
 		G.bw_active = false;
-		band_go(bs.freq_hz, &m);
+		band_go(G.bw_band, bs.freq_hz, &m);
 		return;
 	}
 	if (lv_tick_get() - G.bw_from >= 1000u) {
@@ -868,6 +876,21 @@ static void on_band_step(lv_event_t *e)
 			cur = i;
 			inside = f <= r->bands[G_BAND_IDX[step[i]]].end;
 		}
+
+	// 2026-12-03: the band we are on by name where known: a band read still waiting, the
+	// band last gone to while still on its frequency (the rig's band stacking register can
+	// hold one outside the rig file's band: 70 cm at 440+, << went to 70 cm again), else
+	// any rig file entry holding f (the list keeps one entry per name)
+	{
+		int known = G.bw_active ? G.bw_band : G.went_hz != 0 && f == G.went_hz ? G.went_band : band_of(f);
+
+		for (i = 0; known >= 0 && i < n; i++)
+			if (strcmp(r->bands[G_BAND_IDX[step[i]]].name, r->bands[known].name) == 0) {
+				cur = i;
+				inside = true;
+				break;
+			}
+	}
 
 	if (cur < 0)
 		sel = dir > 0 ? 0 : n - 1;	/* below every band: up to the lowest, down wraps to the highest */
