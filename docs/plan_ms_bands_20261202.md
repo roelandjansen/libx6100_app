@@ -104,8 +104,9 @@ One rule for both rigs:
 ## Fakerig (so this can be tested without the radios)
 
 - Model the groups: from the rig file field above, or from a fakerig table until then.
-- A set into the other receiver's group does what Q2 says the real rig does: NG, or a
-  swap of MAIN and SUB.
+- A frequency set into the other receiver's band (group) is refused, FA, with no swap
+  (Q2). The band stacking register of that band answers with the other receiver's
+  current state (Q3). Dual watch off: select SUB refused (FA).
 - Duplex offset per band (2 m 600 kHz, 70 cm 1.6 MHz, 23 cm 20 MHz), as the rig keeps
   one per band (Q5).
 - Tuning that wraps within the band (Q4): a set outside every band refused (FA).
