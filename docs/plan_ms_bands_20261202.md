@@ -27,7 +27,7 @@ Nothing gets built before these are answered. Each answer decides a rule below.
 | Q3 | Band stacking register read (1A 01) for the band SUB is on, while MAIN is selected: does it answer? Does it give SUB's current frequency? **Expected (20261203):** each band has its own band stacking register; the Q2 trace shows the `1a 01` answer | 9700 | `--trace` |
 | Q4 | Tuning MAIN past the band edge into SUB's band (dial, digit click): stops at the edge, or swaps? **Answered (20261203):** neither, tuning wraps within the band (2 m: 144 - 148 - 144 - 148); it never spills into another band | 9700 | wfba2 and the app |
 | Q5 | Duplex offset after a band change with DUP+ kept on (70 cm to 2 m): does the rig change the offset per band (1.6 / 5 MHz to 600 kHz)? Do we read it again? **Answered (20261203):** each band has its own offset. So the core reads it again on every band change of the selected receiver, not only when duplex is switched or at TX on | 9700 | `--trace` (0C) |
-| Q6 | Selecting SUB (or CHANGE): which receiver is the active one, and what CI-V reports. **Answered (20261203):** the selected receiver is the one that transmits and is shown as the new MAIN; the rig'"'"'s display swaps top and bottom. To check in the Q2 session: does `25 00` then report the newly selected band? Core addition 35 assumes `25 00` stays the old MAIN band and reads SUB with 07 D1 / 03; if the rig swaps MAIN instead, that needs changing | 9700 | rig display and `--trace` |
+| Q6 | Selecting SUB (or CHANGE): which receiver is the active one, and what CI-V reports. **Answered (20261203):** the selected receiver is the one that transmits and is shown as the new MAIN; the rig's display swaps top and bottom. To check in the Q2 session: does `25 00` then report the newly selected band? Core addition 35 assumes `25 00` stays the old MAIN band and reads SUB with 07 D1 / 03; if the rig swaps MAIN instead, that needs changing | 9700 | rig display and `--trace` |
 | Q7 | IC-7110: how are MAIN / SUB done over CI-V (07 D0 / D1, Command29, Selected / Unselected)? Can either receiver be HF, or is MAIN always HF? **Partly answered (20261203):** HF is 160 m up to and including 6 m and 4 m; with dual watch it is HF plus VHF or UHF (never V and U together). The CI-V side is still open | 7110 | its CI-V manual |
 | Q8 | IC-7110: 4 m is in the HF group. Is that per region, and does its band stacking register have a code for it? | 7110 | its CI-V manual |
 
@@ -53,7 +53,7 @@ One rule for both rigs:
   active, the one that transmits (Q1, 20261203; the IC-7110 the same, its TX band the
   "master"):
   - `<<` / `>>` skip the other receiver's band (group) and go round the rest.
-  - Agreed (20261203, as the rig): the chooser and wfba2'"'"'s BAND keys keep that band, and picking
+  - Agreed (20261203, as the rig): the chooser and wfba2's BAND keys keep that band, and picking
     it makes that receiver the active one (as M/S select), not a frequency set.
   - MAIN alone (SUB off): every band is free (see above).
 - **Tuning wraps within the band (Q4).** A step, digit click, dial or scope click past a
