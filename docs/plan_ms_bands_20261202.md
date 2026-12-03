@@ -23,8 +23,8 @@ Nothing gets built before these are answered. Each answer decides a rule below.
 | # | Question | Rig | How to find out |
 |---|---|---|---|
 | Q1 | Front panel: MAIN on 2 m, SUB on 70 cm; pick 70 cm on MAIN. Refused, or MAIN and SUB swap bands? **Answered (20261203):** MAIN alone, or MAIN and SUB on two different bands of the three, in any order (2/70, 2/23, 70/2, 70/23, 23/2, 23/70); never one band on both. **Answered (20261203):** a receiver is not moved onto the other one's band; instead the active receiver (upper or lower, the one that transmits) is switched between the two | 9700 | front panel |
-| Q2 | Over CI-V: what the rig answers to a frequency set on MAIN in the band SUB is on (MAIN 2 m, SUB 70 cm, MAIN selected). Test: today's wfba2 does exactly that, so press its 430 BAND key with `wfba2 --trace`: the lines show the `1a 01` read, the `25 00` / `05` set and `fb` (accepted) or `fa` (refused); note what the rig's display does. For fakerig to copy; the clients will not send it any more | 9700 | wfba2 `--trace` and the rig display |
-| Q3 | Band stacking register read (1A 01) for the band SUB is on, while MAIN is selected: does it answer? Does it give SUB's current frequency? **Expected (20261203):** each band has its own band stacking register; the Q2 trace shows the `1a 01` answer | 9700 | `--trace` |
+| Q2 | Over CI-V: what the rig answers to a frequency set on MAIN in the band SUB is on (MAIN 2 m, SUB 70 cm, MAIN selected). **Answered (trace 20261203 18:51): FA, refused; no swap.** Test: today's wfba2 does exactly that, so press its 430 BAND key with `wfba2 --trace`: the lines show the `1a 01` read, the `25 00` / `05` set and `fb` (accepted) or `fa` (refused); note what the rig's display does. For fakerig to copy; the clients will not send it any more | 9700 | wfba2 `--trace` and the rig display |
+| Q3 | Band stacking register read (1A 01) for the band SUB is on, while MAIN is selected: does it answer? Does it give SUB's current frequency? **Answered (trace 20261203 18:51):** it answers, with SUB's current state (1a 01 02 01: 430.125 FM FIL1); each band has its own register | 9700 | `--trace` |
 | Q4 | Tuning MAIN past the band edge into SUB's band (dial, digit click): stops at the edge, or swaps? **Answered (20261203):** neither, tuning wraps within the band (2 m: 144 - 148 - 144 - 148); it never spills into another band | 9700 | wfba2 and the app |
 | Q5 | Duplex offset after a band change with DUP+ kept on (70 cm to 2 m): does the rig change the offset per band (1.6 / 5 MHz to 600 kHz)? Do we read it again? **Answered (20261203):** each band has its own offset. So the core reads it again on every band change of the selected receiver, not only when duplex is switched or at TX on | 9700 | `--trace` (0C) |
 | Q6 | Selecting SUB (or CHANGE): which receiver is the active one, and what CI-V reports. **Answered (20261203):** the selected receiver is the one that transmits and is shown as the new MAIN; the rig's display swaps top and bottom. **Checked (trace 20261203):** with SUB selected (`07 d2` reads `01`) `25 00` still reports MAIN's 2 m frequency, so over CI-V MAIN stays the band it was; the swap is the display's only. Addition 35 holds | 9700 | rig display and `--trace` |
@@ -91,7 +91,15 @@ One rule for both rigs:
   back at once. With SUB selected SUB is read straight (03 / 04: 430.125 FM), without
   the select-and-back; with MAIN selected the SUB read runs again. 25 00 stays MAIN's
   145.575 throughout, the duplex offset follows the selection (600 kHz / 1.6 MHz).
-- Q2 still open: the 430 BAND key was not pressed in either session.
+- **Third trace (18:51), Q2 / Q3:** wfba2's 430 key (MAIN 2 m, SUB 70 cm): the 70 cm
+  band stacking register read (1a 01 02 01) answered with SUB's 430.125 FM, the set
+  25 00 430.125 to MAIN refused (FA), twice. The 1200 key: 1a 01 03 01 gave 1298.3781
+  USB, 25 00 FB, then 26 00 USB: MAIN on 23 cm. 430 after that: FA again.
+  Side effect found: after the refused set wfba2 still sent the 70 cm band's mode
+  (26 00 FM) to MAIN, and the rig took it. band_go sends the mode once the frequency
+  is queued, not after the rig's FB. With the agreed rule (the other receiver's band
+  selects that receiver) that path is gone; T12 checks no mode reaches the rig after a
+  refused frequency.
 
 ## Fakerig (so this can be tested without the radios)
 
@@ -127,6 +135,7 @@ SUB selected, in the app (A) and in wfba2 (W):
 | T9 | SUB display after each of the above | SUB's real band and frequency (SUB band read) | | |
 | T10 | Scope windows after T1-T4 | each scope on its own receiver's band | | |
 | T11 | DUAL-W right after connecting, with dual watch already on at the rig | the lamp lit from the first read; a press switches it off | | |
+| T12 | A band change the rig refuses (FA on the frequency) | nothing else sent for it: no mode, no filter; the client shows the rig's state | | |
 
 The pass rule for every cell: the client shows what the rig's own display shows, within a
 second, and never sends a set the rig refuses.
