@@ -160,3 +160,21 @@ The same matrix with the two groups (HF to 4 m, and VHF / UHF) in place of singl
    fakerig.
 6. T1-T10 on the 9700, the table filled in.
 7. IC-7110: Q7 / Q8 from its manual, its rig file with the groups, then its matrix.
+
+## Status (20261203)
+
+Built, steps 3 to 5 of the order of work; the IC-9700 test matrix (T1-T12) on the radio
+is next.
+
+- Core, addition 45 (`7731f2a`): `Group` per band in the rig files (IC-9700: 2 m 1,
+  70 cm 2, 23 cm 3), `rigfile_band_group()` / `rigfile_band_span()`; dual watch off sets
+  `sub_off` and stops the SUB read; the duplex offset read again on a selection or band
+  change; PBT and filter reads not sent in FM / WFM / DV. Tests in test_rig.
+- wfba2 (`d326447`): a BAND key for the other receiver's band selects that receiver;
+  tuning and digit clicks wrap within the band; SUB shown off with `sub_off`. fakerig
+  behaves as the IC-9700 (FA into the other band, select SUB FA with dual watch off,
+  offsets per band, `dw on|off`); test_fakerig has an IC-9700 session.
+- App (`e2d0975`): `<<` / `>>` skip the other receiver's band, the chooser selects that
+  receiver, tuning and digit taps wrap within the band.
+- Not yet: T11 (the DUAL-W lamp right after connecting) to be seen on the radio; the
+  IC-7110 (Q7).
