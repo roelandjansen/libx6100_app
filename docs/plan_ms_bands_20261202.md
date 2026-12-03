@@ -27,7 +27,7 @@ Nothing gets built before these are answered. Each answer decides a rule below.
 | Q3 | Band stacking register read (1A 01) for the band SUB is on, while MAIN is selected: does it answer? Does it give SUB's current frequency? **Expected (20261203):** each band has its own band stacking register; the Q2 trace shows the `1a 01` answer | 9700 | `--trace` |
 | Q4 | Tuning MAIN past the band edge into SUB's band (dial, digit click): stops at the edge, or swaps? **Answered (20261203):** neither, tuning wraps within the band (2 m: 144 - 148 - 144 - 148); it never spills into another band | 9700 | wfba2 and the app |
 | Q5 | Duplex offset after a band change with DUP+ kept on (70 cm to 2 m): does the rig change the offset per band (1.6 / 5 MHz to 600 kHz)? Do we read it again? **Answered (20261203):** each band has its own offset. So the core reads it again on every band change of the selected receiver, not only when duplex is switched or at TX on | 9700 | `--trace` (0C) |
-| Q6 | Selecting SUB (or CHANGE): which receiver is the active one, and what CI-V reports. **Answered (20261203):** the selected receiver is the one that transmits and is shown as the new MAIN; the rig's display swaps top and bottom. To check in the Q2 session: does `25 00` then report the newly selected band? Core addition 35 assumes `25 00` stays the old MAIN band and reads SUB with 07 D1 / 03; if the rig swaps MAIN instead, that needs changing | 9700 | rig display and `--trace` |
+| Q6 | Selecting SUB (or CHANGE): which receiver is the active one, and what CI-V reports. **Answered (20261203):** the selected receiver is the one that transmits and is shown as the new MAIN; the rig's display swaps top and bottom. **Checked (trace 20261203):** with SUB selected (`07 d2` reads `01`) `25 00` still reports MAIN's 2 m frequency, so over CI-V MAIN stays the band it was; the swap is the display's only. Addition 35 holds | 9700 | rig display and `--trace` |
 | Q7 | IC-7110: how are MAIN / SUB done over CI-V (07 D0 / D1, Command29, Selected / Unselected)? Can either receiver be HF, or is MAIN always HF? **Partly answered (20261203):** HF is 160 m up to and including 6 m and 4 m; with dual watch it is HF plus VHF or UHF (never V and U together). The CI-V side is still open | 7110 | its CI-V manual |
 | Q8 | IC-7110: 4 m is in the HF group. Is that per region, and does its band stacking register have a code for it? | 7110 | its CI-V manual |
 
@@ -64,6 +64,25 @@ One rule for both rigs:
 - **Duplex offset per band (Q5).** The rig keeps an offset per band. The core reads it
   again whenever the selected receiver's band changes, besides when duplex is switched
   and at TX on (core addition 44).
+
+## IC-9700 trace, 20261203 (wfba2 --trace; MAIN 145.575 FM DUP-, SUB 430.125 FM)
+
+- **Dual watch off (16 59 = 00) is "MAIN alone"**: select SUB (07 D1, 07 D2 01) is
+  refused (FA). The SUB band read (addition 27 / 35) could not work and tried again
+  every few seconds; the rig showed the short flicks to S. With dual watch on
+  (16 59 = 01) 07 D1 is FB, 03 / 04 read SUB (430.125 FM), 07 D0 goes back.
+  Rule: with dual watch off there is no SUB. The core does not try the SUB read, and
+  the clients show SUB as off (wfba2: SUB half dim, no SUB band read).
+- **25 00 and 25 01 both give MAIN's frequency** (145.575), selected receiver or not.
+  SUB is only readable with 07 D1 then 03 / 04 (addition 35, as built).
+- **The duplex offset follows the selected receiver's band**: 0C reads 00 60 00
+  (600 kHz) with MAIN on 2 m selected, 00 60 01 (1.6 MHz) with SUB on 70 cm selected.
+  So the offset is the selected band's; read again when the selection changes too
+  (besides the band change, duplex switched and TX on).
+- **FM refuses PBT and the IF filter**: 14 07 / 14 08 (PBT), 1A 03 (filter width) and
+  16 56 (filter shape) are FA in FM. Harmless, but the polls are wasted: skip them while
+  the receiver is in FM (and DV).
+- Q2 still open: the 430 BAND key was not pressed in this session.
 
 ## Fakerig (so this can be tested without the radios)
 
