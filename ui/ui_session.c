@@ -52,10 +52,41 @@ static int op_set_freq(void *ctx, uint64_t hz)
 	return i != 0 ? session_set_rx_freq(ctx, i, hz) : session_set_freq(ctx, 0, hz);
 }
 
+// Addition 45 (2026-12-03): on a band group rig (IC-9700) tuning past a band edge comes
+// round from the band's other edge, as the rig does (2 m: 144 - 148 - 144); the target
+// is then set as a frequency. 0 when the step stays within the band (or no band group)
+static uint64_t tune_wrapped(void *ctx, uint8_t i, int steps)
+{
+	const struct rig_def *def = session_rig_def(ctx);
+	struct radio_state st;
+	uint64_t lo = 0;
+	uint64_t hi = 0;
+	uint64_t cur;
+	uint64_t target;
+	int64_t off;
+
+	session_get_state(ctx, &st);
+	if (def == NULL || !st.rx[i].freq_valid[0])
+		return 0;
+	cur = st.rx[i].freq_hz[0];
+	if (!rigfile_band_span(def, cur, &lo, &hi) || hi <= lo)
+		return 0;
+	target = rig_round_frequency(cur, steps, session_get_step(ctx));
+	if (target >= lo && target <= hi)
+		return 0;
+	off = ((int64_t)target - (int64_t)lo) % (int64_t)(hi - lo);
+	if (off < 0)
+		off += (int64_t)(hi - lo);
+	return lo + (uint64_t)off;
+}
+
 static int op_tune(void *ctx, int steps)
 {
 	const uint8_t i = sel_slot(ctx);
+	const uint64_t w = tune_wrapped(ctx, i, steps);
 
+	if (w != 0)
+		return i != 0 ? session_set_rx_freq(ctx, i, w) : session_set_freq(ctx, 0, w);
 	return i != 0 ? session_tune_rx(ctx, i, steps) : session_tune(ctx, 0, steps);
 }
 

@@ -627,6 +627,39 @@ static int band_of(uint64_t hz)
 	return -1;
 }
 
+static void select_other_rx(void);
+static bool rig_has_ms(void);
+
+// Core addition 45 (2026-12-03): a band in the group the other receiver is on, on a band
+// group rig with both receivers in use (IC-9700: MAIN and SUB never on one band; the rig
+// refuses a receiver there, FA)
+static bool band_of_other(const struct rig_def *r, int b)
+{
+	const struct radio_rx *o = &G.st.rx[1 - act_rx()];
+
+	return b >= 0 && r->bands[b].group != 0 && rig_has_ms() && !G.st.sub_off && o->freq_valid[0] &&
+		rigfile_band_group(r, o->freq_hz[0]) == r->bands[b].group;
+}
+
+// Within the band on a band group rig (addition 45): a target outside the band the
+// receiver is on comes round from its other edge, as the rig's tuning (144 - 148 - 144)
+static uint64_t band_wrap(uint64_t cur, uint64_t target)
+{
+	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
+	uint64_t lo = 0;
+	uint64_t hi = 0;
+	int64_t off;
+
+	if (r == NULL || !rigfile_band_span(r, cur, &lo, &hi) || hi <= lo || (target >= lo && target <= hi))
+		return target;
+	off = ((int64_t)target - (int64_t)lo) % (int64_t)(hi - lo);
+	if (off < 0)
+		off += (int64_t)(hi - lo);
+	return lo + (uint64_t)off;
+}
+
+// The other receiver's band (addition 45): that receiver made the active one, as on the
+// rig, no frequency set; else the band's last frequency (or its start)
 static void on_band_chosen(int idx, void *ud)
 {
 	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
@@ -636,6 +669,10 @@ static void on_band_chosen(int idx, void *ud)
 	if (r == NULL || idx < 0 || (size_t)idx >= G_BAND_N)
 		return;
 	b = G_BAND_IDX[idx];
+	if (band_of_other(r, b)) {
+		select_other_rx();
+		return;
+	}
 	G.ops.set_freq(G.ops.ctx, G.band_hz[b] != 0 ? G.band_hz[b] : r->bands[b].start);
 }
 
@@ -701,6 +738,7 @@ static void on_band(lv_event_t *e)
 // the IC-705's Gen, 10 kHz - 470 MHz). It sorts first, so >> from 70 cm and << from
 // 2200 m went to it, to its start (10 kHz) the rig refuses: the bands did not go round.
 // The rig's band keys leave it out too (GENE is a key of its own); the chooser keeps it
+// 2026-12-03 (addition 45): also without the band the other receiver is on (IC-9700)
 //
 
 static bool band_general(const struct rig_def *r, int b)
@@ -731,7 +769,7 @@ static void on_band_step(lv_event_t *e)
 	if (r == NULL || G_BAND_N == 0)
 		return;
 	for (i = 0; i < (int)G_BAND_N; i++)
-		if (!band_general(r, G_BAND_IDX[i]))
+		if (!band_general(r, G_BAND_IDX[i]) && !band_of_other(r, G_BAND_IDX[i]))
 			step[n++] = i;
 	if (n == 0)
 		return;
@@ -791,7 +829,7 @@ static void on_freq_digit(lv_event_t *e)
 		f += step;
 	else if (f > step)
 		f -= step;
-	G.ops.set_freq(G.ops.ctx, f);
+	G.ops.set_freq(G.ops.ctx, band_wrap(G.st.rx[act_rx()].freq_hz[0], f));	/* within the band (addition 45) */
 }
 
 static void on_freq_arrow(lv_event_t *e)
@@ -866,17 +904,22 @@ static void on_att(lv_event_t *e)
 // Step 2 (2026-11-15): the line over the spectrum is the other receiver; a tap makes it
 // the active one on the rig (VFO Main/Sub Band 0 main, 1 sub), the scope with it (Scope
 // Main/Sub). Tuning, mode and filter then go there: Icom's selected receiver
-static void on_sub_tap(lv_event_t *e)
+static void select_other_rx(void)
 {
 	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
 	const int to = G.st.rx_selected.valid && G.st.rx_selected.value != 0 ? 0 : 1;
 
-	(void)e;
 	if (r == NULL || rigfile_cmd(r, "VFO Main/Sub Band") == NULL)
 		return;
 	G.ops.set_value(G.ops.ctx, "VFO Main/Sub Band", to);
 	if (rigfile_cmd(r, "Scope Main/Sub") != NULL)
 		G.ops.set_value(G.ops.ctx, "Scope Main/Sub", to);
+}
+
+static void on_sub_tap(lv_event_t *e)
+{
+	(void)e;
+	select_other_rx();
 }
 
 // The active receiver and dual watch, asked once a second on a dual watch rig: the rig
