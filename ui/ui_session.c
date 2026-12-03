@@ -189,6 +189,17 @@ static int op_send_cmd(void *ctx, const char *type)
 	return session_send_cmd(ctx, type);
 }
 
+static int op_read_band_stack(void *ctx, int bsr)
+{
+	return session_read_band_stack(ctx, bsr);
+}
+
+static bool op_get_band_stack(void *ctx, struct radio_band_stack *out, uint32_t *seq)
+{
+	*seq = session_band_stack_seq(ctx);
+	return session_get_band_stack(ctx, out);
+}
+
 void ui_ops_from_session(struct ui_ops *ops, struct session *s)
 {
 	ops->ctx = s;
@@ -217,4 +228,6 @@ void ui_ops_from_session(struct ui_ops *ops, struct session *s)
 	ops->ptt = op_ptt;
 	ops->ptt_heartbeat = op_ptt_heartbeat;
 	ops->atu_tune = op_atu_tune;
+	ops->read_band_stack = op_read_band_stack;
+	ops->get_band_stack = op_get_band_stack;
 }

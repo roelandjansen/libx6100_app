@@ -83,6 +83,13 @@ struct ui_ops {
 	//
 	void (*tx_mute)(void *ctx, int on);
 	int (*send_cmd)(void *ctx, const char *type);
+
+	//
+	// Band stacking register (core addition 39): read one (1A 01 band 01), the latest
+	// answer and its sequence number (changes with each answer). NULL: not offered
+	//
+	int (*read_band_stack)(void *ctx, int bsr);
+	bool (*get_band_stack)(void *ctx, struct radio_band_stack *out, uint32_t *seq);
 };
 
 //

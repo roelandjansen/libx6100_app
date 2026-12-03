@@ -170,6 +170,13 @@ static struct {
 	int last_mode;		/* the mode the step last followed, -1 none (a new session: apply again) */
 	uint32_t last_step;	/* the step last chosen, for a mode without its own (0 none) */
 	uint64_t band_hz[RIG_MAX_BANDS];	/* the last frequency per band (the rig file's) */
+	struct radio_mode band_mode[RIG_MAX_BANDS];	/* and the mode there (2026-12-03) */
+	/* A band stacking register read waiting for its answer (core addition 39) */
+	bool bw_active;
+	int bw_band;
+	int bw_bsr;
+	uint32_t bw_seq;
+	uint32_t bw_from;	/* lv_tick_get() of the read */
 	lv_obj_t *l_left;	/* the arrows beside the frequency */
 	lv_obj_t *l_right;
 	lv_obj_t *l_band;	/* the band button in the mode row */
@@ -668,6 +675,53 @@ static uint64_t band_wrap(uint64_t cur, uint64_t target)
 	return lo + (uint64_t)off;
 }
 
+// To a band: the frequency, then the mode where known (the rig's mode stayed: 80 m in
+// LSB, every band after it LSB, an IC-705, 2026-12-03)
+static void band_go(uint64_t hz, const struct radio_mode *m)
+{
+	if (G.ops.set_freq(G.ops.ctx, hz) != 0 || m == NULL || !m->valid || m->num < 0)
+		return;
+	G.ops.set_mode(G.ops.ctx, m->num, m->data, m->filter >= 1 ? m->filter : 1);
+}
+
+// Without a band stacking register answer: where the receiver last was on the band in
+// this session and its mode there, else the band's start in the rig's mode
+static void band_go_kept(const struct rig_def *r, int b)
+{
+	if (G.band_hz[b] != 0)
+		band_go(G.band_hz[b], &G.band_mode[b]);
+	else
+		band_go(r->bands[b].start, NULL);
+}
+
+// The band stacking register answer for the band chosen (frequency and mode as the
+// rig's own band key recalls them, as wfba2), or after 1 s without one, what was kept
+static void band_wait_check(void)
+{
+	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
+	struct radio_band_stack bs;
+	uint32_t seq = 0;
+
+	if (!G.bw_active)
+		return;
+	if (r == NULL || G.ops.get_band_stack == NULL) {
+		G.bw_active = false;
+		return;
+	}
+	if (G.ops.get_band_stack(G.ops.ctx, &bs, &seq) && seq != G.bw_seq && bs.bsr == G.bw_bsr) {
+		const struct radio_mode m = { .valid = bs.mode_num >= 0, .num = bs.mode_num, .data = bs.data,
+			.filter = bs.filter };
+
+		G.bw_active = false;
+		band_go(bs.freq_hz, &m);
+		return;
+	}
+	if (lv_tick_get() - G.bw_from >= 1000u) {
+		G.bw_active = false;
+		band_go_kept(r, G.bw_band);
+	}
+}
+
 // The other receiver's band (addition 45, 47): the IC-9700 transmits on MAIN, so the
 // band chosen goes to MAIN, as the rig's CHANGE: with MAIN selected the bands exchanged
 // (VFO Swap M/S, 07 B0), with SUB selected MAIN (already on it) selected; no frequency
@@ -688,7 +742,23 @@ static void on_band_chosen(int idx, void *ud)
 		select_other_rx();
 		return;
 	}
-	G.ops.set_freq(G.ops.ctx, G.band_hz[b] != 0 ? G.band_hz[b] : r->bands[b].start);
+	// The rig's band stacking register of the band (frequency and mode); band_wait_check
+	// applies the answer
+	if (r->bands[b].bsr > 0 && G.ops.read_band_stack != NULL && G.ops.get_band_stack != NULL) {
+		struct radio_band_stack bs;
+		uint32_t seq = 0;
+
+		(void)G.ops.get_band_stack(G.ops.ctx, &bs, &seq);
+		if (G.ops.read_band_stack(G.ops.ctx, r->bands[b].bsr) == 0) {
+			G.bw_active = true;
+			G.bw_band = b;
+			G.bw_bsr = r->bands[b].bsr;
+			G.bw_seq = seq;
+			G.bw_from = lv_tick_get();
+			return;
+		}
+	}
+	band_go_kept(r, b);
 }
 
 // The rig file's bands, each name once, by frequency (2026-11-21: in the rig file's
@@ -1963,8 +2033,10 @@ static void update_lines(void)
 		const int b = rx->freq_valid[0] ? band_of(rx->freq_hz[0]) : -1;
 		const int bs = show_tx ? band_of(tx_hz) : b;	/* shown: the TX band while keyed with split */
 
-		if (b >= 0)
+		if (b >= 0) {
 			G.band_hz[b] = rx->freq_hz[0];
+			G.band_mode[b] = rx->mode[0];
+		}
 		if (bs >= 0)
 			set_text_if(G.l_band, r->bands[bs].name);
 		else
@@ -2368,6 +2440,7 @@ void ui_poll(void)
 
 	atu_poll();
 	rxsel_poll();
+	band_wait_check();
 	update_lines();
 	update_meter();
 	update_overlay();
