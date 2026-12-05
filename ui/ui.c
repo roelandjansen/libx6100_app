@@ -969,6 +969,34 @@ static void on_step(lv_event_t *e)
 // value list from the definition
 //
 
+// The receiver a per-receiver command is about (2026-12-05): on a rig whose command is a
+// Command29 one (785x, 7610, 7760: each receiver its own) the selected receiver, else -1
+// (the rig's one value). ATT showed MAIN's and SUB's in turn on an IC-785x
+static int cmd_rx(const char *type)
+{
+	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
+	const struct rig_cmd *c = r != NULL ? rigfile_cmd(r, type) : NULL;
+
+	if (c == NULL || !c->cmd29 || r->receivers < 2 || G.ops.set_value_rx == NULL)
+		return -1;
+	return G.st.rx_selected.valid && G.st.rx_selected.value != 0 ? 1 : 0;
+}
+
+// The value shown: the selected receiver's where known, else the rig's last answer
+static const struct radio_value *rx_shown(const char *type, size_t off, const struct radio_value *rig_wide)
+{
+	const int rx = cmd_rx(type);
+	const struct radio_value *v;
+
+	if (rx < 0 || rx >= RADIO_MAX_RX)
+		return rig_wide;
+	v = (const struct radio_value *)(const void *)((const char *)&G.st.rx[rx] + off);
+	return v->valid ? v : rig_wide;
+}
+
+#define ATT_SHOWN() rx_shown("Attenuator Status", offsetof(struct radio_rx, attenuator), &G.st.attenuator)
+#define PRE_SHOWN() rx_shown("Preamp Status", offsetof(struct radio_rx, preamp), &G.st.preamp)
+
 struct value_choice {
 	const char *cmd;
 	int values[UI_CHOOSER_MAX];
@@ -978,9 +1006,18 @@ static struct value_choice G_VC;
 
 static void on_value_chosen(int idx, void *ud)
 {
+	const int rx = cmd_rx(G_VC.cmd);
+
 	(void)ud;
-	if (idx >= 0 && idx < UI_CHOOSER_MAX)
+	if (idx < 0 || idx >= UI_CHOOSER_MAX)
+		return;
+	if (rx >= 0) {	/* the selected receiver's (Command29 rigs) */
+		G.ops.set_value_rx(G.ops.ctx, G_VC.cmd, rx, G_VC.values[idx]);
+		if (G.ops.get_value_rx != NULL)
+			G.ops.get_value_rx(G.ops.ctx, G_VC.cmd, rx);
+	} else {
 		G.ops.set_value(G.ops.ctx, G_VC.cmd, G_VC.values[idx]);
+	}
 }
 
 static void choose_named(const char *title, const char *cmd, const struct rig_named *list, size_t n,
@@ -1006,7 +1043,7 @@ static void on_att(lv_event_t *e)
 
 	(void)e;
 	if (r != NULL && r->n_attenuators > 0)
-		choose_named("Attenuator", "Attenuator Status", r->attenuators, r->n_attenuators, &G.st.attenuator);
+		choose_named("Attenuator", "Attenuator Status", r->attenuators, r->n_attenuators, ATT_SHOWN());
 }
 
 // Step 2 (2026-11-15): the line over the spectrum is the other receiver; a tap makes it
@@ -1078,7 +1115,7 @@ static void on_pre(lv_event_t *e)
 
 	(void)e;
 	if (r != NULL && r->n_preamps > 0)
-		choose_named("Preamp", "Preamp Status", r->preamps, r->n_preamps, &G.st.preamp);
+		choose_named("Preamp", "Preamp Status", r->preamps, r->n_preamps, PRE_SHOWN());
 }
 
 //
@@ -2074,24 +2111,28 @@ static void update_lines(void)
 		lv_obj_add_flag(G.l_agc, LV_OBJ_FLAG_HIDDEN);
 	}
 
-	if (G.st.attenuator.valid && r != NULL) {
+	// The selected receiver's where each receiver has its own (2026-12-05)
+	const struct radio_value *att = ATT_SHOWN();
+	const struct radio_value *pre = PRE_SHOWN();
+
+	if (att->valid && r != NULL) {
 		const char *name = "ATT";
 
 		for (i = 0; i < r->n_attenuators; i++)
-			if (r->attenuators[i].num == G.st.attenuator.value)
+			if (r->attenuators[i].num == att->value)
 				name = r->attenuators[i].name;
-		snprintf(buf, sizeof(buf), G.st.attenuator.value ? "ATT %s" : "ATT OFF", name);
+		snprintf(buf, sizeof(buf), att->value ? "ATT %s" : "ATT OFF", name);
 		set_text_fixed(G.l_att, buf);
-		lv_obj_set_style_text_color(G.l_att, lv_color_hex(G.st.attenuator.value ? C_AMBER : C_DIM), 0);
+		lv_obj_set_style_text_color(G.l_att, lv_color_hex(att->value ? C_AMBER : C_DIM), 0);
 		lv_obj_remove_flag(G.l_att, LV_OBJ_FLAG_HIDDEN);
 	} else {
 		lv_obj_add_flag(G.l_att, LV_OBJ_FLAG_HIDDEN);
 	}
 
-	if (G.st.preamp.valid) {
-		snprintf(buf, sizeof(buf), G.st.preamp.value ? "PRE %d" : "PRE OFF", G.st.preamp.value);
+	if (pre->valid) {
+		snprintf(buf, sizeof(buf), pre->value ? "PRE %d" : "PRE OFF", pre->value);
 		set_text_fixed(G.l_pre, buf);
-		lv_obj_set_style_text_color(G.l_pre, lv_color_hex(G.st.preamp.value ? C_AMBER : C_DIM), 0);
+		lv_obj_set_style_text_color(G.l_pre, lv_color_hex(pre->value ? C_AMBER : C_DIM), 0);
 		lv_obj_remove_flag(G.l_pre, LV_OBJ_FLAG_HIDDEN);
 	} else {
 		lv_obj_add_flag(G.l_pre, LV_OBJ_FLAG_HIDDEN);

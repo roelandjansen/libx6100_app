@@ -23,7 +23,17 @@ static void op_get_info(void *ctx, struct session_info *out)
 static bool op_get_scope_row(void *ctx, struct radio_scope_row *out)
 {
 	struct radio_scope_row sub;
-	const bool have_main = session_get_scope_row(ctx, 0, out);
+	struct radio_state st;
+	bool have_main;
+
+	// Dual scope on (both receivers' rows come, e.g. left so by wfba2 with two scope
+	// windows): the selected receiver's only; the app showed MAIN's and SUB's in turn on
+	// an IC-785x (2026-12-05)
+	session_get_state(ctx, &st);
+	if (st.scope_dual.valid && st.scope_dual.value != 0)
+		return session_get_scope_row(ctx, st.rx_selected.valid && st.rx_selected.value != 0 ? 1 : 0, out);
+
+	have_main = session_get_scope_row(ctx, 0, out);
 
 	if (session_get_scope_row(ctx, 1, &sub) && (!have_main || sub.seq > out->seq)) {
 		*out = sub;
