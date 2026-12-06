@@ -108,9 +108,24 @@ static int op_set_mode(void *ctx, int mode_num, int data, int filter)
 	return session_set_mode(ctx, sel_slot(ctx), mode_num, data, filter);
 }
 
+// A setting goes to the selected receiver (2026-12-06): the IC-9700 has no receiver byte
+// and the core selects the receiver a setting is for first (addition 50), so receiver 0
+// with SUB selected put MAIN back on the rig. Rigs without the byte ignore it
 static int op_set_value(void *ctx, const char *type, int value)
 {
-	return session_set_value(ctx, type, 0, value);
+	return session_set_value(ctx, type, sel_slot(ctx), value);
+}
+
+// The other VFO's / receiver's frequency (split TX, 2026-12-06): on a two-receiver rig
+// the receiver not selected, else VFO B (the unselected VFO)
+static int op_set_other_freq(void *ctx, uint64_t hz)
+{
+	struct radio_state st;
+
+	session_get_state(ctx, &st);
+	if (st.receivers > 1 && st.rx_absolute)
+		return session_set_rx_freq(ctx, (uint8_t)(1 - sel_slot(ctx)), hz);
+	return session_set_freq(ctx, 1, hz);
 }
 
 static int op_set_span(void *ctx, uint32_t half_span_hz)
@@ -221,6 +236,7 @@ void ui_ops_from_session(struct ui_ops *ops, struct session *s)
 	ops->tune = op_tune;
 	ops->set_mode = op_set_mode;
 	ops->set_value = op_set_value;
+	ops->set_other_freq = op_set_other_freq;
 	ops->get_value = op_get_value;
 	ops->set_value_rx = op_set_value_rx;
 	ops->get_value_rx = op_get_value_rx;

@@ -87,6 +87,7 @@ static struct {
 	lv_obj_t *l_filter;
 	lv_obj_t *l_step;
 	lv_obj_t *l_agc;
+	lv_obj_t *l_tone;	/* in FM in place of AGC: TONE / TSQL and its frequency (2026-12-06) */
 	lv_obj_t *l_att;
 	lv_obj_t *l_pre;
 	lv_obj_t *l_split;
@@ -1099,14 +1100,124 @@ static void on_dw(lv_event_t *e)
 	G.ops.set_value(G.ops.ctx, "VFO Dual Watch", on ? 0 : 1);
 }
 
-// SPLIT in the AGC row (2026-11-20): always there on a rig with Split/Duplex, dim while
-// off, amber while on (it shifted the row when it came and went); a tap switches it
+// SPLIT / DUP in the AGC row (2026-11-20, 2026-12-06): always there on a rig with
+// Split/Duplex, dim while off, amber while on. A tap: split on goes off; else on a rig
+// with a duplex offset (Send Freq Offset: IC-9700, IC-705) DUP- / DUP+ / off in turn,
+// elsewhere split on. A long press: the duplex offset with duplex on, else the split TX
+// frequency (split switched on with it), both on the keypad in MHz
+static bool has_duplex(void)
+{
+	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
+
+	return r != NULL && rigfile_cmd(r, "Send Freq Offset") != NULL;
+}
+
 static void on_split(lv_event_t *e)
 {
-	const bool on = split_on();
+	const int dd = dup_dir_of(&G.st.split);
 
 	(void)e;
-	G.ops.set_value(G.ops.ctx, "Split/Duplex", on ? 0 : 1);
+	if (split_on())
+		G.ops.set_value(G.ops.ctx, "Split/Duplex", 0x00);
+	else if (has_duplex())
+		G.ops.set_value(G.ops.ctx, "Split/Duplex", dd == 0 ? 0x11 : dd < 0 ? 0x12 : 0x10);
+	else
+		G.ops.set_value(G.ops.ctx, "Split/Duplex", 0x01);
+}
+
+static void on_offset_entered(uint64_t hz, void *ud)
+{
+	(void)ud;
+	if (hz > 0 && hz < 100000000u)
+		G.ops.set_value(G.ops.ctx, "Send Freq Offset", (int)hz);
+}
+
+static void on_split_tx_entered(uint64_t hz, void *ud)
+{
+	(void)ud;
+	if (hz == 0 || G.ops.set_other_freq == NULL || G.ops.set_other_freq(G.ops.ctx, hz) != 0)
+		return;
+	if (!split_on())
+		G.ops.set_value(G.ops.ctx, "Split/Duplex", 0x01);
+}
+
+static void on_split_long(lv_event_t *e)
+{
+	(void)e;
+	if (dup_dir_of(&G.st.split) != 0 && has_duplex())
+		ui_keypad_open("Duplex offset (MHz)", on_offset_entered, NULL);
+	else if (G.ops.set_other_freq != NULL)
+		ui_keypad_open("Split TX (MHz)", on_split_tx_entered, NULL);
+}
+
+//
+// TONE (2026-12-06): in FM in place of AGC. The selected receiver's repeater tone and
+// tone squelch as one function, as the rig's TONE key: OFF, TONE (the tone sent), TSQL
+// (sent and squelched on); TSQL set after TONE off. A long press: the CTCSS tone
+//
+
+static const int C_CTCSS[] = {
+	670, 693, 719, 744, 770, 797, 825, 854, 885, 915, 948, 974, 1000, 1035, 1072, 1109, 1148,
+	1188, 1230, 1273, 1318, 1365, 1413, 1462, 1514, 1567, 1598, 1622, 1655, 1679, 1713, 1738,
+	1773, 1799, 1835, 1862, 1899, 1928, 1966, 1995, 2035, 2065, 2107, 2181, 2257, 2291, 2336,
+	2418, 2503, 2541
+};
+#define C_CTCSS_N	(sizeof(C_CTCSS) / sizeof(C_CTCSS[0]))
+
+#define TONE_SHOWN() rx_shown("Repeater Tone", offsetof(struct radio_rx, tone), &G.st.tone)
+#define TSQL_SHOWN() rx_shown("Repeater TSQL", offsetof(struct radio_rx, tsql), &G.st.tsql)
+#define TONE_F_SHOWN() rx_shown("Tone Frequency", offsetof(struct radio_rx, tone_freq), &G.st.tone_freq)
+#define TSQL_F_SHOWN() rx_shown("TSQL Frequency", offsetof(struct radio_rx, tsql_freq), &G.st.tsql_freq)
+
+// 0 off, 1 TONE, 2 TSQL
+static int tone_func(void)
+{
+	const struct radio_value *tsql = TSQL_SHOWN();
+	const struct radio_value *tone = TONE_SHOWN();
+
+	if (tsql->valid && tsql->value != 0)
+		return 2;
+	return tone->valid && tone->value != 0 ? 1 : 0;
+}
+
+static void on_tone(lv_event_t *e)
+{
+	const int f = tone_func();
+
+	(void)e;
+	if (f == 0) {
+		G.ops.set_value(G.ops.ctx, "Repeater Tone", 1);
+	} else if (f == 1) {
+		G.ops.set_value(G.ops.ctx, "Repeater Tone", 0);
+		G.ops.set_value(G.ops.ctx, "Repeater TSQL", 1);
+	} else {
+		G.ops.set_value(G.ops.ctx, "Repeater TSQL", 0);
+	}
+}
+
+static void on_tone_chosen(int idx, void *ud)
+{
+	(void)ud;
+	if (idx < 0 || (size_t)idx >= C_CTCSS_N)
+		return;
+	G.ops.set_value(G.ops.ctx, tone_func() == 2 ? "TSQL Frequency" : "Tone Frequency", C_CTCSS[idx]);
+}
+
+static void on_tone_long(lv_event_t *e)
+{
+	static char texts[C_CTCSS_N][16];
+	const char *names[C_CTCSS_N];
+	const struct radio_value *cur = tone_func() == 2 ? TSQL_F_SHOWN() : TONE_F_SHOWN();
+	int sel = -1;
+
+	(void)e;
+	for (size_t i = 0; i < C_CTCSS_N; i++) {
+		snprintf(texts[i], sizeof(texts[i]), "%d.%d", C_CTCSS[i] / 10, C_CTCSS[i] % 10);
+		names[i] = texts[i];
+		if (cur->valid && cur->value == C_CTCSS[i])
+			sel = (int)i;
+	}
+	ui_chooser_open(tone_func() == 2 ? "TSQL tone (Hz)" : "Tone (Hz)", names, C_CTCSS_N, sel, on_tone_chosen, NULL);
 }
 
 static void on_pre(lv_event_t *e)
@@ -1689,6 +1800,14 @@ static void build_freq(lv_obj_t *scr)
 
 	r = row(scr, U(28));
 	G.l_agc = tap_label(r, G.f_med, C_TEXT, "", on_agc);
+	// TONE in FM, where AGC stands otherwise (Icom fixes AGC in FM): a tap OFF / TONE /
+	// TSQL, a long press the CTCSS tone (short click: no step after it)
+	G.l_tone = label(r, G.f_med, C_DIM, "");
+	lv_obj_add_flag(G.l_tone, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_set_ext_click_area(G.l_tone, U(8));
+	lv_obj_add_event_cb(G.l_tone, on_tone, LV_EVENT_SHORT_CLICKED, NULL);
+	lv_obj_add_event_cb(G.l_tone, on_tone_long, LV_EVENT_LONG_PRESSED, NULL);
+	lv_obj_add_flag(G.l_tone, LV_OBJ_FLAG_HIDDEN);
 	G.l_att = tap_label(r, G.f_med, C_TEXT, "", on_att);
 	G.l_pre = tap_label(r, G.f_med, C_TEXT, "", on_pre);
 	G.l_dw = tap_label(r, G.f_med, C_DIM, "", on_dw);
@@ -1707,7 +1826,13 @@ static void build_freq(lv_obj_t *scr)
 		fix_width(G.l_pre, G.f_med, pre, sizeof(pre) / sizeof(pre[0]));
 		fix_width(G.l_sql, G.f_med, sql, sizeof(sql) / sizeof(sql[0]));
 	}
-	G.l_split = tap_label(r, G.f_med, C_DIM, "", on_split);
+	// SPLIT / DUP: a tap switches (split off, or DUP- / DUP+ / off where the rig has duplex),
+	// a long press the split TX frequency or the duplex offset on the keypad (2026-12-06)
+	G.l_split = label(r, G.f_med, C_DIM, "");
+	lv_obj_add_flag(G.l_split, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_set_ext_click_area(G.l_split, U(8));
+	lv_obj_add_event_cb(G.l_split, on_split, LV_EVENT_SHORT_CLICKED, NULL);
+	lv_obj_add_event_cb(G.l_split, on_split_long, LV_EVENT_LONG_PRESSED, NULL);
 	lv_obj_add_flag(G.l_split, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -2104,11 +2229,34 @@ static void update_lines(void)
 	}
 
 	// AGC, attenuator, preamp, split: hidden when the rig has none
-	if (agc_shown()->valid) {	/* the selected receiver's on a per-receiver AGC rig */
-		lv_obj_remove_flag(G.l_agc, LV_OBJ_FLAG_HIDDEN);
-		set_text_fixed(G.l_agc, agc_name(agc_shown()->value));
-	} else {
-		lv_obj_add_flag(G.l_agc, LV_OBJ_FLAG_HIDDEN);
+	{
+		// In FM TONE in place of AGC (2026-12-06), where the rig has repeater tones
+		const struct radio_mode *sm = &G.st.rx[act_rx()].mode[0];
+		const bool fm = sm->valid && strncmp(sm->name, "FM", 2) == 0 && r != NULL &&
+			rigfile_cmd(r, "Repeater Tone") != NULL;
+
+		if (fm) {
+			const int f = tone_func();
+			const struct radio_value *hz = f == 2 ? TSQL_F_SHOWN() : TONE_F_SHOWN();
+			char t[32];
+
+			if (hz->valid)
+				snprintf(t, sizeof(t), "%s %d.%d", f == 2 ? "TSQL" : "TONE", hz->value / 10, hz->value % 10);
+			else
+				snprintf(t, sizeof(t), "%s", f == 2 ? "TSQL" : "TONE");
+			set_text_if(G.l_tone, f == 0 ? "TONE OFF" : t);
+			lv_obj_set_style_text_color(G.l_tone, lv_color_hex(f != 0 ? C_AMBER : C_DIM), 0);
+			lv_obj_remove_flag(G.l_tone, LV_OBJ_FLAG_HIDDEN);
+			lv_obj_add_flag(G.l_agc, LV_OBJ_FLAG_HIDDEN);
+		} else {
+			lv_obj_add_flag(G.l_tone, LV_OBJ_FLAG_HIDDEN);
+			if (agc_shown()->valid) {	/* the selected receiver's on a per-receiver AGC rig */
+				lv_obj_remove_flag(G.l_agc, LV_OBJ_FLAG_HIDDEN);
+				set_text_fixed(G.l_agc, agc_name(agc_shown()->value));
+			} else {
+				lv_obj_add_flag(G.l_agc, LV_OBJ_FLAG_HIDDEN);
+			}
+		}
 	}
 
 	// The selected receiver's where each receiver has its own (2026-12-05)

@@ -10,7 +10,7 @@
 
 #include "lvgl.h"
 
-#define UI_CHOOSER_MAX	32
+#define UI_CHOOSER_MAX	64	/* 50 CTCSS tones (2026-12-06); the list scrolls */
 
 typedef void (*ui_choice_cb)(int idx, void *ud);
 typedef void (*ui_freq_cb)(uint64_t hz, void *ud);

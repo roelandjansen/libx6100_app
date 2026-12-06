@@ -44,6 +44,7 @@ struct ui_ops {
 	int (*tune)(void *ctx, int steps);
 	int (*set_mode)(void *ctx, int mode_num, int data, int filter);
 	int (*set_value)(void *ctx, const char *type, int value);
+	int (*set_other_freq)(void *ctx, uint64_t hz);	/* split TX: VFO B / the other receiver; NULL: not offered */
 	int (*get_value)(void *ctx, const char *type);	/* ask the rig once; the answer lands in the state */
 	// The same for one receiver (Command29 rigs: the receiver byte; 2026-11-22). NULL: not offered
 	int (*set_value_rx)(void *ctx, const char *type, int rx, int value);
