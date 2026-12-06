@@ -1549,6 +1549,20 @@ static void test_band_exchange(void)
 		// And back, for what follows: MAIN on 2 m, SUB on 70 cm
 		feed_at(C_FREQ_MAIN_2M, sizeof(C_FREQ_MAIN_2M), t);
 		CHECK(st->rx[0].freq_hz[0] == 144300000u && st->rx[1].freq_hz[0] == 435100000u);
+
+		// Addition 51: an answer on MAIN's band (2 m register answering 144.3) is stale:
+		// dropped, SUB taken as not known
+		{
+			static const uint8_t C_BSR_70_STALE[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x1a, 0x01, 0x02, 0x01,
+				0x00, 0x00, 0x30, 0x44, 0x01, 0x05, 0x01, 0x00, 0xfd };
+
+			G.n = 0;
+			CHECK(tick_until(C_GET_BSR_70, sizeof(C_GET_BSR_70), 400, &t) >= 0);
+			feed_at(C_BSR_70_STALE, sizeof(C_BSR_70_STALE), t);
+			CHECK(!st->rx[1].freq_valid[0] && st->rx[1].freq_hz[0] == 435100000u);
+			tick_n(1, &t);
+			G_RIG.st.rx[1].freq_valid[0] = true;	/* as before, for what follows */
+		}
 	}
 
 	// In TX: no exchange
@@ -2186,6 +2200,51 @@ static void test_sat_mode_off(void)
 	CHECK(sent(C_SAT_OFF_SET, sizeof(C_SAT_OFF_SET)));
 }
 
+//
+// Addition 50: IC-9700 receiver settings (no receiver byte) kept for the selected
+// receiver; a set for the other one selects it first
+//
+
+static void test_rx_settings_by_selection(void)
+{
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_SEL_MAIN_ST[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x07, 0xd2, 0x00, 0xfd };
+	static const uint8_t C_SEL_SUB_ST[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x07, 0xd2, 0x01, 0xfd };
+	static const uint8_t C_ATT_10[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x11, 0x10, 0xfd };
+	static const uint8_t C_ATT_OFF[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x11, 0x00, 0xfd };
+	static const uint8_t C_SEL_MAIN[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x07, 0xd2, 0x00, 0xfd };
+	static const uint8_t C_SET_ATT_10[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x11, 0x10, 0xfd };
+	const struct radio_state *st = &G_RIG.st;
+	int64_t t = 0;
+	int ticks;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_9700, sizeof(C_ID_9700));
+	CHECK(G_RIG.have_caps && G_RIG.xchg_capable);
+
+	// MAIN selected: MAIN's ATT; SUB selected: SUB's, MAIN's kept
+	feed(C_SEL_MAIN_ST, sizeof(C_SEL_MAIN_ST));
+	feed(C_ATT_10, sizeof(C_ATT_10));
+	CHECK(st->rx[0].attenuator.valid && st->rx[0].attenuator.value == 10);
+	CHECK(!st->rx[1].attenuator.valid);
+	feed(C_SEL_SUB_ST, sizeof(C_SEL_SUB_ST));
+	feed(C_ATT_OFF, sizeof(C_ATT_OFF));
+	CHECK(st->rx[1].attenuator.valid && st->rx[1].attenuator.value == 0);
+	CHECK(st->rx[0].attenuator.value == 10);
+
+	// SUB selected, a set for MAIN: MAIN selected first, then the set
+	tick_n(600, &t);
+	G.n = 0;
+	CHECK(rig_set_value(&G_RIG, "Attenuator Status", 0, 10) == 0);
+	CHECK(st->rx_selected.value == 0);
+	for (ticks = 0; ticks < 20 && !sent(C_SET_ATT_10, sizeof(C_SET_ATT_10)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_SEL_MAIN, sizeof(C_SEL_MAIN)) && sent(C_SET_ATT_10, sizeof(C_SET_ATT_10)));
+	CHECK(sent_at(C_SEL_MAIN, sizeof(C_SEL_MAIN)) < sent_at(C_SET_ATT_10, sizeof(C_SET_ATT_10)));
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -2223,6 +2282,7 @@ int main(void)
 	test_band_groups();
 	test_tx_dup_main();
 	test_sat_mode_off();
+	test_rx_settings_by_selection();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_rig: %d failure(s)\n", G_FAILS);

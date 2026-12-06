@@ -1006,6 +1006,12 @@ static int rx_index(const struct rig *r, int cmd, uint8_t receiver)
 {
 	if (cmd < 0)
 		return -1;
+	// Addition 50 (2026-12-06): the band exchange rig (IC-9700) has no receiver byte; a
+	// receiver's setting (ATT, AGC, preamp, NB, NR, ...) answers for the selected band:
+	// kept for that receiver, MAIN rx[0] or SUB rx[1]. SUB's can change only while it is
+	// selected, so what is kept stays right (all went to MAIN's, wfba2's SUB half had none)
+	if (r->xchg_capable)
+		return sub_is_selected(r) ? 1 : 0;
 	if (!r->def.has_command29 || r->st.receivers < 2)
 		return 0;
 	if (!r->def.cmds[cmd].cmd29 || receiver >= RADIO_MAX_RX)
@@ -1373,8 +1379,10 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 		// AGC per receiver too (2026-11-22): on a Command29 rig each receiver has its own and
 		// its answer carries the receiver byte; the single field is whichever came last
 		if (ke->field == offsetof(struct radio_state, agc) && receiver < RADIO_MAX_RX) {
-			r->st.agc_rx[receiver].valid = true;
-			r->st.agc_rx[receiver].value = bcd1(d[0]);
+			const uint8_t slot = r->xchg_capable ? (uint8_t)(sub_is_selected(r) ? 1 : 0) : receiver;	/* addition 50 */
+
+			r->st.agc_rx[slot].valid = true;
+			r->st.agc_rx[slot].value = bcd1(d[0]);
 		}
 		return RADIO_CHG_FLAGS;
 
@@ -1585,6 +1593,13 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 			r->xchg_due = true;
 			if (hz == 0)
 				return 0;
+			// Addition 51: SUB on MAIN's band cannot be (the rig refuses it): a stale
+			// answer (SDR9700 refreshes on the same check). SUB taken as not known, so
+			// the next read selects it once and reads it as it is
+			if (r->st.rx[0].freq_valid[0] && band_index(r, hz) == band_index(r, r->st.rx[0].freq_hz[0])) {
+				r->st.rx[1].freq_valid[0] = false;
+				return 0;
+			}
 			r->st.rx[1].freq_hz[0] = hz;
 			r->st.rx[1].freq_valid[0] = true;
 			set_mode(r, &r->st.rx[1].mode[0], bcd1(d[7]), dl >= 10 ? (d[9] >> 4) & 0x0f : 0, d[8]);
@@ -2416,6 +2431,8 @@ static bool value_listed(const struct rig *r, const char *type, int value)
 // Generic set by rig file command name, encoded per kind
 //
 
+static const uint8_t C_NO_DATA = 0;	/* a command without a value (memory actions, band select) */
+
 int rig_set_value(struct rig *r, const char *type, uint8_t receiver, int value)
 {
 	const int cmd = rig_cmd_index(r, type);
@@ -2431,6 +2448,24 @@ int rig_set_value(struct rig *r, const char *type, uint8_t receiver, int value)
 	// (wfview offers them as a fixed choice; X6100: attenuator 0 or 20 dB)
 	if (!value_listed(r, type, value))
 		return RIG_ERR_RANGE;
+
+	// Addition 50: a receiver's setting on the band exchange rig (IC-9700) goes to the
+	// selected band (no receiver byte): for the other receiver it is selected first, as
+	// operating that band on the rig does (a SUB control set MAIN's)
+	if (r->xchg_capable && receiver <= 1 && receiver != (sub_is_selected(r) ? 1 : 0)) {
+		const struct kind_entry *ke = kind_of(type);
+
+		if (ke != NULL && ke->rx_field != 0 && r->xchg_band >= 0) {
+			const uint8_t sel = receiver;	/* VFO Main/Sub Band 00 / 01, as the app's MAIN / SUB tap */
+			const int rc = queue_set_u(r, r->xchg_band, 0, &sel, 1, false, receiver, false);
+
+			if (rc != 0)
+				return rc;
+			r->st.rx_selected.valid = true;
+			r->st.rx_selected.value = receiver;
+			r->xchg_next_ms = 0;
+		}
+	}
 
 	switch (r->kind[cmd]) {
 	case K_BCD1:
@@ -2703,7 +2738,6 @@ bool rig_get_memory(const struct rig *r, int channel, struct radio_memory *out)
 	return true;
 }
 
-static const uint8_t C_NO_DATA = 0;
 
 int rig_memory_action(struct rig *r, int channel, const char *action)
 {
