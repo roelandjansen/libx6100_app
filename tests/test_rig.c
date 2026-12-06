@@ -2293,6 +2293,55 @@ static void test_swr_high(void)
 	CHECK(G_RIG.swr_high == 0);
 }
 
+//
+// Addition 54: IC-9700 memories by band group: 1A 00 <group> <channel>, the group MAIN's
+// band's; FF after the channel an empty one; another group's answer not taken
+//
+
+static void test_memory_groups(void)
+{
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_MAIN_145[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x25, 0x00, 0x00, 0x00, 0x50, 0x45, 0x01, 0xfd };
+	static const uint8_t C_MAIN_435[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x25, 0x00, 0x00, 0x00, 0x00, 0x35, 0x04, 0xfd };
+	static const uint8_t C_READ_1_5[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x1a, 0x00, 0x01, 0x00, 0x05, 0xfd };
+	static const uint8_t C_READ_2_5[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x1a, 0x00, 0x02, 0x00, 0x05, 0xfd };
+	static const uint8_t C_MEM_1_5[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x1a, 0x00, 0x01, 0x00, 0x05, 0x00,
+		0x00, 0x00, 0x75, 0x45, 0x01, 0x05, 0x01, 0xfd };
+	static const uint8_t C_MEM_1_6_EMPTY[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x1a, 0x00, 0x01, 0x00, 0x06, 0xff, 0xfd };
+	struct radio_memory m;
+	int64_t t = 0;
+	int ticks;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_9700, sizeof(C_ID_9700));
+	CHECK(G_RIG.have_caps);
+	feed(C_MAIN_145, sizeof(C_MAIN_145));
+
+	// MAIN on 2 m: group 01
+	G.n = 0;
+	CHECK(rig_read_memory(&G_RIG, 5) == 0);
+	for (ticks = 0; ticks < 3000 && !sent(C_READ_1_5, sizeof(C_READ_1_5)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_READ_1_5, sizeof(C_READ_1_5)));
+	feed(C_MEM_1_5, sizeof(C_MEM_1_5));
+	CHECK(rig_get_memory(&G_RIG, 5, &m) && !m.empty && m.freq_hz == 145750000u && m.mode_reg == 5);
+	feed(C_MEM_1_6_EMPTY, sizeof(C_MEM_1_6_EMPTY));
+	CHECK(rig_get_memory(&G_RIG, 6, &m) && m.empty);
+
+	// MAIN on 70 cm: group 02, the 2 m table gone; a group 01 answer not taken
+	feed(C_MAIN_435, sizeof(C_MAIN_435));
+	G.n = 0;
+	CHECK(rig_read_memory(&G_RIG, 5) == 0);
+	for (ticks = 0; ticks < 3000 && !sent(C_READ_2_5, sizeof(C_READ_2_5)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_READ_2_5, sizeof(C_READ_2_5)));
+	CHECK(!rig_get_memory(&G_RIG, 5, &m));
+	feed(C_MEM_1_5, sizeof(C_MEM_1_5));
+	CHECK(!rig_get_memory(&G_RIG, 5, &m));
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -2332,6 +2381,7 @@ int main(void)
 	test_sat_mode_off();
 	test_rx_settings_by_selection();
 	test_swr_high();
+	test_memory_groups();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_rig: %d failure(s)\n", G_FAILS);

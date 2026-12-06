@@ -149,6 +149,7 @@ struct rig {
 	// Memory channels read (addition 18), by channel - MemStart
 	//
 	struct radio_memory mem[RIG_MAX_MEMORIES];
+	int mem_group;		// addition 54: the band group the table holds (MemGroups rigs: IC-9700), 0 none
 	uint32_t mem_seq;
 
 	//

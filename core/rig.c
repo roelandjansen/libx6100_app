@@ -1081,6 +1081,7 @@ static struct radio_value *scope_other(struct rig *r, int cmd, uint8_t rx)
 static bool parse_memory(struct rig *r, const uint8_t *d, size_t dl)
 {
 	struct radio_memory m;
+	size_t after = 2;	/* the byte after the channel number: FF for an empty channel */
 	int idx;
 
 	if (dl < 2)
@@ -1091,14 +1092,21 @@ static bool parse_memory(struct rig *r, const uint8_t *d, size_t dl)
 		const struct rig_memfield *mf = &r->def.memfmt[f];
 		const size_t i = (size_t)mf->pos - 1;
 
-		if (mf->spec == 'b' && i + (size_t)mf->len <= dl)
+		if (mf->spec == 'b' && i + (size_t)mf->len <= dl) {
 			m.channel = mf->len == 1 ? bcd1(d[i]) : bcd_uint(d[i], d[i + 1]);
+			after = i + (size_t)mf->len;
+		}
+		// Addition 54: the group (IC-9700: 1A 00 <group> <channel>): another group's
+		// answer is not for this table
+		if (mf->spec == 'a' && i + (size_t)mf->len <= dl &&
+				(mf->len == 1 ? bcd1(d[i]) : bcd_uint(d[i], d[i + 1])) != r->mem_group)
+			return false;
 	}
 	idx = m.channel - r->def.mem_start;
 	if (idx < 0 || idx >= RIG_MAX_MEMORIES)
 		return false;
 	m.valid = true;
-	m.empty = dl <= 2 || d[2] == 0xff;
+	m.empty = dl <= after || d[after] == 0xff;
 	for (size_t f = 0; f < r->def.n_memfmt && !m.empty; f++) {
 		const struct rig_memfield *mf = &r->def.memfmt[f];
 		const size_t i = (size_t)mf->pos - 1;
@@ -2702,6 +2710,35 @@ int rig_stop_cw(struct rig *r)
 // Memory channels (addition 18)
 //
 
+// Addition 54 (2026-12-06): a rig whose memory layout starts with a group (MemFormat 'a':
+// the IC-9700 a group per band, 01 2 m, 02 70 cm, 03 1.2 GHz; the IC-705 / 905 groups
+// 00-99) asks a channel with its group first (1A 00 <group> <channel>); without it the
+// IC-9700 refused every read. On a band group rig the group is MAIN's band's (the rig
+// file's band Group), else the first group; a new group empties the table. The group
+// field's length in *len, -1 none
+static int mem_group_now(struct rig *r, size_t *len)
+{
+	const struct rig_memfield *a = NULL;
+	int g = 0;
+
+	for (size_t f = 0; f < r->def.n_memfmt; f++)
+		if (r->def.memfmt[f].spec == 'a')
+			a = &r->def.memfmt[f];
+	if (a == NULL || a->pos != 1 || (a->len != 1 && a->len != 2))
+		return -1;
+	*len = (size_t)a->len;
+	if (r->st.rx[0].freq_valid[0])
+		g = rigfile_band_group(&r->def, r->st.rx[0].freq_hz[0]);
+	if (g < 1 || (r->def.mem_groups > 0 && g > r->def.mem_groups))
+		g = a->len == 1 ? 1 : 0;
+	if (g != r->mem_group) {
+		memset(r->mem, 0, sizeof(r->mem));
+		r->mem_group = g;
+		r->mem_seq++;
+	}
+	return g;
+}
+
 int rig_read_memory(struct rig *r, int channel)
 {
 	const int cmd = rig_cmd_index(r, "Memory Contents");
@@ -2724,7 +2761,18 @@ int rig_read_memory(struct rig *r, int channel)
 	it.value = channel;
 	it.range_check = false;
 	it.arg = true;
-	it.vlen = bcd_encode_int(channel, it.val);
+	{
+		size_t glen = 0;
+		const int g = mem_group_now(r, &glen);
+		uint8_t n = 0;
+
+		if (g >= 0 && glen == 2)
+			it.val[n++] = bcd_encode_char(g / 100);	/* addition 54: the group first */
+		if (g >= 0)
+			it.val[n++] = bcd_encode_char(g % 100);
+		n = (uint8_t)(n + bcd_encode_int(channel, it.val + n));
+		it.vlen = n;
+	}
 	rig_queue_add(r, RIG_PRIO_IMMEDIATE, &it, false);
 	return 0;
 }
