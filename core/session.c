@@ -404,6 +404,12 @@ static void tx_run(struct session *s, int64_t now)
 		ptt_guard(s, "PTT released: no heartbeat", now);
 		return;
 	}
+	// Addition 52: three SWR readings in a row at 3:1 or more: PTT released
+	if (s->rig.swr_high >= 3) {
+		s->rig.swr_high = 0;
+		ptt_guard(s, "PTT released: SWR 3:1 or more", now);
+		return;
+	}
 
 	tx_audio_pump(s->tx, emit_tx, s);
 }

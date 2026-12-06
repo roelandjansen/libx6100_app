@@ -1444,13 +1444,19 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 		v.raw = raw;
 		v.cal = meter_cal(&r->def, (int)ke->field, raw, &v.red);
 
+		// Addition 52: SWR at 3:1 or more while transmitting, readings in a row (one
+		// spike does not count); the session releases PTT at 3 (SDR9700 does the same)
+		if (ke->field == RADIO_METER_SWR)
+			r->swr_high = r->st.transmit.valid && r->st.transmit.value != 0 && v.cal >= 3.0 ? r->swr_high + 1 : 0;
+
 		// The S meter per receiver (addition 13): both are polled on a Command29 rig
 		// (addition 33). The rig's one S meter (meter[]) only from receiver 0, as before
 		// addition 33: SUB's readings put in it too made a client's single needle jump
 		// between the two receivers several times a second (2026-12-02)
 		if (ri >= 0)
 			r->st.rx[ri].s_meter = v;
-		if (ri <= 0)
+		// (Addition 50: the IC-9700's one S meter is the selected band's, SUB's too)
+		if (ri <= 0 || r->xchg_capable)
 			r->st.meter[ke->field] = v;
 		return RADIO_CHG_METER;
 	}

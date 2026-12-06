@@ -2233,6 +2233,14 @@ static void test_rx_settings_by_selection(void)
 	feed(C_ATT_OFF, sizeof(C_ATT_OFF));
 	CHECK(st->rx[1].attenuator.valid && st->rx[1].attenuator.value == 0);
 	CHECK(st->rx[0].attenuator.value == 10);
+	{
+		// The one S meter is the selected band's: SUB's goes to the rig's meter too
+		static const uint8_t C_S_50[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x15, 0x02, 0x00, 0x50, 0xfd };
+
+		feed(C_S_50, sizeof(C_S_50));
+		CHECK(st->meter[RADIO_METER_S].valid && st->meter[RADIO_METER_S].raw == 50);
+		CHECK(st->rx[1].s_meter.valid && st->rx[1].s_meter.raw == 50);
+	}
 
 	// SUB selected, a set for MAIN: MAIN selected first, then the set
 	tick_n(600, &t);
@@ -2243,6 +2251,46 @@ static void test_rx_settings_by_selection(void)
 		tick_n(1, &t);
 	CHECK(sent(C_SEL_MAIN, sizeof(C_SEL_MAIN)) && sent(C_SET_ATT_10, sizeof(C_SET_ATT_10)));
 	CHECK(sent_at(C_SEL_MAIN, sizeof(C_SEL_MAIN)) < sent_at(C_SET_ATT_10, sizeof(C_SET_ATT_10)));
+}
+
+//
+// Addition 52: SWR at 3:1 or more while transmitting counted in a row; a lower reading
+// or RX starts again
+//
+
+static void test_swr_high(void)
+{
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_TX_ON[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x1c, 0x00, 0x01, 0xfd };
+	static const uint8_t C_TX_OFF[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x1c, 0x00, 0x00, 0xfd };
+	static const uint8_t C_SWR_3[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x15, 0x12, 0x01, 0x20, 0xfd };
+	static const uint8_t C_SWR_15[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x15, 0x12, 0x00, 0x48, 0xfd };
+	int64_t t = 0;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_9700, sizeof(C_ID_9700));
+	CHECK(G_RIG.have_caps);
+
+	// RX: not counted
+	feed(C_SWR_3, sizeof(C_SWR_3));
+	CHECK(G_RIG.swr_high == 0);
+
+	// TX: two high, one low (starts again), three high
+	feed(C_TX_ON, sizeof(C_TX_ON));
+	feed(C_SWR_3, sizeof(C_SWR_3));
+	feed(C_SWR_3, sizeof(C_SWR_3));
+	CHECK(G_RIG.swr_high == 2);
+	feed(C_SWR_15, sizeof(C_SWR_15));
+	CHECK(G_RIG.swr_high == 0);
+	feed(C_SWR_3, sizeof(C_SWR_3));
+	feed(C_SWR_3, sizeof(C_SWR_3));
+	feed(C_SWR_3, sizeof(C_SWR_3));
+	CHECK(G_RIG.swr_high == 3);
+	feed(C_TX_OFF, sizeof(C_TX_OFF));
+	feed(C_SWR_3, sizeof(C_SWR_3));
+	CHECK(G_RIG.swr_high == 0);
 }
 
 int main(void)
@@ -2283,6 +2331,7 @@ int main(void)
 	test_tx_dup_main();
 	test_sat_mode_off();
 	test_rx_settings_by_selection();
+	test_swr_high();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_rig: %d failure(s)\n", G_FAILS);
