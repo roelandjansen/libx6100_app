@@ -2342,6 +2342,35 @@ static void test_memory_groups(void)
 	CHECK(!rig_get_memory(&G_RIG, 5, &m));
 }
 
+//
+// Addition 55: the duplex offset set (0D), three BCD bytes in 100 Hz, read back with 0C
+//
+
+static void test_offset_set(void)
+{
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_SET_7600K[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x0d, 0x00, 0x60, 0x07, 0xfd };
+	static const uint8_t C_GET_OFF[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x0c, 0xfd };
+	int64_t t = 0;
+	int ticks;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_9700, sizeof(C_ID_9700));
+	CHECK(G_RIG.have_caps);
+	tick_n(600, &t);
+
+	G.n = 0;
+	CHECK(rig_set_value(&G_RIG, "Send Freq Offset", 0, 7600000) == 0);
+	for (ticks = 0; ticks < 3000 && !sent(C_GET_OFF, sizeof(C_GET_OFF)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_SET_7600K, sizeof(C_SET_7600K)));
+	CHECK(sent(C_GET_OFF, sizeof(C_GET_OFF)));
+	CHECK(sent_at(C_SET_7600K, sizeof(C_SET_7600K)) < sent_at(C_GET_OFF, sizeof(C_GET_OFF)));
+	CHECK(rig_set_value(&G_RIG, "Send Freq Offset", 0, -1) == RIG_ERR_RANGE);
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -2382,6 +2411,7 @@ int main(void)
 	test_rx_settings_by_selection();
 	test_swr_high();
 	test_memory_groups();
+	test_offset_set();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_rig: %d failure(s)\n", G_FAILS);

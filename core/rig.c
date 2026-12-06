@@ -61,6 +61,7 @@ enum kind {
 	K_DTCS,			// addition 29: DTCS Code/Polarity: polarity (TX, RX nibbles), 0 hundreds, tens / units
 	K_BAND_STACK,		// addition 39: Band Stacking Reg: band, register, freq, mode, filter, data / tone
 	K_FREQ_OFFSET,		// addition 44: Read Freq Offset (0C): the duplex offset, BCD 100 Hz .. 10 MHz
+	K_FREQ_OFFSET_SET,	// addition 55: Send Freq Offset (0D): set the duplex offset, Hz in 100 Hz steps
 	K_IGNORE
 };
 
@@ -187,6 +188,7 @@ static const struct kind_entry C_KINDS[] = {
 	{ "Scope Fixed Edge Freq", K_SCOPE_FIXED, 0, 0 },
 	{ "Band Stacking Reg", K_BAND_STACK, 0, 0 },		/* addition 39 */
 	{ "Read Freq Offset", K_FREQ_OFFSET, F(dup_offset), 0 },	/* addition 44 */
+	{ "Send Freq Offset", K_FREQ_OFFSET_SET, 0, 0 },	/* addition 55 */
 
 	{ "Scope Wave Data", K_SCOPE_WAVE, 0, 0 },
 	{ "Scope Mode", K_SCOPE_MODE, 0, 0 },
@@ -1739,6 +1741,7 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 	}
 
 	case K_ACTION:
+	case K_FREQ_OFFSET_SET:	/* addition 55: set only, read with 0C */
 	case K_SET_BCD1:
 	case K_SEND_CW:
 	case K_TRANSCEIVER_ID:
@@ -2527,6 +2530,24 @@ int rig_set_value(struct rig *r, const char *type, uint8_t receiver, int value)
 			return RIG_ERR_RANGE;
 		n = bcd_encode_int(value, val);
 		break;
+	case K_FREQ_OFFSET_SET: {
+		// Addition 55: the duplex offset in Hz (the rig takes 100 Hz steps, up to 99.9999 MHz),
+		// three BCD bytes, 100 Hz digit first, as Read Freq Offset (0C) answers; read back
+		const int u = value / 100;
+
+		if (value < 0 || u > 999999)
+			return RIG_ERR_RANGE;
+		val[n++] = bcd_encode_char(u % 100);
+		val[n++] = bcd_encode_char((u / 100) % 100);
+		val[n++] = bcd_encode_char(u / 10000);
+		{
+			const int rc = queue_set(r, cmd, receiver, val, n, false, value);
+
+			if (rc == 0)
+				read_named(r, "Read Freq Offset");
+			return rc;
+		}
+	}
 	case K_SET_BCD1:
 		// Addition 16: one BCD byte in the rig file's range (Voice TX Memory 0-8)
 		if (value < 0 || value > 99)
