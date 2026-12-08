@@ -696,12 +696,26 @@ static void band_go(int b, uint64_t hz, const struct radio_mode *m)
 	G.ops.set_mode(G.ops.ctx, m->num, m->data, m->filter >= 1 ? m->filter : 1);
 }
 
+// The rig file band (of that name) where this session kept a frequency for it, -1 none:
+// the band chooser lists one entry a name, the frequency was kept under the entry it was in
+static int kept_band(const struct rig_def *r, int b)
+{
+	if (G.band_hz[b] != 0)
+		return b;
+	for (size_t i = 0; i < r->n_bands && i < RIG_MAX_BANDS; i++)
+		if (G.band_hz[i] != 0 && strcmp(r->bands[i].name, r->bands[b].name) == 0)
+			return (int)i;
+	return -1;
+}
+
 // Without a band stacking register answer: where the receiver last was on the band in
 // this session and its mode there, else the band's start in the rig's mode
 static void band_go_kept(const struct rig_def *r, int b)
 {
-	if (G.band_hz[b] != 0)
-		band_go(b, G.band_hz[b], &G.band_mode[b]);
+	const int k = kept_band(r, b);
+
+	if (k >= 0)
+		band_go(k, G.band_hz[k], &G.band_mode[k]);
 	else
 		band_go(b, r->bands[b].start, NULL);
 }
@@ -752,6 +766,14 @@ static void on_band_chosen(int idx, void *ud)
 				G.ops.send_cmd(G.ops.ctx, "VFO Swap M/S") == 0)
 			return;
 		select_other_rx();
+		return;
+	}
+	// Where this session was on the band: back there in that mode (2026-12-08). The rig's
+	// band stacking register only for a band not visited yet: the IC-9700 / IC-7851 store
+	// a band in it only on their own band keys, not when a client sets a frequency on
+	// another band, so 2 m came back as an old 145.575 USB in place of 144.300 USB
+	if (kept_band(r, b) >= 0) {
+		band_go_kept(r, b);
 		return;
 	}
 	// The rig's band stacking register of the band (frequency and mode); band_wait_check
