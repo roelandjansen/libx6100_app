@@ -2150,10 +2150,18 @@ int ui_create(lv_display_t *disp, const struct ui_ops *ops, const struct ui_font
 	G.last_mode = -1;
 	state_load();	/* the steps kept (2026-11-22) */
 
-	G.f_small = lv_tiny_ttf_create_data(font->ttf, font->len, U(14));
-	G.f_med = lv_tiny_ttf_create_data(font->ttf, font->len, U(17));
-	G.f_large = lv_tiny_ttf_create_data(font->ttf, font->len, U(22));
-	G.f_freq = lv_tiny_ttf_create_data(font->ttf, font->len, U(64));
+	// A monospace font where the platform has one (2026-12-08, DroidSansMono on Android):
+	// every character as wide as the next, so values do not move as they change; else
+	// the proportional one
+	{
+		const void *ttf = font->mono != NULL ? font->mono : font->ttf;
+		const size_t len = font->mono != NULL ? font->mono_len : font->len;
+
+		G.f_small = lv_tiny_ttf_create_data(ttf, len, U(14));
+		G.f_med = lv_tiny_ttf_create_data(ttf, len, U(17));
+		G.f_large = lv_tiny_ttf_create_data(ttf, len, U(22));
+		G.f_freq = lv_tiny_ttf_create_data(ttf, len, U(64));
+	}
 	if (G.f_small == NULL || G.f_med == NULL || G.f_large == NULL || G.f_freq == NULL)
 		return -1;
 	ui_chooser_init(G.f_med, G.f_large, G.scale);

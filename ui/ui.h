@@ -105,6 +105,8 @@ struct ui_ops {
 struct ui_font_data {
 	const void *ttf;
 	size_t len;
+	const void *mono;	/* a monospace font (2026-12-08), used for all text; NULL: ttf */
+	size_t mono_len;
 };
 
 //

@@ -4,6 +4,7 @@
 // data into memory and writes it as a binary PPM.
 //
 //	ui-preview <font.ttf> <out.ppm> [width] [height] [mode|keypad|tx]
+//	(UI_PREVIEW_MONO=<mono.ttf>: the monospace font the app uses on Android)
 //
 
 #include <math.h>
@@ -299,7 +300,11 @@ int main(int argc, char **argv)
 	G.rig_ok = rigfile_load(&G.rig, "rigs/X6100.rig", err, sizeof(err)) == 0;
 	fake_state();
 
+	memset(&font, 0, sizeof(font));
 	font.ttf = read_file(argv[1], &font.len);
+	// A monospace font as the app on Android uses (UI_PREVIEW_MONO=path), else argv[1]
+	if (getenv("UI_PREVIEW_MONO") != NULL)
+		font.mono = read_file(getenv("UI_PREVIEW_MONO"), &font.mono_len);
 	if (font.ttf == NULL) {
 		fprintf(stderr, "cannot read font %s\n", argv[1]);
 		return EXIT_FAILURE;

@@ -35,6 +35,14 @@ static const char *const C_FONTS[] = {
 	NULL
 };
 
+// Monospace fonts tried in order (2026-12-08): every character as wide as the next, so
+// values do not move as they change; none: the proportional one above
+static const char *const C_MONO_FONTS[] = {
+	"/system/fonts/DroidSansMono.ttf",
+	"/system/fonts/CutiveMono.ttf",
+	NULL
+};
+
 static struct {
 
 	//
@@ -525,6 +533,10 @@ static void *render_thread(void *arg)
 		G.font.ttf = read_file(C_FONTS[i], &G.font.len);
 	if (G.font.ttf == NULL)
 		__android_log_print(ANDROID_LOG_ERROR, C_TAG, "no system font found");
+	for (i = 0; C_MONO_FONTS[i] != NULL && G.font.mono == NULL; i++)
+		G.font.mono = read_file(C_MONO_FONTS[i], &G.font.mono_len);
+	if (G.font.mono == NULL)
+		__android_log_print(ANDROID_LOG_INFO, C_TAG, "no monospace system font, the proportional one");
 
 	lv_init();
 	lv_tick_set_cb(tick_ms);
@@ -571,6 +583,8 @@ static void *render_thread(void *arg)
 	lv_deinit();
 	free((void *)(uintptr_t)G.font.ttf);
 	G.font.ttf = NULL;
+	free((void *)(uintptr_t)G.font.mono);
+	G.font.mono = NULL;
 	atomic_store(&G.looper, NULL);
 
 	pthread_mutex_lock(&G.lock);
