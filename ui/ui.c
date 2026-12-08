@@ -204,6 +204,9 @@ static int32_t U(float v)
 static bool other_freq(uint64_t *hz);	/* the other receiver / VFO (below) */
 static const struct radio_mode *other_mode(void);
 static int agc_rx(void);	/* the receiver the AGC row is about (below) */
+static const struct radio_value *fw_shown(void);	/* the filter width shown (below) */
+static const struct radio_value *rx_shown(const char *type, size_t off, const struct radio_value *rig_wide);
+#define SQL_SHOWN() rx_shown("Squelch", offsetof(struct radio_rx, squelch), &G.st.squelch)
 
 //
 // Formatting
@@ -588,7 +591,7 @@ static void on_filter_long(lv_event_t *e)
 	for (i = 0; i < G_FW_N; i++) {
 		snprintf(texts[i], sizeof(texts[i]), "%u Hz", (unsigned int)G_FW[i]);
 		names[i] = texts[i];
-		if (G.st.filter_width.valid && (int)G_FW[i] == G.st.filter_width.value)
+		if (fw_shown()->valid && (int)G_FW[i] == fw_shown()->value)
 			sel = (int)i;
 	}
 	snprintf(title, sizeof(title), "%s width (%s)", m->filter_name[0] != '\0' ? m->filter_name : "Filter", m->name);
@@ -608,7 +611,7 @@ static void on_sql_changed(int value, void *ud)
 static void on_sql(lv_event_t *e)
 {
 	(void)e;
-	ui_slider_open("Squelch", 0, 255, G.st.squelch.valid ? G.st.squelch.value : 0, on_sql_changed, NULL);
+	ui_slider_open("Squelch", 0, 255, SQL_SHOWN()->valid ? SQL_SHOWN()->value : 0, on_sql_changed, NULL);
 }
 
 
@@ -997,6 +1000,16 @@ static const struct radio_value *rx_shown(const char *type, size_t off, const st
 
 #define ATT_SHOWN() rx_shown("Attenuator Status", offsetof(struct radio_rx, attenuator), &G.st.attenuator)
 #define PRE_SHOWN() rx_shown("Preamp Status", offsetof(struct radio_rx, preamp), &G.st.preamp)
+
+// The filter width shown: the selected receiver's own where known, else the rig's last
+// answer. The rig-wide value is whichever receiver answered last: on a two-receiver rig the
+// AM passband swapped with SUB's narrow one (2026-12-08)
+static const struct radio_value *fw_shown(void)
+{
+	const struct radio_value *v = &G.st.rx[act_rx()].filter_width;
+
+	return v->valid ? v : &G.st.filter_width;
+}
 
 struct value_choice {
 	const char *cmd;
@@ -2364,10 +2377,10 @@ static void update_lines(void)
 	}
 
 	// Squelch: SQL and its level in %, amber while set (rigs with the command)
-	if (r != NULL && rigfile_cmd(r, "Squelch") != NULL && G.st.squelch.valid) {
-		snprintf(buf, sizeof(buf), G.st.squelch.value ? "SQL %d" : "SQL OFF", (G.st.squelch.value * 100 + 127) / 255);
+	if (r != NULL && rigfile_cmd(r, "Squelch") != NULL && SQL_SHOWN()->valid) {
+		snprintf(buf, sizeof(buf), SQL_SHOWN()->value ? "SQL %d" : "SQL OFF", (SQL_SHOWN()->value * 100 + 127) / 255);
 		set_text_fixed(G.l_sql, buf);
-		lv_obj_set_style_text_color(G.l_sql, lv_color_hex(G.st.squelch.value ? C_AMBER : C_DIM), 0);
+		lv_obj_set_style_text_color(G.l_sql, lv_color_hex(SQL_SHOWN()->value ? C_AMBER : C_DIM), 0);
 		lv_obj_remove_flag(G.l_sql, LV_OBJ_FLAG_HIDDEN);
 	} else {
 		lv_obj_add_flag(G.l_sql, LV_OBJ_FLAG_HIDDEN);
@@ -2684,7 +2697,7 @@ void ui_poll(void)
 		const struct radio_mode *m = &G.st.rx[act_rx()].mode[0];
 
 		ui_scope_set_passband(&G.scope, G.st.rx[act_rx()].freq_hz[0], m->name,
-				G.st.filter_width.valid ? G.st.filter_width.value : 0);
+				fw_shown()->valid ? fw_shown()->value : 0);
 		update_markers();
 	}
 
