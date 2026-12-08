@@ -474,7 +474,7 @@ static void on_filter(lv_event_t *e)
 	int next;
 
 	(void)e;
-	if (!m->valid || r == NULL || r->n_filters == 0)
+	if (!m->valid || r == NULL || r->n_filters == 0 || strcmp(m->name, "WFM") == 0)	/* WFM: one fixed filter */
 		return;
 	// Cycle FIL1 -> FIL2 -> FIL3 -> FIL1 as the X6100 FIL key
 	next = m->filter + 1;
@@ -2457,7 +2457,8 @@ static void update_lines(void)
 		set_text_fixed(G.l_mode, buf);
 	}
 	if (m->valid) {
-		snprintf(buf, sizeof(buf), "%s", m->filter_name[0] != '\0' ? m->filter_name : "FIL");
+		snprintf(buf, sizeof(buf), "%s", strcmp(m->name, "WFM") == 0 ? "WIDE" :
+			(m->filter_name[0] != '\0' ? m->filter_name : "FIL"));	/* WFM: one fixed filter */
 		set_text_fixed(G.l_filter, buf);
 	}
 	mode_step_follow();

@@ -298,7 +298,9 @@ void ui_scope_destroy(struct ui_scope *sc)
 
 void ui_scope_set_passband(struct ui_scope *sc, uint64_t vfo_hz, const char *mode, int width_hz)
 {
-	uint64_t w = width_hz > 0 ? (uint64_t)width_hz : 0;
+	// WFM: a broadcast channel, 200 kHz wide, whatever filter width the rig answers (its FM
+	// filter: 15 kHz); the rig has no filter to choose there
+	uint64_t w = strcmp(mode, "WFM") == 0 ? 200000u : (width_hz > 0 ? (uint64_t)width_hz : 0);
 
 	if (w == 0) {
 		if (strstr(mode, "CW") != NULL)
