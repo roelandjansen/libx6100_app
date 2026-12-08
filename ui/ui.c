@@ -248,6 +248,19 @@ static void fmt_step(char *buf, size_t size, uint32_t hz)
 	}
 }
 
+// The step in the mode row (2026-12-08): the value and its unit, "1 Hz", "100 Hz",
+// "12.5 kHz", right-aligned so the unit stays put as the value changes
+static void fmt_step_row(char *buf, size_t size, uint32_t hz)
+{
+	char k[24];
+
+	fmt_step(k, sizeof(k), hz);	/* "STEP 12.5k" / "STEP 100" */
+	if (hz >= 1000u)
+		snprintf(buf, size, "%.*s kHz", (int)(strlen(k + 5) - 1), k + 5);
+	else
+		snprintf(buf, size, "%s Hz", k + 5);
+}
+
 static void fmt_span(char *buf, size_t size, int mode, int half_span)
 {
 	const char *m = mode == 0 ? "CENTER" : (mode == 1 ? "FIXED" : "SCROLL");
@@ -1982,20 +1995,21 @@ static void build_freq(lv_obj_t *scr)
 	lv_obj_add_event_cb(G.l_band, on_band, LV_EVENT_SHORT_CLICKED, NULL);
 	lv_obj_add_event_cb(G.l_band, on_band_long, LV_EVENT_LONG_PRESSED, NULL);
 	// Fixed widths, the widest text each shows (2026-12-08: USB / FIL1 / STEP 1 / 2m moved
-	// as their texts changed, as the AGC row did); a longer one still widens its own
+	// as their texts changed, as the AGC row did); a longer one still widens its own. Step
+	// and band right-aligned: the unit ("Hz", "kHz") and the band's "m" stay put as the
+	// value changes (2m / 70cm / 23cm, 1 Hz / 100 Hz / 12.5 kHz)
 	{
 		static const char *const mode[] = { "USB-D", "LSB-D", "RTTY-R", "PSK-R", "CW-R", "AM-D", "FM-D", "WFM" };
 		static const char *const fil[] = { "FIL1", "FIL2", "FIL3" };
-		static const char *const step[] = { "STEP 1", "STEP 100", "STEP 5k", "STEP 6.25k", "STEP 12.5k", "STEP 100k" };
-		static const char *const band[] = { "2200m", "630m", "160m", "70cm", "23cm", "BAND" };
+		static const char *const step[] = { "100 Hz", "8.333 kHz", "12.5 kHz", "6.25 kHz", "100 kHz" };
+		static const char *const band[] = { "2200m", "630m", "160m", "70cm", "23cm", "GEN" };
 
 		fix_width(G.l_mode, G.f_large, mode, sizeof(mode) / sizeof(mode[0]));
 		fix_width(G.l_filter, G.f_large, fil, sizeof(fil) / sizeof(fil[0]));
 		fix_width(G.l_step, G.f_large, step, sizeof(step) / sizeof(step[0]));
-		// Left: "STEP" stays put, the value grows to the right (centred it slid as the value
-		// changed, STEP 1 / STEP 100 / STEP 5k)
-		lv_obj_set_style_text_align(G.l_step, LV_TEXT_ALIGN_LEFT, 0);
+		lv_obj_set_style_text_align(G.l_step, LV_TEXT_ALIGN_RIGHT, 0);
 		fix_width(G.l_band, G.f_large, band, sizeof(band) / sizeof(band[0]));
+		lv_obj_set_style_text_align(G.l_band, LV_TEXT_ALIGN_RIGHT, 0);
 	}
 
 	r = row(scr, U(28));
@@ -2410,7 +2424,7 @@ static void update_lines(void)
 		set_text_fixed(G.l_filter, buf);
 	}
 	mode_step_follow();
-	fmt_step(buf, sizeof(buf), G.ops.get_step(G.ops.ctx));
+	fmt_step_row(buf, sizeof(buf), G.ops.get_step(G.ops.ctx));
 	set_text_fixed(G.l_step, buf);
 
 	// The band: its name (BAND outside the rig file's bands), its last frequency kept
@@ -2425,7 +2439,7 @@ static void update_lines(void)
 		if (bs >= 0)
 			set_text_fixed(G.l_band, r->bands[bs].name);
 		else
-			set_text_fixed(G.l_band, "BAND");
+			set_text_fixed(G.l_band, "GEN");	/* outside the rig file's bands */
 	}
 
 	// AGC, attenuator, preamp, split: hidden when the rig has none
