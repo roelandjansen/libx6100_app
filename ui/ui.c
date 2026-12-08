@@ -182,6 +182,12 @@ static struct {
 	 * frequency outside the rig file's band (70 cm at 440+), << / >> then went there again */
 	int went_band;
 	uint64_t went_hz;
+	/* The register list of a band waiting for its three answers (core addition 57) */
+	bool rl_active;
+	int rl_band;
+	int rl_bsr;
+	uint32_t rl_from;	/* lv_tick_get() of the reads */
+	struct radio_band_stack rl[3];	/* as shown in the list */
 	lv_obj_t *l_left;	/* the arrows beside the frequency */
 	lv_obj_t *l_right;
 	lv_obj_t *l_band;	/* the band button in the mode row */
@@ -746,6 +752,108 @@ static void band_wait_check(void)
 		G.bw_active = false;
 		band_go_kept(r, G.bw_band);
 	}
+}
+
+//
+// The band's registers (2026-12-08, core addition 57): a long press on the band name
+// reads the three band stacking registers of the band the receiver is on and lists them
+// as the rig's BAND STACKING REGISTER screen does; a pick goes there, frequency and mode
+// (the rig keeps duplex and tone per band)
+//
+
+static void on_reg_chosen_line(int line, void *ud)
+{
+	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
+	const int *map = ud;
+	const int idx = line >= 0 && line < 3 && map != NULL ? map[line] : -1;
+	const struct radio_band_stack *b;
+
+	if (r == NULL || idx < 0 || idx > 2)
+		return;
+	b = &G.rl[idx];
+	if (!b->valid)
+		return;
+	{
+		const struct radio_mode m = { .valid = b->mode_num >= 0, .num = b->mode_num, .data = b->data,
+			.filter = b->filter };
+
+		band_go(G.rl_band, b->freq_hz, &m);
+	}
+}
+
+static const char *mode_name_of(const struct rig_def *r, int num)
+{
+	for (size_t i = 0; i < r->n_modes; i++)
+		if (r->modes[i].num == num)
+			return r->modes[i].name;
+	return "?";
+}
+
+// The three answers in (or 1.5 s gone): the list, the registers that answered
+static void regs_wait_check(void)
+{
+	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
+	static char texts[3][40];
+	const char *names[3];
+	int map[3];
+	size_t n = 0;
+	int have = 0;
+
+	if (!G.rl_active)
+		return;
+	if (r == NULL || G.ops.get_band_stack_regs == NULL) {
+		G.rl_active = false;
+		return;
+	}
+	(void)G.ops.get_band_stack_regs(G.ops.ctx, G.rl);
+	for (int i = 0; i < 3; i++)
+		if (G.rl[i].bsr == G.rl_bsr && G.rl[i].reg == i + 1)
+			have++;
+	if (have < 3 && lv_tick_get() - G.rl_from < 1500u)
+		return;
+	G.rl_active = false;
+	for (int i = 0; i < 3; i++) {
+		const struct radio_band_stack *b = &G.rl[i];
+		char f[32];
+
+		if (b->bsr != G.rl_bsr || b->reg != i + 1 || !b->valid)
+			continue;
+		fmt_freq(f, sizeof(f), b->freq_hz);
+		snprintf(texts[n], sizeof(texts[n]), "%d  %s  %s%s", i + 1, f, mode_name_of(r, b->mode_num),
+			b->data != 0 ? "-D" : "");
+		names[n] = texts[n];
+		map[n] = i;
+		n++;
+	}
+	if (n == 0)
+		return;
+	// The list's lines map to registers (one that did not answer is left out)
+	{
+		static int G_MAP[3];
+
+		memcpy(G_MAP, map, sizeof(G_MAP));
+		ui_chooser_open(r->bands[G.rl_band].name, names, n, -1, on_reg_chosen_line, G_MAP);
+	}
+}
+
+static void on_band_long(lv_event_t *e)
+{
+	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
+	const struct radio_rx *rx = &G.st.rx[act_rx()];
+	int b;
+
+	(void)e;
+	if (r == NULL || G.ops.read_band_stack_reg == NULL || !rx->freq_valid[0])
+		return;
+	b = band_of(rx->freq_hz[0]);
+	if (b < 0 || r->bands[b].bsr <= 0)
+		return;
+	for (int reg = 1; reg <= 3; reg++)
+		G.ops.read_band_stack_reg(G.ops.ctx, r->bands[b].bsr, reg);
+	G.rl_active = true;
+	G.rl_band = b;
+	G.rl_bsr = r->bands[b].bsr;
+	G.rl_from = lv_tick_get();
 }
 
 // The other receiver's band (addition 45, 47): the IC-9700 transmits on MAIN, so the
@@ -1867,7 +1975,12 @@ static void build_freq(lv_obj_t *scr)
 	lv_obj_add_event_cb(G.l_filter, on_filter, LV_EVENT_SHORT_CLICKED, NULL);
 	lv_obj_add_event_cb(G.l_filter, on_filter_long, LV_EVENT_LONG_PRESSED, NULL);
 	G.l_step = tap_label(r, G.f_large, C_ACCENT, "STEP", on_step);
-	G.l_band = tap_label(r, G.f_large, C_ACCENT, "BAND", on_band);
+	// BAND: a tap the band list, a long press the band's registers (short click: no list after it)
+	G.l_band = label(r, G.f_large, C_ACCENT, "BAND");
+	lv_obj_add_flag(G.l_band, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_set_ext_click_area(G.l_band, U(8));
+	lv_obj_add_event_cb(G.l_band, on_band, LV_EVENT_SHORT_CLICKED, NULL);
+	lv_obj_add_event_cb(G.l_band, on_band_long, LV_EVENT_LONG_PRESSED, NULL);
 
 	r = row(scr, U(28));
 	G.l_agc = tap_label(r, G.f_med, C_TEXT, "", on_agc);
@@ -2726,6 +2839,7 @@ void ui_poll(void)
 	atu_poll();
 	rxsel_poll();
 	band_wait_check();
+	regs_wait_check();
 	update_lines();
 	update_meter();
 	update_overlay();

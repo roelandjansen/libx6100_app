@@ -91,6 +91,10 @@ struct ui_ops {
 	//
 	int (*read_band_stack)(void *ctx, int bsr);
 	bool (*get_band_stack)(void *ctx, struct radio_band_stack *out, uint32_t *seq);
+	// The registers 1-3 of a band (core addition 57): read one, all three as last read (any
+	// band: compare out[].bsr) and their count. NULL: not offered
+	int (*read_band_stack_reg)(void *ctx, int bsr, int reg);
+	uint32_t (*get_band_stack_regs)(void *ctx, struct radio_band_stack out[3]);
 };
 
 //

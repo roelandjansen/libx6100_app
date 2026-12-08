@@ -225,6 +225,16 @@ static bool op_get_band_stack(void *ctx, struct radio_band_stack *out, uint32_t 
 	return session_get_band_stack(ctx, out);
 }
 
+static int op_read_band_stack_reg(void *ctx, int bsr, int reg)
+{
+	return session_read_band_stack_reg(ctx, bsr, reg);
+}
+
+static uint32_t op_get_band_stack_regs(void *ctx, struct radio_band_stack out[3])
+{
+	return session_get_band_stack_regs(ctx, out);
+}
+
 void ui_ops_from_session(struct ui_ops *ops, struct session *s)
 {
 	ops->ctx = s;
@@ -256,4 +266,6 @@ void ui_ops_from_session(struct ui_ops *ops, struct session *s)
 	ops->atu_tune = op_atu_tune;
 	ops->read_band_stack = op_read_band_stack;
 	ops->get_band_stack = op_get_band_stack;
+	ops->read_band_stack_reg = op_read_band_stack_reg;
+	ops->get_band_stack_regs = op_get_band_stack_regs;
 }
