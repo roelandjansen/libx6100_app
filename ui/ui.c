@@ -1992,6 +1992,9 @@ static void build_freq(lv_obj_t *scr)
 		fix_width(G.l_mode, G.f_large, mode, sizeof(mode) / sizeof(mode[0]));
 		fix_width(G.l_filter, G.f_large, fil, sizeof(fil) / sizeof(fil[0]));
 		fix_width(G.l_step, G.f_large, step, sizeof(step) / sizeof(step[0]));
+		// Left: "STEP" stays put, the value grows to the right (centred it slid as the value
+		// changed, STEP 1 / STEP 100 / STEP 5k)
+		lv_obj_set_style_text_align(G.l_step, LV_TEXT_ALIGN_LEFT, 0);
 		fix_width(G.l_band, G.f_large, band, sizeof(band) / sizeof(band[0]));
 	}
 
