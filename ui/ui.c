@@ -2161,7 +2161,9 @@ int ui_create(lv_display_t *disp, const struct ui_ops *ops, const struct ui_font
 		G.f_small = lv_tiny_ttf_create_data(ttf, len, U(14));
 		G.f_med = lv_tiny_ttf_create_data(ttf, len, U(17));
 		G.f_large = lv_tiny_ttf_create_data(ttf, len, U(22));
-		G.f_freq = lv_tiny_ttf_create_data(ttf, len, U(64));
+		// The frequency in the proportional font (2026-12-08): its digits are of one width
+		// already, and in the monospace one it ran too wide
+		G.f_freq = lv_tiny_ttf_create_data(font->ttf, font->len, U(64));
 	}
 	if (G.f_small == NULL || G.f_med == NULL || G.f_large == NULL || G.f_freq == NULL)
 		return -1;
