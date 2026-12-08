@@ -334,6 +334,8 @@ uint32_t session_fixed_edge_seq(struct session *s);
 int session_read_band_stack(struct session *s, int bsr);
 bool session_get_band_stack(struct session *s, struct radio_band_stack *out);
 uint32_t session_band_stack_seq(struct session *s);
+int session_read_band_stack_reg(struct session *s, int bsr, int reg);	/* addition 57: register 1-3 */
+uint32_t session_get_band_stack_regs(struct session *s, struct radio_band_stack out[3]);
 void tx_set_ptt_timeout(struct session *s, int enabled, int seconds);
 
 //

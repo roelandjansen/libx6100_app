@@ -2410,6 +2410,43 @@ static void test_width_follows_mode(void)
 	CHECK(sent(C_GET_FW, sizeof(C_GET_FW)));
 }
 
+//
+// Addition 57: band stacking registers 1-3 read one by one (all three go out), each
+// answer kept apart; register 2 / 3 never taken for the band key's register 1
+//
+
+static void test_band_stack_regs(void)
+{
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_GET_R1[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x1a, 0x01, 0x01, 0x01, 0xfd };
+	static const uint8_t C_GET_R2[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x1a, 0x01, 0x01, 0x02, 0xfd };
+	static const uint8_t C_GET_R3[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x1a, 0x01, 0x01, 0x03, 0xfd };
+	static const uint8_t C_R2[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x1a, 0x01, 0x01, 0x02,
+		0x00, 0x30, 0x90, 0x45, 0x01, 0x05, 0x01, 0x00, 0xfd };	/* 145.903 FM */
+	int64_t t = 0;
+	int ticks;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_9700, sizeof(C_ID_9700));
+	CHECK(G_RIG.have_caps);
+	tick_n(600, &t);
+
+	G.n = 0;
+	for (int reg = 1; reg <= 3; reg++)
+		CHECK(rig_read_band_stack_reg(&G_RIG, 1, reg) == 0);
+	CHECK(rig_read_band_stack_reg(&G_RIG, 1, 4) == RIG_ERR_RANGE);
+	for (ticks = 0; ticks < 3000 && !sent(C_GET_R3, sizeof(C_GET_R3)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET_R1, sizeof(C_GET_R1)) && sent(C_GET_R2, sizeof(C_GET_R2)) && sent(C_GET_R3, sizeof(C_GET_R3)));
+
+	feed(C_R2, sizeof(C_R2));
+	CHECK(G_RIG.bstack_reg[1].valid && G_RIG.bstack_reg[1].bsr == 1 && G_RIG.bstack_reg[1].reg == 2);
+	CHECK(G_RIG.bstack_reg[1].freq_hz == 145903000u && G_RIG.bstack_reg[1].mode_reg == 5);
+	CHECK(!G_RIG.bstack.valid);
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -2452,6 +2489,7 @@ int main(void)
 	test_memory_groups();
 	test_offset_set();
 	test_width_follows_mode();
+	test_band_stack_regs();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_rig: %d failure(s)\n", G_FAILS);

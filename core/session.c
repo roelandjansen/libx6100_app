@@ -129,6 +129,8 @@ struct session {
 	uint32_t edge_seq;
 	struct radio_band_stack bstack;	/* addition 39 */
 	uint32_t bstack_seq;
+	struct radio_band_stack bstack_reg[3];	/* addition 57 */
+	uint32_t bstack_reg_seq;
 
 	//
 	// Control queue (under lock) and client-side settings
@@ -476,6 +478,10 @@ static void rig_changed(void *ctx, uint32_t groups)
 	if (s->rig.mem_seq != s->mem_seq) {
 		memcpy(s->mem, s->rig.mem, sizeof(s->mem));
 		s->mem_seq = s->rig.mem_seq;
+	}
+	if (s->rig.bstack_reg_seq != s->bstack_reg_seq) {	/* addition 57 */
+		memcpy(s->bstack_reg, s->rig.bstack_reg, sizeof(s->bstack_reg));
+		s->bstack_reg_seq = s->rig.bstack_reg_seq;
 	}
 	if (s->rig.bstack_seq != s->bstack_seq) {
 		s->bstack = s->rig.bstack;
@@ -1120,7 +1126,7 @@ static void flush_ctl(struct session *s)
 					rig_read_fixed_edge(&s->rig, c->a, c->b);
 				break;
 			case SESSION_CTL_BSTACK:
-				rc = rig_read_band_stack(&s->rig, c->a);
+				rc = c->b >= 1 ? rig_read_band_stack_reg(&s->rig, c->a, c->b) : rig_read_band_stack(&s->rig, c->a);
 				break;
 			case SESSION_CTL_VALUE:
 				rc = rig_set_value(&s->rig, c->name, c->vfo, c->a);
@@ -2090,6 +2096,35 @@ uint32_t session_band_stack_seq(struct session *s)
 
 	pthread_mutex_lock(&s->lock);
 	seq = s->bstack_seq;
+	pthread_mutex_unlock(&s->lock);
+	return seq;
+}
+
+//
+// Addition 57: the band stacking registers 1-3 of a band, read one by one; the answers as
+// last read (any band: compare out[].bsr), and a count that changes with each
+//
+
+int session_read_band_stack_reg(struct session *s, int bsr, int reg)
+{
+	struct ctl_cmd c;
+
+	if (reg < 1 || reg > 3)
+		return -1;
+	memset(&c, 0, sizeof(c));
+	c.op = SESSION_CTL_BSTACK;
+	c.a = bsr;
+	c.b = reg;
+	return ctl_push(s, &c);
+}
+
+uint32_t session_get_band_stack_regs(struct session *s, struct radio_band_stack out[3])
+{
+	uint32_t seq;
+
+	pthread_mutex_lock(&s->lock);
+	memcpy(out, s->bstack_reg, sizeof(s->bstack_reg));
+	seq = s->bstack_reg_seq;
 	pthread_mutex_unlock(&s->lock);
 	return seq;
 }

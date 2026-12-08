@@ -1602,7 +1602,8 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 		// Addition 39: 1A 01 band register freq(5) mode filter, then (most rigs) the data
 		// mode in the high nibble of the next byte with the tone type in the low one, and
 		// the tone settings after it (not used)
-		struct radio_band_stack *b = &r->bstack;
+		struct radio_band_stack one;
+		struct radio_band_stack *b = &one;
 
 		if (dl < 9)
 			return 0;
@@ -1641,7 +1642,16 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 			}
 		}
 		b->valid = b->freq_hz != 0;
-		r->bstack_seq++;
+		// Addition 57 (2026-12-08): each register (1-3) kept apart for the register list; the
+		// band key's answer (bstack) is register 1 only, so a list read never stands in for it
+		if (b->reg >= 1 && b->reg <= 3) {
+			r->bstack_reg[b->reg - 1] = *b;
+			r->bstack_reg_seq++;
+		}
+		if (b->reg == 1) {
+			r->bstack = *b;
+			r->bstack_seq++;
+		}
 		return RADIO_CHG_FLAGS;
 	}
 
@@ -2947,6 +2957,30 @@ int rig_read_band_stack(struct rig *r, int bsr)
 	it.val[1] = 0x01;
 	it.vlen = 2;
 	rig_queue_add(r, RIG_PRIO_IMMEDIATE, &it, true);
+	return 0;
+}
+
+// Addition 57: one register (1-3) of a band, for the register list; not unique, so the
+// three reads of a list all go out (the band key's read above stays unique)
+int rig_read_band_stack_reg(struct rig *r, int bsr, int reg)
+{
+	const int cmd = rig_cmd_index(r, "Band Stacking Reg");
+	struct rig_item it;
+
+	if (!r->have_caps)
+		return RIG_ERR_NO_CAPS;
+	if (cmd < 0 || !r->def.cmds[cmd].get)
+		return RIG_ERR_UNSUPPORTED;
+	if (bsr < 1 || bsr > 99 || reg < 1 || reg > 3)
+		return RIG_ERR_RANGE;
+
+	memset(&it, 0, sizeof(it));
+	it.cmd = cmd;
+	it.arg = true;
+	it.val[0] = bcd_encode_char(bsr);
+	it.val[1] = bcd_encode_char(reg);
+	it.vlen = 2;
+	rig_queue_add(r, RIG_PRIO_IMMEDIATE, &it, false);
 	return 0;
 }
 
