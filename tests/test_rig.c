@@ -2371,6 +2371,45 @@ static void test_offset_set(void)
 	CHECK(rig_set_value(&G_RIG, "Send Freq Offset", 0, -1) == RIG_ERR_RANGE);
 }
 
+//
+// Addition 56: the filter width read again when the first mode is known and when the
+// filter changes (the width's Hz depend on the mode: AM in 200 Hz steps)
+//
+
+static void test_width_follows_mode(void)
+{
+	static const uint8_t C_ID_705[] = { 0xfe, 0xfe, 0xe1, 0xa4, 0x19, 0x00, 0xa4, 0xfd };
+	static const uint8_t C_AM_FIL2[] = { 0xfe, 0xfe, 0xe1, 0xa4, 0x04, 0x02, 0x02, 0xfd };
+	static const uint8_t C_AM_FIL1[] = { 0xfe, 0xfe, 0xe1, 0xa4, 0x04, 0x02, 0x01, 0xfd };
+	static const uint8_t C_GET_FW[] = { 0xfe, 0xfe, 0xa4, 0xe1, 0x1a, 0x03, 0xfd };
+	int64_t t = 0;
+	int ticks;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_705, sizeof(C_ID_705));
+	CHECK(G_RIG.have_caps);
+	tick_n(600, &t);	/* the start-up reads out of the way */
+
+	// The first mode answer: the width asked at once
+	G.n = 0;
+	feed(C_AM_FIL2, sizeof(C_AM_FIL2));
+	for (ticks = 0; ticks < 8 && !sent(C_GET_FW, sizeof(C_GET_FW)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET_FW, sizeof(C_GET_FW)));
+
+	// The same mode and filter: not again; another filter: again
+	G.n = 0;
+	feed(C_AM_FIL2, sizeof(C_AM_FIL2));
+	tick_n(4, &t);
+	CHECK(!sent(C_GET_FW, sizeof(C_GET_FW)));
+	feed(C_AM_FIL1, sizeof(C_AM_FIL1));
+	for (ticks = 0; ticks < 8 && !sent(C_GET_FW, sizeof(C_GET_FW)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET_FW, sizeof(C_GET_FW)));
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -2412,6 +2451,7 @@ int main(void)
 	test_swr_high();
 	test_memory_groups();
 	test_offset_set();
+	test_width_follows_mode();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_rig: %d failure(s)\n", G_FAILS);

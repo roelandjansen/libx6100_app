@@ -1330,11 +1330,16 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 		{
 			const bool was_valid = m->valid;
 			const int was_reg = m->reg;
+			const int was_filter = m->filter;
 
 			set_mode(r, m, reg, data, filter);
 
-			// Addition 42: a new mode brings that mode's AGC and filter on the rig
-			if (was_valid && was_reg != reg && vfo == 0 && r->xchg_step == 0)
+			// Addition 42: a new mode brings that mode's AGC and filter on the rig.
+			// Addition 56 (2026-12-08): also the first mode known, and another filter
+			// (FIL1-3 each have their width). The width (1A 03) is an index read in Hz by
+			// the mode (AM in 200 Hz steps): one read before the mode was known gave an AM
+			// FIL2 of 6 kHz as 2.5 kHz, the app's passband narrow until the next poll
+			if ((!was_valid || was_reg != reg || was_filter != filter) && vfo == 0 && r->xchg_step == 0)
 				read_mode_values(r, receiver);
 		}
 		return RADIO_CHG_MODE;
