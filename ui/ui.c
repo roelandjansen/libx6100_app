@@ -1449,7 +1449,8 @@ static const char *agc_name(int v)
 {
 	static char buf[16];
 
-	snprintf(buf, sizeof(buf), "AGC %s", v >= 0 && v <= 3 ? agc_names()[v] : "?");
+	// The value padded to four (2026-12-08): AGC stays put, SLOW / FAST / MID / OFF end in one place
+	snprintf(buf, sizeof(buf), "AGC %4s", v >= 0 && v <= 3 ? agc_names()[v] : "?");
 	return buf;
 }
 
@@ -2041,7 +2042,7 @@ static void build_freq(lv_obj_t *scr)
 	lv_obj_add_flag(G.l_sql, LV_OBJ_FLAG_HIDDEN);
 	// Fixed widths, the widest text each shows (2026-11-22: AGC FAST / MID / SLOW moved the row)
 	{
-		static const char *const agc[] = { "AGC FAST", "AGC MID", "AGC SLOW", "AGC AUTO", "AGC OFF" };
+		static const char *const agc[] = { "AGC FAST", "AGC  MID", "AGC SLOW", "AGC AUTO", "AGC  OFF" };
 		static const char *const att[] = { "ATT OFF", "ATT -20 dB", "ATT N/A" };
 		static const char *const pre[] = { "PRE OFF", "PRE 2" };
 		static const char *const sql[] = { "SQL OFF", "SQL 100" };
