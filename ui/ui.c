@@ -2005,7 +2005,7 @@ static void build_freq(lv_obj_t *scr)
 		static const char *const band[] = { "2200m", "630m", "160m", "70cm", "23cm", "GEN" };
 
 		fix_width(G.l_mode, G.f_large, mode, sizeof(mode) / sizeof(mode[0]));
-		lv_obj_set_style_text_align(G.l_mode, LV_TEXT_ALIGN_LEFT, 0);	/* USB / FM / RTTY-R start in one place */
+		lv_obj_set_style_text_align(G.l_mode, LV_TEXT_ALIGN_RIGHT, 0);	/* USB / FM / RTTY-R end in one place */
 		fix_width(G.l_filter, G.f_large, fil, sizeof(fil) / sizeof(fil[0]));
 		fix_width(G.l_step, G.f_large, step, sizeof(step) / sizeof(step[0]));
 		lv_obj_set_style_text_align(G.l_step, LV_TEXT_ALIGN_RIGHT, 0);
