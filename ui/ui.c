@@ -2042,7 +2042,7 @@ static void build_freq(lv_obj_t *scr)
 	// Fixed widths, the widest text each shows (2026-11-22: AGC FAST / MID / SLOW moved the row)
 	{
 		static const char *const agc[] = { "AGC FAST", "AGC MID", "AGC SLOW", "AGC AUTO", "AGC OFF" };
-		static const char *const att[] = { "ATT OFF", "ATT -20 dB" };
+		static const char *const att[] = { "ATT OFF", "ATT -20 dB", "ATT N/A" };
 		static const char *const pre[] = { "PRE OFF", "PRE 2" };
 		static const char *const sql[] = { "SQL OFF", "SQL 100" };
 
@@ -2050,6 +2050,16 @@ static void build_freq(lv_obj_t *scr)
 		fix_width(G.l_att, G.f_med, att, sizeof(att) / sizeof(att[0]));
 		fix_width(G.l_pre, G.f_med, pre, sizeof(pre) / sizeof(pre[0]));
 		fix_width(G.l_sql, G.f_med, sql, sizeof(sql) / sizeof(sql[0]));
+		// TONE in FM in AGC's place, and every tag right-aligned (2026-12-08: PRE OFF / PRE 1
+		// moved inside its width): the end of each stays put
+		{
+			static const char *const tone[] = { "TONE OFF", "TONE 254.1", "TSQL 254.1", "DTCS(T)", "T/TSQL" };
+			lv_obj_t *const tags[] = { G.l_agc, G.l_tone, G.l_att, G.l_pre, G.l_sql };
+
+			fix_width(G.l_tone, G.f_med, tone, sizeof(tone) / sizeof(tone[0]));
+			for (size_t k = 0; k < sizeof(tags) / sizeof(tags[0]); k++)
+				lv_obj_set_style_text_align(tags[k], LV_TEXT_ALIGN_RIGHT, 0);
+		}
 	}
 	// SPLIT / DUP: a tap switches (split off, or DUP- / DUP+ / off where the rig has duplex),
 	// a long press the split TX frequency or the duplex offset on the keypad (2026-12-06)
@@ -2058,6 +2068,12 @@ static void build_freq(lv_obj_t *scr)
 	lv_obj_set_ext_click_area(G.l_split, U(8));
 	lv_obj_add_event_cb(G.l_split, on_split, LV_EVENT_SHORT_CLICKED, NULL);
 	lv_obj_add_event_cb(G.l_split, on_split_long, LV_EVENT_LONG_PRESSED, NULL);
+	{
+		static const char *const split[] = { "SPLIT", "DUP+", "DUP-" };
+
+		fix_width(G.l_split, G.f_med, split, sizeof(split) / sizeof(split[0]));
+		lv_obj_set_style_text_align(G.l_split, LV_TEXT_ALIGN_RIGHT, 0);
+	}
 	lv_obj_add_flag(G.l_split, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -2481,7 +2497,7 @@ static void update_lines(void)
 				snprintf(t, sizeof(t), "%s %d.%d", f == 2 ? "TSQL" : "TONE", hz->value / 10, hz->value % 10);
 			else
 				snprintf(t, sizeof(t), "%s", f == 2 ? "TSQL" : "TONE");
-			set_text_if(G.l_tone, f == 0 ? "TONE OFF" : t);
+			set_text_fixed(G.l_tone, f == 0 ? "TONE OFF" : t);
 			lv_obj_set_style_text_color(G.l_tone, lv_color_hex(f != 0 ? C_AMBER : C_DIM), 0);
 			lv_obj_remove_flag(G.l_tone, LV_OBJ_FLAG_HIDDEN);
 			lv_obj_add_flag(G.l_agc, LV_OBJ_FLAG_HIDDEN);
