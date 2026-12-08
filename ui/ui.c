@@ -1169,22 +1169,58 @@ static const int C_CTCSS[] = {
 #define TONE_F_SHOWN() rx_shown("Tone Frequency", offsetof(struct radio_rx, tone_freq), &G.st.tone_freq)
 #define TSQL_F_SHOWN() rx_shown("TSQL Frequency", offsetof(struct radio_rx, tsql_freq), &G.st.tsql_freq)
 
-// 0 off, 1 TONE, 2 TSQL
+// The rig's one tone squelch function (Tone Squelch Type, 16 5D: IC-9700, IC-705): 00 OFF,
+// 01 TONE, 02 TSQL, 03 DTCS, 06-09 the split ones. Set with the two switches (16 42 /
+// 16 43) the rig was left in TONE (T) / TSQL (R): the tone sent, but also squelched until
+// one came back, and a repeater that wants 77 Hz in and sends none stayed silent
+// (2026-12-08). Rigs without it: the two switches
+#define TTYPE_SHOWN() rx_shown("Tone Squelch Type", offsetof(struct radio_rx, tone_type), &G.st.tone_type)
+
+static bool has_tone_type(void)
+{
+	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
+
+	return r != NULL && rigfile_cmd(r, "Tone Squelch Type") != NULL;
+}
+
+// 0 off, 1 TONE, 2 TSQL; 3 something else of the rig's function (DTCS, TONE (T) / TSQL
+// (R), ...), named by tone_other()
 static int tone_func(void)
 {
 	const struct radio_value *tsql = TSQL_SHOWN();
 	const struct radio_value *tone = TONE_SHOWN();
 
+	if (has_tone_type()) {
+		const struct radio_value *t = TTYPE_SHOWN();
+
+		if (!t->valid || t->value == 0)
+			return 0;
+		return t->value == 1 || t->value == 2 ? t->value : 3;
+	}
 	if (tsql->valid && tsql->value != 0)
 		return 2;
 	return tone->valid && tone->value != 0 ? 1 : 0;
 }
 
+static const char *tone_other(void)
+{
+	static const char *const C_NAMES[] = { "OFF", "TONE", "TSQL", "DTCS", "", "", "DTCS(T)", "T/DTCS",
+		"D/TSQL", "T/TSQL" };
+	const struct radio_value *t = TTYPE_SHOWN();
+
+	return t->valid && t->value >= 0 && t->value <= 9 && C_NAMES[t->value][0] != '\0' ? C_NAMES[t->value] : "TONE?";
+}
+
+// OFF -> TONE -> TSQL -> OFF; anything else of the rig's function -> OFF
 static void on_tone(lv_event_t *e)
 {
 	const int f = tone_func();
 
 	(void)e;
+	if (has_tone_type()) {
+		G.ops.set_value(G.ops.ctx, "Tone Squelch Type", f == 0 ? 1 : f == 1 ? 2 : 0);
+		return;
+	}
 	if (f == 0) {
 		G.ops.set_value(G.ops.ctx, "Repeater Tone", 1);
 	} else if (f == 1) {
@@ -2240,7 +2276,9 @@ static void update_lines(void)
 			const struct radio_value *hz = f == 2 ? TSQL_F_SHOWN() : TONE_F_SHOWN();
 			char t[32];
 
-			if (hz->valid)
+			if (f == 3)
+				snprintf(t, sizeof(t), "%s", tone_other());	/* DTCS, T/TSQL, ...: a tap goes OFF */
+			else if (hz->valid)
 				snprintf(t, sizeof(t), "%s %d.%d", f == 2 ? "TSQL" : "TONE", hz->value / 10, hz->value % 10);
 			else
 				snprintf(t, sizeof(t), "%s", f == 2 ? "TSQL" : "TONE");
