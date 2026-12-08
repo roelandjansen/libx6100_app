@@ -1194,12 +1194,22 @@ static void choose_named(const char *title, const char *cmd, const struct rig_na
 	ui_chooser_open(title, names, i, sel, on_value_chosen, NULL);
 }
 
+
+// No attenuator on this band (the rig file's AttenuatorMaxHz, 2026-12-08): the IC-705 has
+// none above 4 m; its picker offered -20 dB there, which the rig did not take
+static bool att_na(void)
+{
+	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
+	const struct radio_rx *rx = &G.st.rx[act_rx()];
+
+	return r != NULL && r->att_max_hz > 0 && rx->freq_valid[0] && rx->freq_hz[0] > r->att_max_hz;
+}
 static void on_att(lv_event_t *e)
 {
 	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
 
 	(void)e;
-	if (r != NULL && r->n_attenuators > 0)
+	if (r != NULL && r->n_attenuators > 0 && !att_na())
 		choose_named("Attenuator", "Attenuator Status", r->attenuators, r->n_attenuators, ATT_SHOWN());
 }
 
@@ -2490,7 +2500,11 @@ static void update_lines(void)
 	const struct radio_value *att = ATT_SHOWN();
 	const struct radio_value *pre = PRE_SHOWN();
 
-	if (att->valid && r != NULL) {
+	if (att_na()) {	/* no attenuator on this band (IC-705 above 4 m) */
+		set_text_fixed(G.l_att, "ATT N/A");
+		lv_obj_set_style_text_color(G.l_att, lv_color_hex(C_DIM), 0);
+		lv_obj_remove_flag(G.l_att, LV_OBJ_FLAG_HIDDEN);
+	} else if (att->valid && r != NULL) {
 		const char *name = "ATT";
 
 		for (i = 0; i < r->n_attenuators; i++)

@@ -2054,11 +2054,15 @@ static void test_band_groups(void)
 	CHECK(rigfile_band_group(&G_DEF, 430125000) == 2);
 	CHECK(rigfile_band_group(&G_DEF, 1298378100) == 3);
 	CHECK(rigfile_band_group(&G_DEF, 50000000) == 0);
+	CHECK(G_DEF.att_max_hz == 0);	/* IC-9700: ATT on every band */
 	CHECK(rigfile_band_span(&G_DEF, 145575000, &lo, &hi) && lo == 144000000 && hi == 148000000);
 	CHECK(rigfile_band_span(&G_DEF, 435000000, &lo, &hi) && lo == 420000000 && hi == 450000000);
 	CHECK(!rigfile_band_span(&G_DEF, 50000000, &lo, &hi));
 	CHECK(rigfile_load(&G_DEF, "rigs/IC-7760.rig", err, sizeof(err)) == 0);
 	CHECK(rigfile_band_group(&G_DEF, 14074000) == 0);
+	// AttenuatorMaxHz (2026-12-08): the IC-705 has no ATT above 4 m
+	CHECK(rigfile_load(&G_DEF, "rigs/IC-705.rig", err, sizeof(err)) == 0);
+	CHECK(G_DEF.att_max_hz == 74799999u);
 
 	memset(&G, 0, sizeof(G));
 	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);

@@ -207,6 +207,8 @@ static void rig_key(struct rig_def *r, const char *key, const char *val)
 		r->memories = to_int(val);
 	else if (strcmp(key, "MemStart") == 0)
 		r->mem_start = to_int(val);
+	else if (strcmp(key, "AttenuatorMaxHz") == 0)	/* libx6100_app: the attenuator works up to here */
+		r->att_max_hz = strtoull(val, NULL, 10);
 	else if (strcmp(key, "MemGroups") == 0)
 		r->mem_groups = to_int(val);
 	else if (strcmp(key, "MemFormat") == 0)

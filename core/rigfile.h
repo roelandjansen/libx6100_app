@@ -125,6 +125,8 @@ struct rig_def {
 	int memories;
 	int mem_start;
 	int mem_groups;
+	uint64_t att_max_hz;	/* AttenuatorMaxHz (2026-12-08): the attenuator works up to here, 0 everywhere
+				   (IC-705: 74.799999 MHz, none on 2 m / 70 cm) */
 	size_t n_memfmt;
 	struct rig_memfield memfmt[RIG_MAX_MEMFIELDS];
 
