@@ -1981,6 +1981,19 @@ static void build_freq(lv_obj_t *scr)
 	lv_obj_set_ext_click_area(G.l_band, U(8));
 	lv_obj_add_event_cb(G.l_band, on_band, LV_EVENT_SHORT_CLICKED, NULL);
 	lv_obj_add_event_cb(G.l_band, on_band_long, LV_EVENT_LONG_PRESSED, NULL);
+	// Fixed widths, the widest text each shows (2026-12-08: USB / FIL1 / STEP 1 / 2m moved
+	// as their texts changed, as the AGC row did); a longer one still widens its own
+	{
+		static const char *const mode[] = { "USB-D", "LSB-D", "RTTY-R", "PSK-R", "CW-R", "AM-D", "FM-D", "WFM" };
+		static const char *const fil[] = { "FIL1", "FIL2", "FIL3" };
+		static const char *const step[] = { "STEP 1", "STEP 100", "STEP 5k", "STEP 6.25k", "STEP 12.5k", "STEP 100k" };
+		static const char *const band[] = { "2200m", "630m", "160m", "70cm", "23cm", "BAND" };
+
+		fix_width(G.l_mode, G.f_large, mode, sizeof(mode) / sizeof(mode[0]));
+		fix_width(G.l_filter, G.f_large, fil, sizeof(fil) / sizeof(fil[0]));
+		fix_width(G.l_step, G.f_large, step, sizeof(step) / sizeof(step[0]));
+		fix_width(G.l_band, G.f_large, band, sizeof(band) / sizeof(band[0]));
+	}
 
 	r = row(scr, U(28));
 	G.l_agc = tap_label(r, G.f_med, C_TEXT, "", on_agc);
@@ -2387,15 +2400,15 @@ static void update_lines(void)
 	lv_obj_set_style_text_color(G.l_freq, lv_color_hex(lock ? C_DIM : C_FREQ), 0);
 	if (dm->valid) {
 		snprintf(buf, sizeof(buf), "%s%s", dm->name, dm->data ? "-D" : "");
-		set_text_if(G.l_mode, buf);
+		set_text_fixed(G.l_mode, buf);
 	}
 	if (m->valid) {
 		snprintf(buf, sizeof(buf), "%s", m->filter_name[0] != '\0' ? m->filter_name : "FIL");
-		set_text_if(G.l_filter, buf);
+		set_text_fixed(G.l_filter, buf);
 	}
 	mode_step_follow();
 	fmt_step(buf, sizeof(buf), G.ops.get_step(G.ops.ctx));
-	set_text_if(G.l_step, buf);
+	set_text_fixed(G.l_step, buf);
 
 	// The band: its name (BAND outside the rig file's bands), its last frequency kept
 	{
@@ -2407,9 +2420,9 @@ static void update_lines(void)
 			G.band_mode[b] = rx->mode[0];
 		}
 		if (bs >= 0)
-			set_text_if(G.l_band, r->bands[bs].name);
+			set_text_fixed(G.l_band, r->bands[bs].name);
 		else
-			set_text_if(G.l_band, "BAND");
+			set_text_fixed(G.l_band, "BAND");
 	}
 
 	// AGC, attenuator, preamp, split: hidden when the rig has none
