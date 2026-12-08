@@ -2063,6 +2063,15 @@ static void test_band_groups(void)
 	// AttenuatorMaxHz (2026-12-08): the IC-705 has no ATT above 4 m
 	CHECK(rigfile_load(&G_DEF, "rigs/IC-705.rig", err, sizeof(err)) == 0);
 	CHECK(G_DEF.att_max_hz == 74799999u);
+	// 4 m (2026-12-08, RX on the IC-705): the first band holding 70.2 MHz is 4m, not Gen
+	{
+		const char *name = "";
+
+		for (size_t i = 0; i < G_DEF.n_bands && name[0] == '\0'; i++)
+			if (70200000u >= G_DEF.bands[i].start && 70200000u <= G_DEF.bands[i].end)
+				name = G_DEF.bands[i].name;
+		CHECK(strcmp(name, "4m") == 0);
+	}
 
 	memset(&G, 0, sizeof(G));
 	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
