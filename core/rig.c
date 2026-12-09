@@ -1997,6 +1997,10 @@ static bool xchg_tick(struct rig *r, int64_t now_ms)
 	// band's stacking register (1A 01 band 01, which holds SUB's frequency and mode as they
 	// are, an IC-9700 trace), no band selected for it. Selecting SUB for the read lit the
 	// lower band a moment every 3 s on the rig (seen as the display "dance")
+	// Polled, not left to the rig's broadcasts (a CI-V study of firmware E1.50, 2026-12-09):
+	// the IC-9700 broadcasts (00 / 01) a frequency or mode change on the selected band only,
+	// and never to the port that made it; SUB tuned on the front panel while MAIN is
+	// selected sends nothing, so this read is the only way it shows. Keep it
 	if (r->xchg_on && r->xchg_bstack >= 0 && r->st.rx[1].freq_valid[0]) {
 		const int b = band_index(r, r->st.rx[1].freq_hz[0]);
 		const int bsr = b >= 0 ? r->def.bands[b].bsr : 0;
