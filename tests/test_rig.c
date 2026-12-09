@@ -2599,8 +2599,14 @@ static void test_refusing(void)
 	memset(&G, 0, sizeof(G));
 	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
 	tick_n(3, &t);
+
+	// Access point mode from the start: the ID query refused, no rig file, refusing 2; the
+	// ID answered later clears it
+	for (int i = 0; i < 3; i++)
+		rig_input(&G_RIG, (const uint8_t[]){ 0xfe, 0xfe, 0xe1, 0xa2, 0xfa, 0xfd }, 6, t);
+	CHECK(!G_RIG.have_caps && st->refusing.valid && st->refusing.value == 2);
 	rig_input(&G_RIG, C_ID_9700, sizeof(C_ID_9700), t);
-	CHECK(G_RIG.have_caps && !st->refusing.valid);
+	CHECK(G_RIG.have_caps && (!st->refusing.valid || st->refusing.value == 0));
 
 	// Access point mode: every command refused
 	CHECK(scope_on_queued());

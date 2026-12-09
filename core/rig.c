@@ -1258,11 +1258,20 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 	// Before the rig file is known only the Transceiver ID reply matters
 	if (!r->have_caps) {
 		if (len >= 3 && p[0] == 0x19 && p[1] == 0x00) {
+			r->data_ms = now_ms;	/* addition 59: answering again, if it was not */
+			r->refuse_run = 0;
+			if (r->st.refusing.valid && r->st.refusing.value != 0) {
+				r->st.refusing.value = 0;
+				r->chg_extra |= RADIO_CHG_RIG;
+			}
 			r->civ_addr = from;
-			r->data_ms = now_ms;	/* addition 59 */
 			have_rig_id(r, p[2]);
 			return RADIO_CHG_RIG;
 		}
+		// Addition 59: the ID query refused (an IC-9700 in DV access point mode refuses
+		// every command): no rig file yet, so no model, but the refusal shows
+		if (len == 1 && p[0] == 0xfa && ++r->refuse_run >= C_REFUSE_RUN)
+			refuse_set(r, 2);
 		return 0;
 	}
 
