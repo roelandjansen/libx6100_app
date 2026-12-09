@@ -8,7 +8,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
+#include <stdbool.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "core/rig.h"
 #include "core/rigfile.h"
@@ -2460,6 +2462,78 @@ static void test_band_stack_regs(void)
 	CHECK(!G_RIG.bstack.valid);
 }
 
+
+//
+// Addition 58: the service block (1A D0-E7) is never sent. An IC-9700 rig file whose
+// Key Speed entry (14 0C) is turned into 1A D0 (All Reset): its set goes nowhere,
+// the commands around it still go out
+//
+
+static bool any_service_block(void)
+{
+	for (size_t i = 0; i < G.n && i < C_MAX_OUT; i++) {
+		if (G.len[i] > 7 && G.f[i][4] == 0x1a && G.f[i][5] >= 0xd0 && G.f[i][5] <= 0xe7)
+			return true;
+	}
+	return false;
+}
+
+static void test_service_block(void)
+{
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_AF_SET[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x14, 0x01, 0x01, 0x28, 0xfd };
+	char dir[] = "/tmp/test_rig_svcXXXXXX";
+	char path[64];
+	char line[512];
+	FILE *in;
+	FILE *out;
+	int64_t t = 0;
+	int ticks;
+
+	if (mkdtemp(dir) == NULL) {
+		G_FAILS++;
+		return;
+	}
+	snprintf(path, sizeof(path), "%s/IC-9700.rig", dir);
+	in = fopen("rigs/IC-9700.rig", "r");
+	out = fopen(path, "w");
+	CHECK(in != NULL && out != NULL);
+	if (in == NULL || out == NULL) {
+		if (in != NULL)
+			fclose(in);
+		if (out != NULL)
+			fclose(out);
+		rmdir(dir);
+		return;
+	}
+	while (fgets(line, sizeof(line), in) != NULL) {
+		char *at = strstr(line, "String=\\\\x14\\\\x0c");
+
+		if (at != NULL)
+			memcpy(at + strlen("String=\\\\x"), "1a\\\\xd0", 7);
+		fputs(line, out);
+	}
+	fclose(in);
+	fclose(out);
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, dir, 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_9700, sizeof(C_ID_9700));
+	CHECK(G_RIG.have_caps);
+	CHECK(rigfile_cmd(&G_RIG.def, "Key Speed") != NULL &&
+		rigfile_cmd(&G_RIG.def, "Key Speed")->bytes[0] == 0x1a && rigfile_cmd(&G_RIG.def, "Key Speed")->bytes[1] == 0xd0);
+	G.n = 0;
+	CHECK(rig_set_value(&G_RIG, "Key Speed", 0, 20) == 0);
+	CHECK(rig_set_value(&G_RIG, "AF Gain", 0, 128) == 0);
+	for (ticks = 0; ticks < 100 && !sent(C_AF_SET, sizeof(C_AF_SET)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_AF_SET, sizeof(C_AF_SET)));
+	CHECK(!any_service_block());
+
+	remove(path);
+	rmdir(dir);
+}
 int main(void)
 {
 	test_rigfile();
@@ -2494,6 +2568,7 @@ int main(void)
 	test_agc_follows_mode();
 	test_sub_polled();
 	test_dup_offset();
+	test_service_block();
 	test_band_groups();
 	test_tx_dup_main();
 	test_sat_mode_off();

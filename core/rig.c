@@ -634,6 +634,20 @@ static bool refused_in_mode(const struct rig *r, const struct rig_item *it)
 	return m->valid && (strcmp(m->name, "FM") == 0 || strcmp(m->name, "WFM") == 0 || strcmp(m->name, "DV") == 0);
 }
 
+//
+// Addition 58 (2026-12-09, a CI-V study of IC-9700 firmware E1.50): never the service
+// block, 1A D0-E7. 1A D0 is All Reset and takes no password; 1A D7 arms a write of the
+// Ethernet MAC address; in adjust mode 1A E6 reads and writes the 206-byte calibration
+// record, saved to EEPROM. A rig file entry in that range is not sent, whatever rig
+//
+
+static bool service_block(const uint8_t *f, size_t n)
+{
+	const size_t c = n > 6 && f[4] == 0x29 ? 6 : 4;	/* past a Command29 receiver byte */
+
+	return n > c + 2 && f[c] == 0x1a && f[c + 1] >= 0xd0 && f[c + 1] <= 0xe7;
+}
+
 static void send_item(struct rig *r, const struct rig_item *it)
 {
 	uint8_t f[64];
@@ -720,6 +734,10 @@ static void send_item(struct rig *r, const struct rig_item *it)
 	}
 
 	f[n++] = 0xfd;
+	if (service_block(f, n)) {
+		trace_frame(r, '!', f, n);	/* addition 58: refused, not sent */
+		return;
+	}
 	trace_frame(r, '>', f, n);
 	r->ev.send(r->ev.ctx, f, n);
 }

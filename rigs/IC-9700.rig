@@ -1,6 +1,16 @@
 [General]
 Version=2.10
 
+; IC-9700 notes (a CI-V study of firmware E1.50, 2026-12-09; libx6100_app addition 58)
+; Never add a command in the service block 1A D0-E7: 1A D0 is All Reset (no password),
+; 1A D7 arms a write of the Ethernet MAC address, 1A E6 reads / writes the calibration
+; record (EEPROM). The core refuses to send that range whatever this file says.
+; 1A 05 0351 (from firmware 1.40, not in the CI-V guide): meaning unknown, do not use.
+; 27 13 (single / dual scope on the IC-705 / IC-7610) is an empty placeholder here.
+; 1C 01 (tuner) and 21 02 (dTX) do not exist on this rig; 1C 02 (XFC) and 1C 03 do.
+; 20 and 24 take two sub-command bytes, as on the IC-705.
+; VFO A / B cannot be read (07 00 / 07 01 are set only; 07 D2 reads MAIN / SUB).
+
 [Rig]
 Manufacturer=0
 Model=IC-9700
