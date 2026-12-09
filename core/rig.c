@@ -641,6 +641,8 @@ static bool refused_in_mode(const struct rig *r, const struct rig_item *it)
 // record, saved to EEPROM. A rig file entry in that range is not sent, whatever rig
 //
 
+static bool refuse_watched(const struct rig_cmd *c);	/* addition 59, below */
+
 static bool service_block(const uint8_t *f, size_t n)
 {
 	const size_t c = n > 6 && f[4] == 0x29 ? 6 : 4;	/* past a Command29 receiver byte */
@@ -738,6 +740,8 @@ static void send_item(struct rig *r, const struct rig_item *it)
 		trace_frame(r, '!', f, n);	/* addition 58: refused, not sent */
 		return;
 	}
+	if (!it->has_value && !it->arg && refuse_watched(c) && r->refuse_pending < 16)
+		r->refuse_pending++;	/* addition 59: a read it always answers */
 	trace_frame(r, '>', f, n);
 	r->ev.send(r->ev.ctx, f, n);
 }
@@ -1169,6 +1173,74 @@ static bool parse_memory(struct rig *r, const uint8_t *d, size_t dl)
 	return true;
 }
 
+//
+// Addition 59 (2026-12-09, a CI-V study of IC-9700 firmware E1.50): a rig that refuses
+// what it always answers. In DV gateway terminal mode an IC-9700 answers FA to 02, 03,
+// 14 0A (RF power), 14 0D, 14 12, the noise blanker and the scope's 27 1x, among others; in
+// access point mode to every command. No CI-V read shows the gateway mode, so it is told
+// from the refusals: C_REFUSE_RUN of those reads refused in a row with none answered.
+// Level 1: some commands refused; 2: no answer with data for C_REFUSE_ALL_MS either.
+// While refused the recurring Scope On/Off (it recurs until the first scope row) goes,
+// so nothing is sent again and again at High; it comes back when the rig answers again
+//
+
+#define C_REFUSE_RUN		3
+#define C_REFUSE_ALL_MS		3000
+
+static bool refuse_watched(const struct rig_cmd *c)
+{
+	const uint8_t a = c->n >= 1 ? c->bytes[0] : 0;
+	const uint8_t b = c->n >= 2 ? c->bytes[1] : 0;
+
+	return (c->n == 1 && (a == 0x02 || a == 0x03)) || (a == 0x14 && (b == 0x0a || b == 0x0d || b == 0x12)) ||
+		(a == 0x16 && b == 0x22) || (a == 0x27 && b >= 0x10 && b <= 0x1f);
+}
+
+static void refuse_set(struct rig *r, int level)
+{
+	const int was = r->st.refusing.valid ? r->st.refusing.value : 0;
+	const int scope = rig_cmd_index(r, "Scope On/Off");
+
+	if (level == was)
+		return;
+	r->st.refusing.valid = true;
+	r->st.refusing.value = level;
+	r->chg_extra |= RADIO_CHG_RIG;
+	if (r->trace != NULL)
+		fprintf(r->trace, "rig: refusing %d (%s)\n", level,
+			level == 2 ? "every command" : level == 1 ? "reads it always answers" : "answering again");
+	if (scope < 0 || r->scope_seen || !r->def.has_spectrum)
+		return;
+	if (level > 0 && was == 0)
+		queue_del(r, scope, 0);
+	else if (level == 0)
+		add_named(r, RIG_PRIO_HIGH, "Scope On/Off", true, 0, true, 1);
+}
+
+// An answer with data to a command of the rig file
+static void refuse_answered(struct rig *r, const struct rig_cmd *c, int64_t now_ms)
+{
+	r->data_ms = now_ms;
+	if (refuse_watched(c)) {
+		if (r->refuse_pending > 0)
+			r->refuse_pending--;
+		r->refuse_run = 0;
+		refuse_set(r, 0);
+	} else if (r->st.refusing.valid && r->st.refusing.value == 2) {
+		refuse_set(r, 1);
+	}
+}
+
+// An NG (FA): one of the watched reads waiting, if any
+static void refuse_ng(struct rig *r, int64_t now_ms)
+{
+	if (r->refuse_pending <= 0)
+		return;
+	r->refuse_pending--;
+	if (++r->refuse_run >= C_REFUSE_RUN)
+		refuse_set(r, now_ms - r->data_ms >= C_REFUSE_ALL_MS ? 2 : 1);
+}
+
 static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8_t from, int64_t now_ms)
 {
 	const struct kind_entry *ke = NULL;
@@ -1187,6 +1259,7 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 	if (!r->have_caps) {
 		if (len >= 3 && p[0] == 0x19 && p[1] == 0x00) {
 			r->civ_addr = from;
+			r->data_ms = now_ms;	/* addition 59 */
 			have_rig_id(r, p[2]);
 			return RADIO_CHG_RIG;
 		}
@@ -1198,6 +1271,10 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 			(r->xchg_step == 6 && p[0] == 0xfa)) {	/* addition 49: the quiet read refused */
 		r->xchg_ng = p[0] == 0xfa;
 		r->xchg_due = true;
+		return 0;
+	}
+	if (len == 1 && p[0] == 0xfa) {
+		refuse_ng(r, now_ms);	/* addition 59 */
 		return 0;
 	}
 
@@ -1232,6 +1309,7 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 	dl = len - used;
 	ke = kind_of(r->def.cmds[cmd].type);
 	r->st.frames_decoded++;
+	refuse_answered(r, &r->def.cmds[cmd], now_ms);	/* addition 59 */
 
 	if (ke == NULL)
 		return 0;
@@ -2049,6 +2127,8 @@ void rig_input(struct rig *r, const uint8_t *civ, size_t len, int64_t now_ms)
 		}
 	}
 
+	groups |= r->chg_extra;	/* addition 59 */
+	r->chg_extra = 0;
 	if (groups != 0 && r->ev.changed != NULL)
 		r->ev.changed(r->ev.ctx, groups);
 }

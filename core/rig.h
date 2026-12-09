@@ -127,6 +127,14 @@ struct rig {
 	int xchg_bstack;	// Band Stacking Reg, -1 none
 	int swr_high;		// addition 52: SWR readings in a row at 3:1 or more while transmitting
 
+	// Addition 59: commands the rig refuses (FA) that it otherwise always answers (an IC-9700
+	// in a DV gateway mode): their reads sent and not answered yet, answered FA in a row,
+	// the last answer with data; change groups set outside parse_command's returns
+	int refuse_pending;
+	int refuse_run;
+	int64_t data_ms;
+	uint32_t chg_extra;
+
 	//
 	// Frame reassembly across CI-V packets
 	//

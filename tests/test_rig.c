@@ -2534,6 +2534,92 @@ static void test_service_block(void)
 	remove(path);
 	rmdir(dir);
 }
+
+//
+// Addition 59: an IC-9700 in a DV gateway mode refuses what it always answers. Access
+// point mode (every command FA): refusing 2 and the recurring Scope On/Off stops; a read
+// answered again clears it and Scope On/Off comes back; terminal mode (the watched reads
+// FA, others answered): refusing 1
+//
+
+static bool watched_frame(const uint8_t *f, size_t n)
+{
+	return n == 7 && ((f[4] == 0x14 && (f[5] == 0x0a || f[5] == 0x0d || f[5] == 0x12)) ||
+		(f[4] == 0x16 && f[5] == 0x22) || (f[4] == 0x27 && f[5] >= 0x10 && f[5] <= 0x1f));
+}
+
+static bool scope_on_frame(const uint8_t *f, size_t n)
+{
+	return n == 8 && f[4] == 0x27 && f[5] == 0x10 && f[6] == 0x01;
+}
+
+// Ticks for ms; every frame sent answered FA (all) or only the watched reads (and an S meter
+// reading each tick); how many Scope On/Off sets went out
+static int refuse_run_ms(int ms, bool all, int64_t *t)
+{
+	static const uint8_t C_FA[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0xfa, 0xfd };
+	static const uint8_t C_SMETER[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x15, 0x02, 0x00, 0x50, 0xfd };
+	int scope_on = 0;
+
+	for (int64_t end = *t + ms; *t < end;) {
+		G.n = 0;
+		tick_n(1, t);
+		for (size_t i = 0; i < G.n && i < C_MAX_OUT; i++) {
+			if (scope_on_frame(G.f[i], G.len[i]))
+				scope_on++;
+			if (all || watched_frame(G.f[i], G.len[i]))
+				rig_input(&G_RIG, C_FA, sizeof(C_FA), *t);
+		}
+		if (!all)
+			rig_input(&G_RIG, C_SMETER, sizeof(C_SMETER), *t);
+	}
+	return scope_on;
+}
+
+// The recurring Scope On/Off is in the queue
+static bool scope_on_queued(void)
+{
+	const int cmd = rig_cmd_index(&G_RIG, "Scope On/Off");
+	const struct rig_queue_slot *q = &G_RIG.q[RIG_PRIO_HIGH];
+
+	for (size_t i = 0; i < q->n; i++) {
+		if (q->items[i].cmd == cmd && q->items[i].recurring)
+			return true;
+	}
+	return false;
+}
+
+static void test_refusing(void)
+{
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_RF_POWER[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x14, 0x0a, 0x01, 0x28, 0xfd };
+	const struct radio_state *st = &G_RIG.st;
+	int64_t t = 0;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	rig_input(&G_RIG, C_ID_9700, sizeof(C_ID_9700), t);
+	CHECK(G_RIG.have_caps && !st->refusing.valid);
+
+	// Access point mode: every command refused
+	CHECK(scope_on_queued());
+	(void)refuse_run_ms(5000, true, &t);
+	CHECK(st->refusing.valid && st->refusing.value == 2);
+	CHECK(!scope_on_queued());	/* not sent again and again */
+
+	// The rig answers again: cleared, Scope On/Off back (still no scope row)
+	rig_input(&G_RIG, C_RF_POWER, sizeof(C_RF_POWER), t);
+	CHECK(st->refusing.valid && st->refusing.value == 0);
+	CHECK(scope_on_queued());
+
+	// Terminal mode: the watched reads refused, the S meter answered
+	(void)refuse_run_ms(8000, false, &t);
+	CHECK(st->refusing.valid && st->refusing.value == 1);
+	rig_input(&G_RIG, C_RF_POWER, sizeof(C_RF_POWER), t);
+	CHECK(st->refusing.value == 0);
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -2569,6 +2655,7 @@ int main(void)
 	test_sub_polled();
 	test_dup_offset();
 	test_service_block();
+	test_refusing();
 	test_band_groups();
 	test_tx_dup_main();
 	test_sat_mode_off();

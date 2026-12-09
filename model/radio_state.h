@@ -199,6 +199,8 @@ struct radio_state {
 	bool rx_absolute;	// addition 34: rx[0] / rx[1] are MAIN / SUB (Command29 rigs: 25 / 26 and the
 				// receiver byte name the receiver); else the selected / the other one
 	struct radio_value sat_mode;	// addition 48: Satellite Mode (16 5A), 0 off, 1 on; switched off at once for now
+	struct radio_value refusing;	// addition 59: the rig refuses (FA) reads it always answers: 1 some (an IC-9700
+					// in DV terminal mode?), 2 every command (DV access point mode?); 0 none
 	bool sub_off;		// addition 45: SUB not in use (an IC-9700 with dual watch off: MAIN alone, SUB
 				// cannot be selected); clients show it off
 	int amp_max;
