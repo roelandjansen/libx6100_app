@@ -25,6 +25,11 @@ Status: working on Android and the Linux desktop against an X6100 (wfserver) and
 - Audio watch: NO AUDIO in the status bar when no audio packets came for 2 s, NO OUTPUT when they come but the phone plays none; a lost link (also 5 s without audio) is connected again by itself after 2 s.
 - AGC per receiver on a rig with its own AGC per receiver (785x, 7610, 7760): the AGC row shows, sets and asks the selected receiver's (2026-11-22). Split: while transmitting the frequency, mode and band show the TX side (2026-11-20). SPLIT in the AGC row (dim off, amber on, a tap switches it; always there on a rig with Split/Duplex, so the row does not shift), SPLIT TX with the frequency and mode of the other VFO / receiver in amber at the top left of the scope, as x6100_trx (under the sub line while that shows; 2026-11-20). Status bar: the receiver / VFO as the rig has it (MAIN / SUB on the 785x, 7760, 7610; MAIN A ... SUB B on the 9700; VFO A / B on one-receiver rigs; SPLIT added), a tap chooses (VFO Main/Sub Band, VFO A / B Select); UTC date and time. VOL: a short tap mutes RX and TX (silence in place of the mic), a long press the volume. Scope markers as x6100_trx: red main / A, green sub / B, yellow TX with split, dashed with a letter tag each in its colour (stacked T, M, S on one column, as the IC-7851), for 10 s after a change also through the waterfall, << / >> at the edge when out of view.
 - Dual watch (rigs with two receivers and VFO Dual Watch in the rig file): DW in the AGC row (dim off, amber on; a tap switches it on the rig); while on, the big frequency is the active receiver (tagged MAIN or SUB) and the other one is on a line over the top left of the spectrum (SUB 14.074.000 USB). A tap on that line makes it the active one on the rig, with the scope; tuning, mode and filter then go there.
+- Band: the band name (`GEN` outside the rig file's bands) opens a chooser with every band of the rig file: 60 m on every HF rig, 4 m where the rig file has it (the IC-705 too, receive only). A band visited this session comes back as it was left; the rig's band stacking register only for a band not visited yet. A long press on the band name lists the band's three stacking registers (`1  144.300.000  USB`), a tap goes there (2026-12-07).
+- Tone, split and duplex (2026-12-06): in FM a TONE tag takes AGC's place (OFF / TONE / TSQL / DTCS, the rig's tone squelch function on the IC-9700 and IC-705), a tap steps it. SPLIT / DUP in the AGC row: a tap switches split, or DUP- / DUP+ / off where the rig has duplex; a long press types the split TX frequency or the duplex offset on the keypad. Settings act on the selected receiver.
+- Nothing moves as values change (2026-12-08): mode, filter, step, band and the AGC row have fixed widths and are right-aligned, in a monospace font (DroidSansMono on Android, the big frequency stays proportional): `AGC SLOW` / `AGC  MID`, `PRE OFF` / `PRE 1`.
+- WFM: a 200 kHz passband centered on the scope, the filter shown as WIDE, the filter key does nothing there (the rig has one fixed filter in WFM). `ATT N/A` where the rig has no attenuator (the IC-705 above 4 m: the rig file's `AttenuatorMaxHz`).
+- A rig refusing commands it always answers (an IC-9700 in a DV gateway mode, core addition 59): in terminal mode the rig name at the top turns amber, `IC-9700 refuses` (no scope, RF power, NB, ...; audio and tuning still work); in access point mode (every command refused, the ID query too) the overlay says `refuses all commands (DV gateway access point mode?)`, without Power on.
 - TX audio: Opus, PCM16, PCM8, µ-law and ADPCM (mono), from the phone or desktop microphone. Android: per connection the microphone (Phone, or Bluetooth headset: the session then runs in call mode with the headset as the call device, RX over the call link too) and a mic gain of 100-400 %; while keyed the PTT button shows the mic peak (TX -9 dB, TX CLIP). The rig's DATA OFF MOD is set to its LAN input while connected and put back at the disconnect (per connection, on by default; from the rig file's Data Off Mod Input).
 - Spectrum and waterfall from the radio's scope data:
   - tap to tune to a point, drag sideways to tune by steps
@@ -37,6 +42,7 @@ Status: working on Android and the Linux desktop against an X6100 (wfserver) and
 - PTT safety guards:
   - PTT is released on finger up, on a lost press, on app pause or loss of the window, on a lost microphone, on link loss, on disconnect, and on a missing UI heartbeat.
   - When the app disconnects while keyed, PTT off is sent straight to the rig.
+  - At an SWR of 3:1 or more for three readings in a row while keyed, PTT is released (core addition 52).
 - Android: foreground service with a low-latency Wi-Fi lock, so audio keeps running with the screen off. Audio follows headphone and Bluetooth changes without a reconnect.
 
 ## Targets
@@ -79,8 +85,10 @@ Toolchain paths come from the environment or a local `config.mk` (copy `config.m
 `make TARGET=native preview` builds `ui-preview`, which renders the operating screen with made-up data to a PPM file:
 
 ```
-./build/native/ui-preview /usr/share/fonts/truetype/DejaVuSans.ttf out.ppm 1080 2400 [mode|keypad|tx]
+./build/native/ui-preview /usr/share/fonts/truetype/DejaVuSans.ttf out.ppm 1080 2400 [mode|keypad|tx|refuse1|refuse2]
 ```
+
+`refuse1` / `refuse2` show an IC-9700 refusing commands (DV gateway terminal / access point mode). `UI_PREVIEW_MONO=<font.ttf>` renders with a monospace font as the app on Android does.
 
 The native test mode:
 
@@ -107,6 +115,9 @@ wfview main is the reference for protocol, timing and behaviour. Where this clie
 13. RX audio dropped as late (the ping delay estimate, as wfview) for 1 s without a break: the estimate starts afresh. Stuck high (a step of the rig's clock in its ping stamps, a stall) it dropped all audio for up to 20 s, now and then until a new connect. The status bar shows LATE while audio is dropped this way.
 14. Android: the playback stream is watched (2026-11-20): one that failed to reopen is tried again each second, one whose callback has not run for 1 s while connected is reopened (NO OUTPUT now and then, until a reconnect).
 15. TX refused by the server (wfserver gives TX audio to the first client only: wfview still connected): the PTT button says TX IN USE. After a reconnect that gets no TX where the connection had it (the old session still held it at wfserver), the app connects once more 3 s later, at most 3 times (2026-11-20).
+16. The CI-V service block 1A D0-E7 is never sent, whatever the rig file says (core addition 58): on the IC-9700 1A D0 is All Reset without a password, 1A D7 arms a write of the Ethernet MAC address and 1A E6 reads and writes the calibration record. A frame in that range is dropped and shows in the CI-V trace as `civ !`.
+17. A rig that refuses (FA) reads it always answers is told from the refusals, as no CI-V read shows an IC-9700's DV gateway mode (core addition 59): three refused in a row is "refusing", no answer with data for 3 s "refusing all"; meanwhile the recurring Scope On/Off (it recurs until the first scope row) is held, so nothing is sent again and again. A refused ID query counts too.
+18. The IC-9700's SUB is polled from its band stacking register, never taken from the rig's broadcasts: the rig broadcasts changes on the selected band only, and not to the port that made them.
 
 ## To do
 
@@ -114,7 +125,7 @@ wfview main is the reference for protocol, timing and behaviour. Where this clie
 - Two-receiver rigs (IC-785x, IC-7610, IC-7760): show the sub receiver as VFO B.
 - Spectrum scaling per rig (reference level / dB scale).
 - Tuning steps from the rig file's `Tuning Steps` section (now a fixed list).
-- More controls: RF gain, NB / NR, split, VFO B.
+- More controls: RF gain, NB / NR, VFO B.
 - `x6100` control-head target (see above).
 
 ## References
