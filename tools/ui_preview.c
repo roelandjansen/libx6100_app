@@ -3,7 +3,7 @@
 // Host preview of the operating screen: renders the UI with made-up radio
 // data into memory and writes it as a binary PPM.
 //
-//	ui-preview <font.ttf> <out.ppm> [width] [height] [mode|keypad|tx]
+//	ui-preview <font.ttf> <out.ppm> [width] [height] [mode|keypad|tx|refuse1|refuse2]
 //	(UI_PREVIEW_MONO=<mono.ttf>: the monospace font the app uses on Android)
 //
 
@@ -29,6 +29,7 @@ static struct {
 	uint32_t seq;
 	uint32_t step;
 	bool tx;
+	int refusing;		/* refuse1 / refuse2: the rig refusing commands (addition 59) */
 } G;
 
 static uint32_t tick_ms(void)
@@ -65,7 +66,9 @@ static void op_get_info(void *ctx, struct session_info *out)
 	(void)ctx;
 	memset(out, 0, sizeof(*out));
 	out->state = SESSION_CONNECTED;
-	snprintf(out->radio_name, sizeof(out->radio_name), "X6100");
+	snprintf(out->radio_name, sizeof(out->radio_name), "%s", G.refusing != 0 ? "IC-9700" : "X6100");
+	if (G.refusing != 0)
+		out->civ_addr = 0xa2;
 	out->audio_latency_ms = 150;
 	out->tx_available = true;
 	out->ptt = G.tx;
@@ -210,7 +213,9 @@ static void fake_state(void)
 
 	memset(&G.st, 0, sizeof(G.st));
 	G.st.rig_valid = true;
-	snprintf(G.st.model, sizeof(G.st.model), "X6100");
+	snprintf(G.st.model, sizeof(G.st.model), "%s", G.refusing != 0 ? "IC-9700" : "X6100");
+	if (G.refusing != 0)
+		G.st.refusing = (struct radio_value){ true, G.refusing };
 	G.st.amp_max = 160;
 	rx->freq_valid[0] = true;
 	rx->freq_hz[0] = 7077000;
@@ -290,13 +295,14 @@ int main(int argc, char **argv)
 	int i;
 
 	if (argc < 3) {
-		fprintf(stderr, "usage: %s <font.ttf> <out.ppm> [width] [height] [mode|keypad|tx]\n", argv[0]);
+		fprintf(stderr, "usage: %s <font.ttf> <out.ppm> [width] [height] [mode|keypad|tx|refuse1|refuse2]\n", argv[0]);
 		return EXIT_FAILURE;
 	}
 	G.w = argc > 3 ? (int32_t)strtol(argv[3], NULL, 10) : 480;
 	G.h = argc > 4 ? (int32_t)strtol(argv[4], NULL, 10) : 960;
 	G.step = 100;
 	G.tx = strcmp(what, "tx") == 0;
+	G.refusing = strcmp(what, "refuse1") == 0 ? 1 : strcmp(what, "refuse2") == 0 ? 2 : 0;
 	G.rig_ok = rigfile_load(&G.rig, "rigs/X6100.rig", err, sizeof(err)) == 0;
 	fake_state();
 

@@ -2383,7 +2383,16 @@ static void update_lines(void)
 	// Status bar
 	set_text_if(G.l_rxtx, tx ? "TX" : "RX");
 	lv_obj_set_style_text_color(G.l_rxtx, lv_color_hex(tx ? C_RED : C_GREEN), 0);
-	set_text_if(G.l_model, G.st.rig_valid ? G.st.model : G.info.radio_name);
+	// Addition 59 (2026-12-09): a rig refusing what it always answers (an IC-9700 in DV
+	// gateway terminal mode: no scope, RF power, NB, ...) says so after its name, in amber
+	if (G.st.rig_valid && G.st.refusing.valid && G.st.refusing.value == 1) {
+		snprintf(buf, sizeof(buf), "%.32s refuses", G.st.model);	/* room up to the UTC: no more */
+		set_text_if(G.l_model, buf);
+		lv_obj_set_style_text_color(G.l_model, lv_color_hex(C_AMBER), 0);
+	} else {
+		set_text_if(G.l_model, G.st.rig_valid ? G.st.model : G.info.radio_name);
+		lv_obj_set_style_text_color(G.l_model, lv_color_hex(C_DIM), 0);
+	}
 	// Audio (2026-11-18: now and then none on every rig): NO AUDIO when no packets came for
 	// 2 s (the rig stopped sending), LATE when they come but are dropped as late (the
 	// delay estimate; the session starts it afresh after 1 s, 2026-11-19), NO OUTPUT when
@@ -2760,21 +2769,28 @@ static void update_lines(void)
 static void update_overlay(void)
 {
 	char buf[160];
+	const bool refused_all = G.info.state == SESSION_CONNECTED && G.st.refusing.valid && G.st.refusing.value == 2;
 
-	if (G.info.state == SESSION_CONNECTED && G.st.rig_valid) {
+	if (G.info.state == SESSION_CONNECTED && G.st.rig_valid && !refused_all) {
 		lv_obj_add_flag(G.overlay, LV_OBJ_FLAG_HIDDEN);
 		G.power_on_sent = false;
 		return;
 	}
 
-	// Connected, the rig's address known, no state: perhaps in standby; Power on offered
-	if (G.info.state == SESSION_CONNECTED && G.info.civ_addr != 0x00 && G.ops.power != NULL)
+	// Connected, the rig's address known, no state: perhaps in standby; Power on offered.
+	// Not while it refuses every command (Power on would be refused too)
+	if (G.info.state == SESSION_CONNECTED && G.info.civ_addr != 0x00 && G.ops.power != NULL && !refused_all)
 		lv_obj_remove_flag(G.b_power_on, LV_OBJ_FLAG_HIDDEN);
 	else
 		lv_obj_add_flag(G.b_power_on, LV_OBJ_FLAG_HIDDEN);
 
-	// The CI-V address the rig gave at login: the ID query goes there (2026-11-17)
-	if (G.info.state == SESSION_CONNECTED)
+	// The CI-V address the rig gave at login: the ID query goes there (2026-11-17).
+	// Addition 59 (2026-12-09): a rig refusing every command, the ID query too (an IC-9700
+	// in DV gateway access point mode), says so rather than "rig off?"
+	if (refused_all)
+		snprintf(buf, sizeof(buf), "%s  CI-V 0x%02X\nrefuses all commands\n(DV gateway access point mode?)",
+				G.st.rig_valid ? G.st.model : G.info.radio_name, G.info.civ_addr);
+	else if (G.info.state == SESSION_CONNECTED)
 		snprintf(buf, sizeof(buf), "%s  CI-V 0x%02X\n%s", G.info.radio_name, G.info.civ_addr,
 				G.power_on_sent ? "switching on ..." : "reading radio state\n(rig off? Power on)");
 	else if (G.info.status[0] != '\0')
