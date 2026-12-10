@@ -791,6 +791,8 @@ static void on_reg_chosen_line(int line, void *ud)
 			.filter = b->filter };
 
 		band_go(G.rl_band, b->freq_hz, &m);
+		if (G.ops.band_stack_apply != NULL)
+			(void)G.ops.band_stack_apply(G.ops.ctx, b);	/* addition 61: its tone and duplex */
 	}
 }
 

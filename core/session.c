@@ -1125,6 +1125,21 @@ static void flush_ctl(struct session *s)
 				rc = c->vfo != 0 ? rig_set_fixed_edge(&s->rig, c->a, c->b, c->u, (uint64_t)c->c) :
 					rig_read_fixed_edge(&s->rig, c->a, c->b);
 				break;
+			case SESSION_CTL_BSTACK_APPLY: {
+				struct radio_band_stack bs;
+
+				memset(&bs, 0, sizeof(bs));
+				bs.valid = true;
+				bs.tone_valid = (c->a & 0x100) != 0;
+				bs.tone_mode = c->a & 0xff;
+				bs.dup_valid = (c->a & 0x200) != 0;
+				bs.duplex = (c->a >> 12) & 0x0f;
+				bs.tone_tenths = c->b;
+				bs.tsql_tenths = c->c;
+				bs.offset_hz = (uint32_t)c->u;
+				rc = rig_band_stack_apply(&s->rig, c->vfo, &bs);
+				break;
+			}
 			case SESSION_CTL_MEM_GROUP:
 				rc = rig_memory_group_step(&s->rig, c->a);
 				break;
@@ -2139,5 +2154,21 @@ int session_memory_group_step(struct session *s, int dir)
 	memset(&c, 0, sizeof(c));
 	c.op = SESSION_CTL_MEM_GROUP;
 	c.a = dir < 0 ? -1 : 1;
+	return ctl_push(s, &c);
+}
+
+int session_band_stack_apply(struct session *s, uint8_t receiver, const struct radio_band_stack *b)
+{
+	struct ctl_cmd c;
+
+	if (b == NULL || !b->valid || (!b->tone_valid && !b->dup_valid && b->tone_tenths == 0 && b->tsql_tenths == 0))
+		return -1;
+	memset(&c, 0, sizeof(c));
+	c.op = SESSION_CTL_BSTACK_APPLY;
+	c.vfo = receiver;
+	c.a = (b->tone_mode & 0xff) | (b->tone_valid ? 0x100 : 0) | (b->dup_valid ? 0x200 : 0) | ((b->duplex & 0x0f) << 12);
+	c.b = b->tone_tenths;
+	c.c = b->tsql_tenths;
+	c.u = b->offset_hz;
 	return ctl_push(s, &c);
 }

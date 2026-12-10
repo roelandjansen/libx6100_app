@@ -1735,7 +1735,7 @@ static void test_band_stack(void)
 		0xfe, 0xfe, 0xe1, 0xa4, 0x1a, 0x01, 0x02, 0x01,
 		0x00, 0x00, 0x70, 0x03, 0x00,	/* 3.700 MHz */
 		0x00, 0x02,			/* LSB, FIL2 */
-		0x10,				/* data on, no tone */
+		0x01,				/* data on (the IC-705's own data byte, MemFormat i) */
 		0x00, 0x08, 0x85, 0x00, 0x08, 0x85,
 		0xfd
 	};
@@ -2686,6 +2686,61 @@ static void test_memory_group(void)
 	CHECK(rig_memory_group_step(&G_RIG, 1) == RIG_ERR_UNSUPPORTED);
 }
 
+//
+// Addition 61: an IC-9700 band stacking register decoded by its MemFormat (data, duplex /
+// tone mode, tone, TSQL, offset) and applied: tone squelch type, tone and TSQL, duplex and
+// its offset set
+//
+
+static void test_band_stack_tone(void)
+{
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_TYPE[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x16, 0x5d, 0x01, 0xfd };
+	static const uint8_t C_TONE[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x1b, 0x00, 0x00, 0x07, 0x70, 0xfd };
+	static const uint8_t C_TSQL[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x1b, 0x01, 0x00, 0x08, 0x85, 0xfd };
+	static const uint8_t C_DUP[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x0f, 0x12, 0xfd };
+	static const uint8_t C_OFFSET[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x0d, 0x00, 0x60, 0x00, 0xfd };
+	uint8_t frame[8 + 49 + 1];
+	const struct radio_band_stack *b = &G_RIG.bstack_reg[0];
+	int64_t t = 0;
+	int ticks;
+	size_t n = 0;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_9700, sizeof(C_ID_9700));
+	CHECK(G_RIG.have_caps);
+
+	// 1A 01 01 01: 2 m register 1, 145.600 MHz FM FIL1, data off, DUP+ and TONE, tone
+	// 77.0 Hz, TSQL 88.5 Hz, DTCS 023, offset 600 kHz, blank call signs
+	{
+		static const uint8_t C_HEAD[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x1a, 0x01, 0x01, 0x01,
+			0x00, 0x00, 0x60, 0x45, 0x01, 0x05, 0x01, 0x00, 0x21, 0x00,
+			0x00, 0x07, 0x70, 0x00, 0x08, 0x85, 0x00, 0x00, 0x23, 0x00, 0x00, 0x60, 0x00 };
+
+		memcpy(frame, C_HEAD, sizeof(C_HEAD));
+		n = sizeof(C_HEAD);
+		while (n < sizeof(frame) - 1)
+			frame[n++] = ' ';
+		frame[n++] = 0xfd;
+	}
+	feed(frame, n);
+	CHECK(b->valid && b->freq_hz == 145600000 && b->data == 0);
+	CHECK(b->tone_valid && b->tone_mode == 1 && b->tone_tenths == 770 && b->tsql_tenths == 885);
+	CHECK(b->dup_valid && b->duplex == 2 && b->offset_hz == 600000);
+
+	G.n = 0;
+	CHECK(rig_band_stack_apply(&G_RIG, 0, b) == 0);
+	for (ticks = 0; ticks < 300 && !sent(C_OFFSET, sizeof(C_OFFSET)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_TYPE, sizeof(C_TYPE)));
+	CHECK(sent(C_TONE, sizeof(C_TONE)));
+	CHECK(sent(C_TSQL, sizeof(C_TSQL)));
+	CHECK(sent(C_DUP, sizeof(C_DUP)));
+	CHECK(sent(C_OFFSET, sizeof(C_OFFSET)));
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -2723,6 +2778,7 @@ int main(void)
 	test_service_block();
 	test_refusing();
 	test_memory_group();
+	test_band_stack_tone();
 	test_band_groups();
 	test_tx_dup_main();
 	test_sat_mode_off();

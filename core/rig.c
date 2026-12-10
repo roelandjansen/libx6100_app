@@ -1251,6 +1251,62 @@ static void refuse_ng(struct rig *r, int64_t now_ms)
 		refuse_set(r, now_ms - r->data_ms >= C_REFUSE_ALL_MS ? 2 : 1);
 }
 
+//
+// Addition 61 (2026-12-10): where a field of the rig file's MemFormat sits in a band
+// stacking register answer. The register holds the memory fields from the frequency on
+// (no group, channel or name): band and register, then 'f' and what follows it, in the
+// memory's order (HF rigs 16 bytes: k data / tone mode, n tone, o TSQL; the IC-9700 / 705
+// / 905 i data, j duplex / tone mode, n, o, s the duplex offset, ...). The data's offset
+// in d, -1 when the rig file has no such field or the answer is too short for it
+//
+
+static int bsr_field(const struct rig *r, char spec, size_t dl, int *len)
+{
+	int fpos = -1;
+
+	for (size_t i = 0; i < r->def.n_memfmt; i++)
+		if (r->def.memfmt[i].spec == 'f')
+			fpos = r->def.memfmt[i].pos;
+	if (fpos < 0)
+		return -1;
+	for (size_t i = 0; i < r->def.n_memfmt; i++) {
+		const struct rig_memfield *m = &r->def.memfmt[i];
+		const int off = 2 + m->pos - fpos;
+
+		if (m->spec == spec && m->pos >= fpos && off + m->len <= (int)dl) {
+			*len = m->len;
+			return off;
+		}
+	}
+	return -1;
+}
+
+static void bsr_tone_dup(const struct rig *r, const uint8_t *d, size_t dl, struct radio_band_stack *b)
+{
+	int len = 0;
+	int at;
+
+	if ((at = bsr_field(r, 'i', dl, &len)) >= 0)
+		b->data = bcd1(d[at]);			/* the IC-9700's own data byte */
+	if ((at = bsr_field(r, 'k', dl, &len)) >= 0) {
+		b->data = (d[at] >> 4) & 0x0f;		/* HF: data high, tone mode low */
+		b->tone_mode = d[at] & 0x0f;
+		b->tone_valid = true;
+	}
+	if ((at = bsr_field(r, 'j', dl, &len)) >= 0) {
+		b->duplex = (d[at] >> 4) & 0x0f;	/* duplex high, tone mode low */
+		b->tone_mode = d[at] & 0x0f;
+		b->tone_valid = true;
+		b->dup_valid = b->duplex <= 2;
+	}
+	if ((at = bsr_field(r, 'n', dl, &len)) >= 0 && len == 3)
+		b->tone_tenths = bcd1(d[at + 1]) * 100 + bcd1(d[at + 2]);
+	if ((at = bsr_field(r, 'o', dl, &len)) >= 0 && len == 3)
+		b->tsql_tenths = bcd1(d[at + 1]) * 100 + bcd1(d[at + 2]);
+	if ((at = bsr_field(r, 's', dl, &len)) >= 0 && len == 3)
+		b->offset_hz = (uint32_t)(bcd_freq(d + at, 3) * 100u);	/* as 0C: 100 Hz digit first */
+}
+
 static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8_t from, int64_t now_ms)
 {
 	const struct kind_entry *ke = NULL;
@@ -1749,6 +1805,7 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 		b->mode_reg = bcd1(d[7]);
 		b->filter = d[8];
 		b->data = dl >= 10 ? (d[9] >> 4) & 0x0f : 0;
+		bsr_tone_dup(r, d, dl, b);	/* addition 61: by the MemFormat (the IC-9700's data too) */
 		b->mode_num = -1;
 		for (size_t m = 0; m < r->def.n_modes; m++) {
 			if (r->def.modes[m].reg == b->mode_reg) {
@@ -3231,4 +3288,47 @@ bool rig_has_ptt(const struct rig *r)
 	const int cmd = rig_cmd_index(r, "Transceiver Status");
 
 	return r->have_caps && cmd >= 0 && r->def.cmds[cmd].set;
+}
+
+//
+// Addition 61 (2026-12-10): a band stacking register picked from the list brings its tone
+// and duplex too, not only its frequency and mode (wfview leaves them): the tone mode (Tone
+// Squelch Type on the IC-9700 / 705 / 905, Repeater Tone / TSQL on HF rigs), the tone and
+// TSQL frequencies, and duplex with its offset where the register holds them. Queued after
+// the frequency and mode the client set first; what the rig file lacks is left out
+//
+
+static bool can_set(const struct rig *r, const char *type)
+{
+	const int cmd = rig_cmd_index(r, type);
+
+	return cmd >= 0 && r->def.cmds[cmd].set;
+}
+
+int rig_band_stack_apply(struct rig *r, uint8_t receiver, const struct radio_band_stack *b)
+{
+	if (!r->have_caps)
+		return RIG_ERR_NO_CAPS;
+	if (b == NULL || !b->valid)
+		return RIG_ERR_RANGE;
+	if (b->tone_valid) {
+		if (can_set(r, "Tone Squelch Type")) {
+			(void)rig_set_value(r, "Tone Squelch Type", receiver, b->tone_mode);
+		} else {
+			if (can_set(r, "Repeater Tone"))
+				(void)rig_set_value(r, "Repeater Tone", receiver, b->tone_mode == 1 ? 1 : 0);
+			if (can_set(r, "Repeater TSQL"))
+				(void)rig_set_value(r, "Repeater TSQL", receiver, b->tone_mode == 2 ? 1 : 0);
+		}
+	}
+	if (b->tone_tenths >= 670 && b->tone_tenths <= 2541 && can_set(r, "Tone Frequency"))
+		(void)rig_set_value(r, "Tone Frequency", receiver, b->tone_tenths);
+	if (b->tsql_tenths >= 670 && b->tsql_tenths <= 2541 && can_set(r, "TSQL Frequency"))
+		(void)rig_set_value(r, "TSQL Frequency", receiver, b->tsql_tenths);
+	if (b->dup_valid && can_set(r, "Split/Duplex")) {
+		(void)rig_set_value(r, "Split/Duplex", receiver, 0x10 + b->duplex);	/* 10 simplex, 11 -, 12 + */
+		if (b->duplex != 0 && b->offset_hz > 0 && can_set(r, "Send Freq Offset"))
+			(void)rig_set_value(r, "Send Freq Offset", receiver, (int)b->offset_hz);
+	}
+	return 0;
 }

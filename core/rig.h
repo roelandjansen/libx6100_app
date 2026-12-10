@@ -233,6 +233,9 @@ int rig_memory_action(struct rig *r, int channel, const char *action);
 // Addition 60: the memory group down (-1) / up (+1), round, on a rig with Memory Group
 int rig_memory_group_step(struct rig *r, int dir);
 
+// Addition 61: a band stacking register's tone and duplex set (after its frequency and mode)
+int rig_band_stack_apply(struct rig *r, uint8_t receiver, const struct radio_band_stack *b);
+
 // Scope fixed edges (addition 20): read one (range 1.., edge 1-4; the answer lands in
 // the table), set one (low and high in Hz, then read back), the last read of one
 int rig_read_fixed_edge(struct rig *r, int range, int edge);

@@ -257,7 +257,8 @@ enum session_ctl_op {
 	SESSION_CTL_MEM,	/* addition 18: a = channel, b = 0 read, 1 select, 2 write, 3 to VFO, 4 clear (19) */
 	SESSION_CTL_EDGE,	/* addition 20: a = range, b = edge, vfo = 0 read / 1 set, u = low, c = high */
 	SESSION_CTL_BSTACK,	/* addition 39: a = the band's BSR code */
-	SESSION_CTL_MEM_GROUP	/* addition 60: a = -1 / +1, the memory group down / up */
+	SESSION_CTL_MEM_GROUP,	/* addition 60: a = -1 / +1, the memory group down / up */
+	SESSION_CTL_BSTACK_APPLY	/* addition 61: vfo = receiver, a = flags and modes, b / c = tone / TSQL, u = offset */
 };
 
 int session_set_freq(struct session *s, uint8_t vfo, uint64_t hz);
@@ -324,6 +325,9 @@ int session_clear_memory(struct session *s, int channel);
 // Addition 60: the memory group down (-1) / up (+1), round, on a rig with Memory Group (08 A0:
 // IC-705, IC-905); radio_state.mem_group shows the group the channels are read from
 int session_memory_group_step(struct session *s, int dir);
+// Addition 61: a band stacking register's tone and duplex set on the receiver, after the
+// client set its frequency and mode (the register list's pick)
+int session_band_stack_apply(struct session *s, uint8_t receiver, const struct radio_band_stack *b);
 
 // Scope fixed edges (addition 20): the rig file's edge ranges (rig def n_edge_ranges,
 // rigfile_edge_range_hz), four edges each; read one from the rig, set one (low and high

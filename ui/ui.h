@@ -95,6 +95,9 @@ struct ui_ops {
 	// band: compare out[].bsr) and their count. NULL: not offered
 	int (*read_band_stack_reg)(void *ctx, int bsr, int reg);
 	uint32_t (*get_band_stack_regs)(void *ctx, struct radio_band_stack out[3]);
+	// Addition 61: a register's tone and duplex set on the selected receiver, after its
+	// frequency and mode. NULL: not offered
+	int (*band_stack_apply)(void *ctx, const struct radio_band_stack *b);
 };
 
 //

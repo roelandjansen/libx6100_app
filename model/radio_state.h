@@ -185,6 +185,19 @@ struct radio_band_stack {
 	int mode_num;		/* the rig file's mode Num, -1 when the file has no such mode */
 	int filter;		/* FIL1-3 */
 	int data;		/* 0 off, 1-3 D1-D3 */
+
+	//
+	// Addition 61: tone and duplex as the register holds them (the rig file's MemFormat from
+	// the frequency on: HF rigs tone mode, tone and TSQL; IC-9700 / 705 / 905 also duplex
+	// and its offset)
+	//
+	bool tone_valid;
+	int tone_mode;		/* 0 off, 1 TONE, 2 TSQL, 3 DTCS, 6-9 combinations (as 16 5D) */
+	int tone_tenths;	/* the repeater tone, 885 = 88.5 Hz; 0 not held */
+	int tsql_tenths;
+	bool dup_valid;
+	int duplex;		/* 0 simplex, 1 DUP-, 2 DUP+ */
+	uint32_t offset_hz;	/* 0 not held */
 };
 
 struct radio_state {
