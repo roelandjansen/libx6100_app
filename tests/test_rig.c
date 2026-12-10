@@ -2823,7 +2823,21 @@ static void test_dv_text(void)
 	CHECK(st->dv.my_valid && strcmp(st->dv.my, "PA0XYZ  ") == 0 && strcmp(st->dv.my_note, "9700") == 0);
 	CHECK(st->dv.tx_valid && strcmp(st->dv.ur, "CQCQCQ  ") == 0 && strcmp(st->dv.r1, "PI1XYZ B") == 0 &&
 		strcmp(st->dv.r2, "PI1XYZ G") == 0);
-	CHECK(rig_set_value(&G_RIG, "DV TX Call", 0, 0) != 0);	/* read only */
+
+	// Addition 64: UR / R1 / R2 set as one 1F 01 frame (24 characters), read back after
+	{
+		static const uint8_t C_SET[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x1f, 0x01,
+			'R', 'E', 'F', '0', '3', '0', 'C', 'L', 'P', 'I', '1', 'U', 'T', 'R', ' ', 'B',
+			'P', 'I', '1', 'U', 'T', 'R', ' ', 'G', 0xfd };
+
+		G.n = 0;
+		CHECK(rig_set_dv_tx(&G_RIG, "REF030CL", "PI1UTR B", "PI1UTR G") == 0);
+		for (ticks = 0; ticks < 100 && !sent(C_GET_TX, sizeof(C_GET_TX)); ticks++)
+			tick_n(1, &t);
+		CHECK(sent(C_SET, sizeof(C_SET)));
+		CHECK(sent(C_GET_TX, sizeof(C_GET_TX)));
+		CHECK(rig_set_dv_tx(&G_RIG, "\xfa", "PI1UTR B", "PI1UTR G") == RIG_ERR_RANGE);
+	}
 }
 
 int main(void)

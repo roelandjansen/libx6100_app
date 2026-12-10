@@ -237,6 +237,9 @@ int rig_memory_group_step(struct rig *r, int dir);
 // Addition 61: a band stacking register's tone and duplex set (after its frequency and mode)
 int rig_band_stack_apply(struct rig *r, uint8_t receiver, const struct radio_band_stack *b);
 
+// Addition 64: D-STAR UR / R1 / R2 set (8 characters each, space padded; printable ASCII)
+int rig_set_dv_tx(struct rig *r, const char *ur, const char *r1, const char *r2);
+
 // Scope fixed edges (addition 20): read one (range 1.., edge 1-4; the answer lands in
 // the table), set one (low and high in Hz, then read back), the last read of one
 int rig_read_fixed_edge(struct rig *r, int range, int edge);

@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// D-STAR routes (core addition 64): each route's UR / R1 / R2 from the local repeater, and
+// the routes told back from what the rig shows (an IC-9700 trace, 2026-12-10)
+//
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "core/dv.h"
+
+static int G_FAILS;
+
+#define CHECK(cond) do { \
+	if (!(cond)) { \
+		fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); \
+		G_FAILS++; \
+	} \
+} while (0)
+
+static int route(enum dv_route kind, const char *target, const char *ur, const char *r1, const char *r2)
+{
+	struct dv_calls c;
+
+	if (dv_route_make(kind, "PI1UTR B", target, &c) != 0)
+		return -1;
+	return strcmp(c.ur, ur) == 0 && strcmp(c.r1, r1) == 0 && strcmp(c.r2, r2) == 0 ? 0 : 1;
+}
+
+static void test_make(void)
+{
+	struct dv_calls c;
+	char gw[DV_FIELD + 1];
+
+	CHECK(dv_gateway_of("PI1UTR B", gw) && strcmp(gw, "PI1UTR G") == 0);
+	CHECK(dv_gateway_of("pi1utr b", gw) && strcmp(gw, "PI1UTR G") == 0);
+	CHECK(!dv_gateway_of("PI1UTR", gw));		/* no module */
+	CHECK(!dv_gateway_of("PI1UTR G", gw));		/* a gateway is no repeater */
+	CHECK(!dv_gateway_of("", gw));
+
+	CHECK(route(DV_LOCAL, NULL, "CQCQCQ  ", "PI1UTR B", "        ") == 0);
+	CHECK(route(DV_GATEWAY, NULL, "CQCQCQ  ", "PI1UTR B", "PI1UTR G") == 0);
+	CHECK(route(DV_CALL, "pa3met", "PA3MET  ", "PI1UTR B", "PI1UTR G") == 0);
+	CHECK(route(DV_REPEATER, "PI1ALK B", "/PI1ALKB", "PI1UTR B", "PI1UTR G") == 0);
+	CHECK(route(DV_REPEATER, "PI1ALKB", "/PI1ALKB", "PI1UTR B", "PI1UTR G") == 0);
+	CHECK(route(DV_REPEATER, "PI1AB C", "/PI1AB C", "PI1UTR B", "PI1UTR G") == 0);
+	CHECK(route(DV_LINK, "REF030 C", "REF030CL", "PI1UTR B", "PI1UTR G") == 0);
+	CHECK(route(DV_LINK, "XLX123B", "XLX123BL", "PI1UTR B", "PI1UTR G") == 0);
+	CHECK(route(DV_UNLINK, NULL, "       U", "PI1UTR B", "PI1UTR G") == 0);
+	CHECK(route(DV_INFO, NULL, "       I", "PI1UTR B", "PI1UTR G") == 0);
+	CHECK(route(DV_ECHO, NULL, "       E", "PI1UTR B", "PI1UTR G") == 0);
+
+	CHECK(route(DV_CALL, "", NULL, NULL, NULL) == -1);
+	CHECK(route(DV_LINK, "REF030", NULL, NULL, NULL) == -1);	/* no module */
+	CHECK(dv_route_make(DV_LOCAL, "        ", NULL, &c) == -1);	/* no repeater */
+}
+
+static void test_of(void)
+{
+	char t[DV_FIELD + 1];
+
+	CHECK(dv_route_of("CQCQCQ  ", "        ", t) == DV_LOCAL);
+	CHECK(dv_route_of("CQCQCQ  ", "PI1UTR G", t) == DV_GATEWAY);
+	CHECK(dv_route_of("/PI1ALKB", "PI1UTR G", t) == DV_REPEATER && strcmp(t, "PI1ALK B") == 0);
+	CHECK(dv_route_of("REF030CL", "PI1UTR G", t) == DV_LINK && strcmp(t, "REF030 C") == 0);
+	CHECK(dv_route_of("       E", "PI1UTR G", t) == DV_ECHO);
+	CHECK(dv_route_of("       U", "PI1UTR G", t) == DV_UNLINK);
+	CHECK(dv_route_of("       I", "PI1UTR G", t) == DV_INFO);
+	CHECK(dv_route_of("PA3MET  ", "PI1UTR G", t) == DV_CALL && strcmp(t, "PA3MET  ") == 0);
+	CHECK(dv_route_of("        ", "        ", t) == DV_NONE);
+	CHECK(strcmp(dv_route_name(DV_GATEWAY), "Gateway CQ") == 0);
+}
+
+int main(void)
+{
+	test_make();
+	test_of();
+	if (G_FAILS != 0) {
+		fprintf(stderr, "test_dv: %d failure(s)\n", G_FAILS);
+		return EXIT_FAILURE;
+	}
+	printf("test_dv: ok\n");
+	return EXIT_SUCCESS;
+}

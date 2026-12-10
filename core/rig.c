@@ -3430,3 +3430,35 @@ int rig_band_stack_apply(struct rig *r, uint8_t receiver, const struct radio_ban
 	}
 	return 0;
 }
+
+//
+// Addition 64 (2026-12-10): D-STAR UR / R1 / R2 set (1F 01, three 8-character fields, as
+// the rig answers them: an IC-9700 trace), the route the client built (core/dv.c), and
+// read back after the set. The one D-STAR set: MY and the TX message stay the rig's
+//
+
+int rig_set_dv_tx(struct rig *r, const char *ur, const char *r1, const char *r2)
+{
+	const int cmd = rig_cmd_index(r, "DV TX Call");
+	const char *const f[3] = { ur, r1, r2 };
+	uint8_t val[24];
+
+	if (!r->have_caps)
+		return RIG_ERR_NO_CAPS;
+	if (cmd < 0 || !r->def.cmds[cmd].set)
+		return RIG_ERR_UNSUPPORTED;
+	for (size_t k = 0; k < 3; k++) {
+		size_t i = 0;
+
+		for (; f[k] != NULL && f[k][i] != '\0' && i < 8; i++) {
+			const unsigned char ch = (unsigned char)f[k][i];
+
+			if (ch < 0x20 || ch > 0x7e)
+				return RIG_ERR_RANGE;	/* printable ASCII only: never an FA-FF byte */
+			val[k * 8 + i] = ch;
+		}
+		for (; i < 8; i++)
+			val[k * 8 + i] = ' ';
+	}
+	return queue_set(r, cmd, 0, val, sizeof(val), false, 0);
+}

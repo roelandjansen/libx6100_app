@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// D-STAR routes (core addition 64): the UR / R1 / R2 call signs a route needs, from the
+// local repeater as the rig has it in R1 ("PI1UTR B"). Each field is 8 characters, upper
+// case, space padded, as the rig's 1F 01 (UR, R1, R2). Routes:
+//
+//	local CQ	UR CQCQCQ	R1 repeater	R2 blank
+//	gateway CQ	UR CQCQCQ	R1 repeater	R2 repeater's gateway ("PI1UTR G")
+//	call		UR the call	R1 repeater	R2 gateway
+//	repeater	UR /PI1ALKB	R1 repeater	R2 gateway	(another repeater, its module)
+//	link		UR REF030CL	R1 repeater	R2 gateway	(reflector, module, L)
+//	unlink / info / echo	UR "       U" / "       I" / "       E", R1, R2 gateway
+//
+
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+
+#define DV_FIELD	8
+
+enum dv_route {
+	DV_NONE,
+	DV_LOCAL,
+	DV_GATEWAY,
+	DV_CALL,
+	DV_REPEATER,
+	DV_LINK,
+	DV_UNLINK,
+	DV_INFO,
+	DV_ECHO
+};
+
+struct dv_calls {
+	char ur[DV_FIELD + 1];
+	char r1[DV_FIELD + 1];
+	char r2[DV_FIELD + 1];
+};
+
+//
+// Fields
+//
+
+// Text to an 8-character field: upper case, space padded, cut at 8
+void dv_field(char out[DV_FIELD + 1], const char *text);
+
+// The local repeater's gateway: its call and G in the 8th place; false when rpt is no
+// repeater (no module letter in the 8th place)
+bool dv_gateway_of(const char *rpt, char out[DV_FIELD + 1]);
+
+//
+// Routes
+//
+
+// A route's three fields. rpt: the local repeater (R1). target: the call (DV_CALL), the
+// repeater "PI1ALK B" or "PI1ALKB" (DV_REPEATER), the reflector "REF030 C" or "REF030C"
+// (DV_LINK); NULL for the others. 0, or -1 when rpt or target do not fit
+int dv_route_make(enum dv_route kind, const char *rpt, const char *target, struct dv_calls *out);
+
+// What a UR / R2 pair is (learning routes from the rig): the kind and, for DV_CALL,
+// DV_REPEATER and DV_LINK, the target as dv_route_make takes it ("PI1ALK B", "REF030 C")
+enum dv_route dv_route_of(const char *ur, const char *r2, char target[DV_FIELD + 1]);
+
+// A route kind's name for a list ("Local CQ", "Gateway CQ", ...)
+const char *dv_route_name(enum dv_route kind);

@@ -1140,6 +1140,16 @@ static void flush_ctl(struct session *s)
 				rc = rig_band_stack_apply(&s->rig, c->vfo, &bs);
 				break;
 			}
+			case SESSION_CTL_DV_TX: {
+				char f[3][9];
+
+				for (int k = 0; k < 3; k++) {
+					memcpy(f[k], c->name + k * 8, 8);
+					f[k][8] = '\0';
+				}
+				rc = rig_set_dv_tx(&s->rig, f[0], f[1], f[2]);
+				break;
+			}
 			case SESSION_CTL_MEM_GROUP:
 				rc = rig_memory_group_step(&s->rig, c->a);
 				break;
@@ -2170,5 +2180,23 @@ int session_band_stack_apply(struct session *s, uint8_t receiver, const struct r
 	c.b = b->tone_tenths;
 	c.c = b->tsql_tenths;
 	c.u = b->offset_hz;
+	return ctl_push(s, &c);
+}
+
+int session_set_dv_tx(struct session *s, const char *ur, const char *r1, const char *r2)
+{
+	const char *const f[3] = { ur, r1, r2 };
+	struct ctl_cmd c;
+
+	memset(&c, 0, sizeof(c));
+	c.op = SESSION_CTL_DV_TX;
+	for (size_t k = 0; k < 3; k++) {
+		size_t i = 0;
+
+		for (; f[k] != NULL && f[k][i] != '\0' && i < 8; i++)
+			c.name[k * 8 + i] = f[k][i];
+		for (; i < 8; i++)
+			c.name[k * 8 + i] = ' ';
+	}
 	return ctl_push(s, &c);
 }

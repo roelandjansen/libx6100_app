@@ -258,7 +258,8 @@ enum session_ctl_op {
 	SESSION_CTL_EDGE,	/* addition 20: a = range, b = edge, vfo = 0 read / 1 set, u = low, c = high */
 	SESSION_CTL_BSTACK,	/* addition 39: a = the band's BSR code */
 	SESSION_CTL_MEM_GROUP,	/* addition 60: a = -1 / +1, the memory group down / up */
-	SESSION_CTL_BSTACK_APPLY	/* addition 61: vfo = receiver, a = flags and modes, b / c = tone / TSQL, u = offset */
+	SESSION_CTL_BSTACK_APPLY,	/* addition 61: vfo = receiver, a = flags and modes, b / c = tone / TSQL, u = offset */
+	SESSION_CTL_DV_TX	/* addition 64: name = UR, R1, R2, 8 characters each */
 };
 
 int session_set_freq(struct session *s, uint8_t vfo, uint64_t hz);
@@ -328,6 +329,8 @@ int session_memory_group_step(struct session *s, int dir);
 // Addition 61: a band stacking register's tone and duplex set on the receiver, after the
 // client set its frequency and mode (the register list's pick)
 int session_band_stack_apply(struct session *s, uint8_t receiver, const struct radio_band_stack *b);
+// Addition 64: D-STAR UR / R1 / R2 set (a route from core/dv.h: dv_route_make)
+int session_set_dv_tx(struct session *s, const char *ur, const char *r1, const char *r2);
 
 // Scope fixed edges (addition 20): the rig file's edge ranges (rig def n_edge_ranges,
 // rigfile_edge_range_hz), four edges each; read one from the rig, set one (low and high
