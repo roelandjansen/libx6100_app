@@ -63,3 +63,36 @@ enum dv_route dv_route_of(const char *ur, const char *r2, char target[DV_FIELD +
 
 // A route kind's name for a list ("Local CQ", "Gateway CQ", ...)
 const char *dv_route_name(enum dv_route kind);
+
+//
+// The book (addition 65): the repeaters, reflectors and calls used, learned from what the
+// rig transmits with (its own DR mode or a client's route), newest first, so a client
+// offers them again. Kept by the client (wfba2.conf, the app's state file) as text:
+// "PI1UTR B,PI1ALK B"
+//
+
+#define DV_BOOK_N	12		/* entries per list */
+
+enum dv_list {
+	DV_LIST_RPT,		/* repeaters with their module: "PI1ALK B" (the local ones too) */
+	DV_LIST_REF,		/* reflectors with their module: "REF030 C" */
+	DV_LIST_CALL,		/* calls: "PA3MET  " */
+	DV_LISTS
+};
+
+struct dv_book {
+	char e[DV_LISTS][DV_BOOK_N][DV_FIELD + 1];
+	int n[DV_LISTS];
+};
+
+// An entry to the front of a list (moved there if it is in it already, the oldest dropped
+// when the list is full); false when it was at the front already or is empty
+bool dv_book_add(struct dv_book *b, enum dv_list list, const char *entry);
+
+// What the rig transmits with: R1 to the repeaters, the route's target to its list. True
+// when the book changed
+bool dv_book_learn(struct dv_book *b, const char *ur, const char *r1, const char *r2);
+
+// One list as "PI1UTR B,PI1ALK B" (into out, size bytes), and back
+void dv_book_format(const struct dv_book *b, enum dv_list list, char *out, size_t size);
+void dv_book_parse(struct dv_book *b, enum dv_list list, const char *text);

@@ -163,3 +163,91 @@ const char *dv_route_name(enum dv_route kind)
 
 	return (size_t)kind < sizeof(C_NAMES) / sizeof(C_NAMES[0]) ? C_NAMES[kind] : "-";
 }
+
+//
+// The book (addition 65): repeaters, reflectors and calls used, newest first. See dv.h
+//
+
+bool dv_book_add(struct dv_book *b, enum dv_list list, const char *entry)
+{
+	char f[DV_FIELD + 1];
+	int at;
+
+	dv_field(f, entry);
+	if (f[0] == ' ' || list < 0 || list >= DV_LISTS)
+		return false;
+	for (at = 0; at < b->n[list]; at++)
+		if (strcmp(b->e[list][at], f) == 0)
+			break;
+	if (at == 0 && b->n[list] > 0)
+		return false;		/* at the front already */
+	if (at == b->n[list]) {
+		if (b->n[list] < DV_BOOK_N)
+			b->n[list]++;
+		at = b->n[list] - 1;	/* the oldest drops out when full */
+	}
+	memmove(b->e[list][1], b->e[list][0], (size_t)at * sizeof(b->e[list][0]));
+	memcpy(b->e[list][0], f, sizeof(f));
+	return true;
+}
+
+bool dv_book_learn(struct dv_book *b, const char *ur, const char *r1, const char *r2)
+{
+	char target[DV_FIELD + 1];
+	char gw[DV_FIELD + 1];
+	bool changed = false;
+
+	if (dv_gateway_of(r1, gw))
+		changed |= dv_book_add(b, DV_LIST_RPT, r1);
+	switch (dv_route_of(ur, r2, target)) {
+	case DV_REPEATER:
+		changed |= dv_book_add(b, DV_LIST_RPT, target);
+		break;
+	case DV_LINK:
+		changed |= dv_book_add(b, DV_LIST_REF, target);
+		break;
+	case DV_CALL:
+		changed |= dv_book_add(b, DV_LIST_CALL, target);
+		break;
+	default:
+		break;
+	}
+	return changed;
+}
+
+void dv_book_format(const struct dv_book *b, enum dv_list list, char *out, size_t size)
+{
+	size_t n = 0;
+
+	if (size == 0)
+		return;
+	out[0] = '\0';
+	for (int i = 0; i < b->n[list] && n + DV_FIELD + 2 <= size; i++) {
+		if (i > 0)
+			out[n++] = ',';
+		memcpy(out + n, b->e[list][i], DV_FIELD);
+		n += DV_FIELD;
+		out[n] = '\0';
+	}
+}
+
+void dv_book_parse(struct dv_book *b, enum dv_list list, const char *text)
+{
+	const char *p = text;
+
+	b->n[list] = 0;
+	while (p != NULL && *p != '\0' && b->n[list] < DV_BOOK_N) {
+		const char *comma = strchr(p, ',');
+		const size_t len = comma != NULL ? (size_t)(comma - p) : strlen(p);
+		char one[DV_FIELD + 1];
+
+		if (len > 0 && len <= DV_FIELD) {
+			memcpy(one, p, len);
+			one[len] = '\0';
+			dv_field(b->e[list][b->n[list]], one);
+			if (b->e[list][b->n[list]][0] != ' ')
+				b->n[list]++;
+		}
+		p = comma != NULL ? comma + 1 : NULL;
+	}
+}

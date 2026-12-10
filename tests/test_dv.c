@@ -72,10 +72,48 @@ static void test_of(void)
 	CHECK(strcmp(dv_route_name(DV_GATEWAY), "Gateway CQ") == 0);
 }
 
+// Addition 65: the book, learned from UR / R1 / R2 (the IC-9700 trace's routes)
+static void test_book(void)
+{
+	struct dv_book b;
+	char t[256];
+
+	memset(&b, 0, sizeof(b));
+	CHECK(dv_book_learn(&b, "CQCQCQ  ", "PI1UTR B", "        "));		/* local CQ: the repeater */
+	CHECK(!dv_book_learn(&b, "CQCQCQ  ", "PI1UTR B", "PI1UTR G"));	/* nothing new */
+	CHECK(dv_book_learn(&b, "/PI1ALKB", "PI1UTR B", "PI1UTR G"));	/* another repeater */
+	CHECK(b.n[DV_LIST_RPT] == 2 && strcmp(b.e[DV_LIST_RPT][0], "PI1ALK B") == 0);
+	CHECK(dv_book_learn(&b, "REF030CL", "PI1UTR B", "PI1UTR G"));
+	CHECK(b.n[DV_LIST_REF] == 1 && strcmp(b.e[DV_LIST_REF][0], "REF030 C") == 0);
+	CHECK(dv_book_learn(&b, "PA3MET  ", "PI1UTR B", "PI1UTR G"));
+	CHECK(b.n[DV_LIST_CALL] == 1 && strcmp(b.e[DV_LIST_CALL][0], "PA3MET  ") == 0);
+	CHECK(!dv_book_learn(&b, "       E", "PI1UTR B", "PI1UTR G"));	/* R1 went back to the front with REF030CL */
+	CHECK(strcmp(b.e[DV_LIST_RPT][0], "PI1UTR B") == 0 && b.n[DV_LIST_RPT] == 2);
+
+	// Full: the oldest goes
+	for (int i = 0; i < DV_BOOK_N + 2; i++) {
+		char ref[16];
+
+		snprintf(ref, sizeof(ref), "XLX%03d A", i);
+		dv_book_add(&b, DV_LIST_REF, ref);
+	}
+	CHECK(b.n[DV_LIST_REF] == DV_BOOK_N);
+	CHECK(strcmp(b.e[DV_LIST_REF][0], "XLX013 A") == 0);
+
+	// Through the text and back
+	dv_book_format(&b, DV_LIST_RPT, t, sizeof(t));
+	CHECK(strcmp(t, "PI1UTR B,PI1ALK B") == 0);
+	memset(&b, 0, sizeof(b));
+	dv_book_parse(&b, DV_LIST_RPT, "PI1UTR B,pi1alk b,,TOOLONGXX,PI1XYZ C");
+	CHECK(b.n[DV_LIST_RPT] == 3 && strcmp(b.e[DV_LIST_RPT][1], "PI1ALK B") == 0 &&
+		strcmp(b.e[DV_LIST_RPT][2], "PI1XYZ C") == 0);
+}
+
 int main(void)
 {
 	test_make();
 	test_of();
+	test_book();
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_dv: %d failure(s)\n", G_FAILS);
 		return EXIT_FAILURE;

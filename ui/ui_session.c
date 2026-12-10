@@ -225,6 +225,11 @@ static bool op_get_band_stack(void *ctx, struct radio_band_stack *out, uint32_t 
 	return session_get_band_stack(ctx, out);
 }
 
+static int op_set_dv_tx(void *ctx, const char *ur, const char *r1, const char *r2)
+{
+	return session_set_dv_tx(ctx, ur, r1, r2);
+}
+
 static int op_band_stack_apply(void *ctx, const struct radio_band_stack *b)
 {
 	return session_band_stack_apply(ctx, sel_slot(ctx), b);
@@ -273,5 +278,6 @@ void ui_ops_from_session(struct ui_ops *ops, struct session *s)
 	ops->get_band_stack = op_get_band_stack;
 	ops->read_band_stack_reg = op_read_band_stack_reg;
 	ops->band_stack_apply = op_band_stack_apply;
+	ops->set_dv_tx = op_set_dv_tx;
 	ops->get_band_stack_regs = op_get_band_stack_regs;
 }

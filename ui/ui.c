@@ -15,6 +15,7 @@
 #include <time.h>
 
 #include "core/audio_rx.h"
+#include "core/dv.h"
 #include "core/rigfile.h"
 #include "ui/ui_chooser.h"
 #include "ui/ui_meter.h"
@@ -84,6 +85,8 @@ static struct {
 	//
 	lv_obj_t *l_freq;
 	lv_obj_t *l_mode;
+	struct dv_book dv_book;		/* D-STAR: repeaters, reflectors, calls used (2026-12-10) */
+	char dv_learned[3][DV_FIELD + 1];	/* UR / R1 / R2 last learned from */
 	lv_obj_t *l_filter;
 	lv_obj_t *l_step;
 	lv_obj_t *l_agc;
@@ -499,7 +502,7 @@ void ui_set_state_path(const char *path)
 static void state_load(void)
 {
 	FILE *f;
-	char line[64];
+	char line[160];	/* a D-STAR list: twelve of nine characters */
 
 	if (G_STATE_PATH[0] == '\0' || (f = fopen(G_STATE_PATH, "r")) == NULL)
 		return;
@@ -509,7 +512,12 @@ static void state_load(void)
 
 		if (sscanf(line, "step %u", &hz) == 1)
 			G.last_step = hz;
-		else if (sscanf(line, "mode %d %u", &num, &hz) == 2 && num >= 0 && num < C_MODE_STEPS)
+		else if (strncmp(line, "dv_rpt ", 7) == 0 || strncmp(line, "dv_ref ", 7) == 0 || strncmp(line, "dv_call ", 8) == 0) {
+			const enum dv_list l = line[5] == 't' ? DV_LIST_RPT : line[5] == 'f' ? DV_LIST_REF : DV_LIST_CALL;	/* dv_rp(t), dv_re(f), dv_ca(l)l */
+
+			line[strcspn(line, "\r\n")] = '\0';
+			dv_book_parse(&G.dv_book, l, strchr(line, ' ') + 1);
+		} else if (sscanf(line, "mode %d %u", &num, &hz) == 2 && num >= 0 && num < C_MODE_STEPS)
 			G.mode_step[num] = hz;
 	}
 	fclose(f);
@@ -530,8 +538,121 @@ static void state_save(void)
 	for (i = 0; i < C_MODE_STEPS; i++)
 		if (G.mode_step[i] != 0)
 			fprintf(f, "mode %d %u\n", i, (unsigned int)G.mode_step[i]);
+	{
+		static const char *const C_KEYS[DV_LISTS] = { "dv_rpt", "dv_ref", "dv_call" };
+		char t[DV_BOOK_N * (DV_FIELD + 1) + 1];
+
+		for (int l = 0; l < DV_LISTS; l++) {
+			dv_book_format(&G.dv_book, (enum dv_list)l, t, sizeof(t));
+			if (t[0] != '\0')
+				fprintf(f, "%s %s\n", C_KEYS[l], t);
+		}
+	}
 	if (fclose(f) == 0)
 		rename(tmp, G_STATE_PATH);
+}
+
+//
+// D-STAR (2026-12-10, core additions 63-65): a long press on the mode in DV lists the
+// routes from the local repeater the rig has in R1: local CQ, gateway CQ, echo, info,
+// unlink, then the reflectors, repeaters and calls used before (the book, learned from
+// what the rig transmits with, its own DR mode too). The route in use is marked
+//
+
+static struct {
+	enum dv_route kind[UI_CHOOSER_MAX];
+	char target[UI_CHOOSER_MAX][DV_FIELD + 1];
+	char text[UI_CHOOSER_MAX][32];
+	size_t n;
+} G_DVC;
+
+static void dvc_add(enum dv_route kind, const char *target)
+{
+	const size_t i = G_DVC.n;
+
+	if (i >= UI_CHOOSER_MAX)
+		return;
+	G_DVC.kind[i] = kind;
+	snprintf(G_DVC.target[i], sizeof(G_DVC.target[i]), "%s", target != NULL ? target : "");
+	if (target != NULL)
+		snprintf(G_DVC.text[i], sizeof(G_DVC.text[i]), "%s %s",
+			kind == DV_LINK ? "Link" : kind == DV_REPEATER ? "Rpt" : "Call", target);
+	else
+		snprintf(G_DVC.text[i], sizeof(G_DVC.text[i]), "%s", dv_route_name(kind));
+	G_DVC.n++;
+}
+
+static void on_dv_chosen(int idx, void *ud)
+{
+	struct dv_calls c;
+	const char *target;
+
+	(void)ud;
+	if (idx < 0 || (size_t)idx >= G_DVC.n || G.ops.set_dv_tx == NULL)
+		return;
+	target = G_DVC.target[idx][0] != '\0' ? G_DVC.target[idx] : NULL;
+	if (dv_route_make(G_DVC.kind[idx], G.st.dv.r1, target, &c) != 0)
+		return;
+	if (G.ops.set_dv_tx(G.ops.ctx, c.ur, c.r1, c.r2) == 0 && target != NULL) {
+		const enum dv_list l = G_DVC.kind[idx] == DV_LINK ? DV_LIST_REF :
+			G_DVC.kind[idx] == DV_REPEATER ? DV_LIST_RPT : DV_LIST_CALL;
+
+		if (dv_book_add(&G.dv_book, l, target))
+			state_save();
+	}
+}
+
+void ui_dv_routes_open(void)
+{
+	static const enum dv_route C_FIXED[] = { DV_LOCAL, DV_GATEWAY, DV_ECHO, DV_INFO, DV_UNLINK };
+	const struct radio_mode *m = &G.st.rx[act_rx()].mode[0];
+	const char *names[UI_CHOOSER_MAX];
+	char gw[DV_FIELD + 1];
+	char now_target[DV_FIELD + 1];
+	char title[64];
+	enum dv_route now;
+	int sel = -1;
+
+	if (!m->valid || strcmp(m->name, "DV") != 0 || G.ops.set_dv_tx == NULL || !G.st.dv.tx_valid ||
+			!dv_gateway_of(G.st.dv.r1, gw))
+		return;	/* no repeater in R1: the routes start from one */
+	now = dv_route_of(G.st.dv.ur, G.st.dv.r2, now_target);
+	G_DVC.n = 0;
+	for (size_t i = 0; i < sizeof(C_FIXED) / sizeof(C_FIXED[0]); i++)
+		dvc_add(C_FIXED[i], NULL);
+	for (int i = 0; i < G.dv_book.n[DV_LIST_REF]; i++)
+		dvc_add(DV_LINK, G.dv_book.e[DV_LIST_REF][i]);
+	for (int i = 0; i < G.dv_book.n[DV_LIST_RPT]; i++)
+		if (strcmp(G.dv_book.e[DV_LIST_RPT][i], G.st.dv.r1) != 0)	/* not the local one */
+			dvc_add(DV_REPEATER, G.dv_book.e[DV_LIST_RPT][i]);
+	for (int i = 0; i < G.dv_book.n[DV_LIST_CALL]; i++)
+		dvc_add(DV_CALL, G.dv_book.e[DV_LIST_CALL][i]);
+	for (size_t i = 0; i < G_DVC.n; i++) {
+		names[i] = G_DVC.text[i];
+		if (sel < 0 && G_DVC.kind[i] == now && (G_DVC.target[i][0] == '\0' || strcmp(G_DVC.target[i], now_target) == 0))
+			sel = (int)i;
+	}
+	snprintf(title, sizeof(title), "D-STAR via %s", G.st.dv.r1);
+	ui_chooser_open(title, names, G_DVC.n, sel, on_dv_chosen, NULL);
+}
+
+static void on_mode_long(lv_event_t *e)
+{
+	(void)e;
+	ui_dv_routes_open();
+}
+
+// The book learns what the rig transmits with (each refresh; saved when it changed)
+static void dv_learn(void)
+{
+	if (!G.st.dv.tx_valid || (strcmp(G.dv_learned[0], G.st.dv.ur) == 0 &&
+			strcmp(G.dv_learned[1], G.st.dv.r1) == 0 && strcmp(G.dv_learned[2], G.st.dv.r2) == 0))
+		return;
+	snprintf(G.dv_learned[0], sizeof(G.dv_learned[0]), "%s", G.st.dv.ur);
+	snprintf(G.dv_learned[1], sizeof(G.dv_learned[1]), "%s", G.st.dv.r1);
+	snprintf(G.dv_learned[2], sizeof(G.dv_learned[2]), "%s", G.st.dv.r2);
+	if (dv_book_learn(&G.dv_book, G.st.dv.ur, G.st.dv.r1, G.st.dv.r2))
+		state_save();
 }
 
 static void on_step_chosen(int idx, void *ud)
@@ -1993,7 +2114,12 @@ static void build_freq(lv_obj_t *scr)
 	lv_obj_set_ext_click_area(G.l_band_up, U(8));
 
 	r = row(scr, U(32));
-	G.l_mode = tap_label(r, G.f_large, C_ACCENT, "---", on_mode);
+	// MODE: a tap the mode chooser, a long press in DV the D-STAR routes (2026-12-10)
+	G.l_mode = label(r, G.f_large, C_ACCENT, "---");
+	lv_obj_add_flag(G.l_mode, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_set_ext_click_area(G.l_mode, U(8));
+	lv_obj_add_event_cb(G.l_mode, on_mode, LV_EVENT_SHORT_CLICKED, NULL);
+	lv_obj_add_event_cb(G.l_mode, on_mode_long, LV_EVENT_LONG_PRESSED, NULL);
 	// FIL: a tap the next filter, a long press its width (short click: no cycle after it)
 	G.l_filter = label(r, G.f_large, C_ACCENT, "FIL-");
 	lv_obj_add_flag(G.l_filter, LV_OBJ_FLAG_CLICKABLE);
@@ -2934,4 +3060,5 @@ void ui_poll(void)
 	update_lines();
 	update_meter();
 	update_overlay();
+	dv_learn();	/* D-STAR: the routes used, 2026-12-10 */
 }

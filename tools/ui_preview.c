@@ -3,7 +3,7 @@
 // Host preview of the operating screen: renders the UI with made-up radio
 // data into memory and writes it as a binary PPM.
 //
-//	ui-preview <font.ttf> <out.ppm> [width] [height] [mode|keypad|tx|refuse1|refuse2]
+//	ui-preview <font.ttf> <out.ppm> [width] [height] [mode|keypad|tx|refuse1|refuse2|dv]
 //	(UI_PREVIEW_MONO=<mono.ttf>: the monospace font the app uses on Android)
 //
 
@@ -30,6 +30,7 @@ static struct {
 	uint32_t step;
 	bool tx;
 	int refusing;		/* refuse1 / refuse2: the rig refusing commands (addition 59) */
+	bool dv;		/* dv: an IC-9700 in DV, the D-STAR routes open (2026-12-10) */
 } G;
 
 static uint32_t tick_ms(void)
@@ -200,6 +201,15 @@ static void op_set_volume(void *ctx, uint8_t v)
 	(void)v;
 }
 
+static int op_set_dv_tx(void *ctx, const char *ur, const char *r1, const char *r2)
+{
+	(void)ctx;
+	(void)ur;
+	(void)r1;
+	(void)r2;
+	return 0;
+}
+
 static int op_ptt(void *ctx, int on)
 {
 	(void)ctx;
@@ -224,6 +234,17 @@ static void fake_state(void)
 	rx->mode[0].filter = 2;
 	snprintf(rx->mode[0].name, sizeof(rx->mode[0].name), "USB");
 	snprintf(rx->mode[0].filter_name, sizeof(rx->mode[0].filter_name), "FIL2");
+	if (G.dv) {
+		snprintf(G.st.model, sizeof(G.st.model), "IC-9700");
+		snprintf(rx->mode[0].name, sizeof(rx->mode[0].name), "DV");
+		rx->freq_hz[0] = 438412500;
+		G.st.dv.my_valid = true;
+		snprintf(G.st.dv.my, sizeof(G.st.dv.my), "PA0FAK  ");
+		G.st.dv.tx_valid = true;
+		snprintf(G.st.dv.ur, sizeof(G.st.dv.ur), "REF030CL");
+		snprintf(G.st.dv.r1, sizeof(G.st.dv.r1), "PI1UTR B");
+		snprintf(G.st.dv.r2, sizeof(G.st.dv.r2), "PI1UTR G");
+	}
 	rx->scope.mode.valid = true;
 	rx->scope.mode.value = 0;
 	rx->scope.span_hz.valid = true;
@@ -295,7 +316,7 @@ int main(int argc, char **argv)
 	int i;
 
 	if (argc < 3) {
-		fprintf(stderr, "usage: %s <font.ttf> <out.ppm> [width] [height] [mode|keypad|tx|refuse1|refuse2]\n", argv[0]);
+		fprintf(stderr, "usage: %s <font.ttf> <out.ppm> [width] [height] [mode|keypad|tx|refuse1|refuse2|dv]\n", argv[0]);
 		return EXIT_FAILURE;
 	}
 	G.w = argc > 3 ? (int32_t)strtol(argv[3], NULL, 10) : 480;
@@ -303,6 +324,7 @@ int main(int argc, char **argv)
 	G.step = 100;
 	G.tx = strcmp(what, "tx") == 0;
 	G.refusing = strcmp(what, "refuse1") == 0 ? 1 : strcmp(what, "refuse2") == 0 ? 2 : 0;
+	G.dv = strcmp(what, "dv") == 0;
 	G.rig_ok = rigfile_load(&G.rig, "rigs/X6100.rig", err, sizeof(err)) == 0;
 	fake_state();
 
@@ -344,6 +366,7 @@ int main(int argc, char **argv)
 	ops.get_lock = op_get_lock;
 	ops.set_volume = op_set_volume;
 	ops.ptt = op_ptt;
+	ops.set_dv_tx = op_set_dv_tx;
 	ops.ptt_heartbeat = op_i;
 	ops.atu_tune = op_i;
 
@@ -364,6 +387,8 @@ int main(int argc, char **argv)
 		for (k = 0; k < G.rig.n_modes && k < 8; k++)
 			names[k] = G.rig.modes[k].name;
 		ui_chooser_open("Mode", names, k, 1, NULL, NULL);
+	} else if (G.dv) {
+		ui_dv_routes_open();
 	} else if (strcmp(what, "keypad") == 0) {
 		ui_keypad_open("Frequency (MHz)", NULL, NULL);
 	}

@@ -98,6 +98,8 @@ struct ui_ops {
 	// Addition 61: a register's tone and duplex set on the selected receiver, after its
 	// frequency and mode. NULL: not offered
 	int (*band_stack_apply)(void *ctx, const struct radio_band_stack *b);
+	// Addition 64: D-STAR UR / R1 / R2 set (core/dv.h builds them). NULL: not offered
+	int (*set_dv_tx)(void *ctx, const char *ur, const char *r1, const char *r2);
 };
 
 //
@@ -129,6 +131,9 @@ void ui_destroy(void);
 //
 
 void ui_poll(void);
+
+// The D-STAR routes (2026-12-10): as a long press on the mode in DV (a front panel key)
+void ui_dv_routes_open(void);
 
 //
 // Platform events
