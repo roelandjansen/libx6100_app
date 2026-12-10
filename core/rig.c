@@ -182,6 +182,7 @@ static const struct kind_entry C_KINDS[] = {
 	{ "Memory Write", K_ACTION, 0, 0 },		/* addition 19 */
 	{ "Memory to VFO", K_ACTION, 0, 0 },		/* addition 19 */
 	{ "Memory Clear", K_ACTION, 0, 0 },		/* addition 19 */
+	{ "VFO Mode", K_ACTION, 0, 0 },			/* addition 67: 07, VFO mode (DR left) */
 
 	// Addition 20 (2026-11-28): the scope during TX, the scope fixed edges
 	{ "Scope During TX", K_BOOL, F(scope_during_tx), 0 },
@@ -2658,6 +2659,26 @@ int rig_set_mode(struct rig *r, uint8_t vfo, int mode_num, int data, int filter)
 	if (r->def.n_filters > 0 && !wfm)
 		val[n++] = (uint8_t)filter;
 
+	// Addition 67 (2026-12-10): out of DV to another mode, the rig's VFO mode first (07), as
+	// the rig's own CALL/DR key: an IC-9700 in DR stayed in DR (M-CH) with the new mode on
+	// the repeater's frequency. The rig goes to its VFO (frequency, duplex, tone of its own)
+	// and the mode is set there. Only where the rig file has VFO Mode (IC-9700 / 705 / 905)
+	if (vfo == 0) {
+		const struct radio_mode *cur = &r->st.rx[r->st.rx_absolute && sub_is_selected(r) ? 1 : 0].mode[0];
+		const int vm = rig_cmd_index(r, "VFO Mode");
+		static const uint8_t C_NONE = 0;
+		bool to_dv = false;
+
+		for (i = 0; i < r->def.n_modes; i++)
+			if (r->def.modes[i].num == mode_num && strcmp(r->def.modes[i].name, "DV") == 0)
+				to_dv = true;
+		if (vm >= 0 && r->def.cmds[vm].set && cur->valid && strcmp(cur->name, "DV") == 0 && !to_dv) {
+			const int rc = queue_set_u(r, vm, 0, &C_NONE, 0, false, 0, false);
+
+			if (rc != 0)
+				return rc;
+		}
+	}
 	return queue_set(r, cmd, 0, val, n, false, 0);
 }
 

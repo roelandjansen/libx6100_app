@@ -2840,6 +2840,58 @@ static void test_dv_text(void)
 	}
 }
 
+//
+// Addition 67: out of DV to another mode the rig's VFO mode first (07), as its CALL/DR key
+// (an IC-9700 in DR stayed in DR with FM on the repeater); not between other modes
+//
+
+static int frame_at(const uint8_t *f, size_t len)
+{
+	for (size_t i = 0; i < G.n && i < C_MAX_OUT; i++)
+		if (G.len[i] == len && memcmp(G.f[i], f, len) == 0)
+			return (int)i;
+	return -1;
+}
+
+static void test_dv_leaves_dr(void)
+{
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_DV_NOW[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x26, 0x00, 0x17, 0x00, 0x01, 0xfd };
+	static const uint8_t C_FM_NOW[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x26, 0x00, 0x05, 0x00, 0x01, 0xfd };
+	static const uint8_t C_VFO_MODE[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x07, 0xfd };
+	int64_t t = 0;
+	int ticks;
+	int vfo_at;
+	int mode_at = -1;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_9700, sizeof(C_ID_9700));
+	CHECK(G_RIG.have_caps);
+	feed(C_DV_NOW, sizeof(C_DV_NOW));
+	CHECK(G_RIG.st.rx[0].mode[0].valid && strcmp(G_RIG.st.rx[0].mode[0].name, "DV") == 0);
+
+	G.n = 0;
+	CHECK(rig_set_mode(&G_RIG, 0, 5, 0, 1) == 0);	/* FM */
+	for (ticks = 0; ticks < 100 && mode_at < 0; ticks++) {
+		tick_n(1, &t);
+		for (size_t i = 0; i < G.n && i < C_MAX_OUT; i++)
+			if (G.len[i] >= 8 && G.f[i][4] == 0x26 && G.f[i][5] == 0x00 && G.f[i][6] == 0x05)
+				mode_at = (int)i;
+	}
+	vfo_at = frame_at(C_VFO_MODE, sizeof(C_VFO_MODE));
+	CHECK(vfo_at >= 0 && mode_at > vfo_at);
+
+	// FM to USB: no VFO mode
+	feed(C_FM_NOW, sizeof(C_FM_NOW));
+	G.n = 0;
+	CHECK(rig_set_mode(&G_RIG, 0, 1, 0, 1) == 0);
+	for (ticks = 0; ticks < 100; ticks++)
+		tick_n(1, &t);
+	CHECK(frame_at(C_VFO_MODE, sizeof(C_VFO_MODE)) < 0);
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -2879,6 +2931,7 @@ int main(void)
 	test_memory_group();
 	test_band_stack_tone();
 	test_dv_text();
+	test_dv_leaves_dr();
 	test_band_groups();
 	test_tx_dup_main();
 	test_sat_mode_off();
