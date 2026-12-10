@@ -159,6 +159,7 @@ struct rig {
 	//
 	struct radio_memory mem[RIG_MAX_MEMORIES];
 	int mem_group;		// addition 54: the band group the table holds (MemGroups rigs: IC-9700), 0 none
+	int mem_group_user;	// addition 60: the group picked with GROUP down / up (Memory Group), -1 none
 	uint32_t mem_seq;
 
 	//
@@ -228,6 +229,9 @@ bool rig_get_memory(const struct rig *r, int channel, struct radio_memory *out);
 // Addition 19: select the channel, then Memory Write (the selected receiver's VFO into
 // it), Memory to VFO or Memory Clear, in that order through the queue
 int rig_memory_action(struct rig *r, int channel, const char *action);
+
+// Addition 60: the memory group down (-1) / up (+1), round, on a rig with Memory Group
+int rig_memory_group_step(struct rig *r, int dir);
 
 // Scope fixed edges (addition 20): read one (range 1.., edge 1-4; the answer lands in
 // the table), set one (low and high in Hz, then read back), the last read of one

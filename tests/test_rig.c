@@ -2638,6 +2638,54 @@ static void test_refusing(void)
 	CHECK(st->refusing.value == 1);
 }
 
+//
+// Addition 60: GROUP down / up on an IC-705 (Memory Group, 08 A0, groups 00-99): the rig
+// set to the group, round at the ends, and the channels read from it; the IC-9700 has no
+// Memory Group (a group per band)
+//
+
+static void test_memory_group(void)
+{
+	static const uint8_t C_ID_705[] = { 0xfe, 0xfe, 0xe1, 0xa4, 0x19, 0x00, 0xa4, 0xfd };
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_GROUP_01[] = { 0xfe, 0xfe, 0xa4, 0xe1, 0x08, 0xa0, 0x00, 0x01, 0xfd };
+	static const uint8_t C_GROUP_99[] = { 0xfe, 0xfe, 0xa4, 0xe1, 0x08, 0xa0, 0x00, 0x99, 0xfd };
+	static const uint8_t C_READ_99_5[] = { 0xfe, 0xfe, 0xa4, 0xe1, 0x1a, 0x00, 0x00, 0x99, 0x00, 0x05, 0xfd };
+	const struct radio_state *st = &G_RIG.st;
+	int64_t t = 0;
+	int ticks;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_705, sizeof(C_ID_705));
+	CHECK(G_RIG.have_caps);
+
+	G.n = 0;
+	CHECK(rig_memory_group_step(&G_RIG, 1) == 0);
+	CHECK(st->mem_group.valid && st->mem_group.value == 1);
+	for (ticks = 0; ticks < 50 && !sent(C_GROUP_01, sizeof(C_GROUP_01)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GROUP_01, sizeof(C_GROUP_01)));
+
+	G.n = 0;
+	CHECK(rig_memory_group_step(&G_RIG, -1) == 0);
+	CHECK(rig_memory_group_step(&G_RIG, -1) == 0);	/* 00 down: round to 99 */
+	CHECK(st->mem_group.value == 99);
+	CHECK(rig_read_memory(&G_RIG, 5) == 0);
+	for (ticks = 0; ticks < 400 && !sent(C_READ_99_5, sizeof(C_READ_99_5)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GROUP_99, sizeof(C_GROUP_99)));
+	CHECK(sent(C_READ_99_5, sizeof(C_READ_99_5)));
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_9700, sizeof(C_ID_9700));
+	CHECK(G_RIG.have_caps);
+	CHECK(rig_memory_group_step(&G_RIG, 1) == RIG_ERR_UNSUPPORTED);
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -2674,6 +2722,7 @@ int main(void)
 	test_dup_offset();
 	test_service_block();
 	test_refusing();
+	test_memory_group();
 	test_band_groups();
 	test_tx_dup_main();
 	test_sat_mode_off();

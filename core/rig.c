@@ -2174,6 +2174,7 @@ void rig_init(struct rig *r, const char *rig_dir, uint32_t baudrate, int poll_ms
 	r->civ_addr = 0x00;
 	r->counter = RIG_PRIO_IMMEDIATE;
 	r->xchg_on = true;	/* addition 27 */
+	r->mem_group_user = -1;	/* addition 60: the group follows the band until one is picked */
 	for (i = 0; i < RADIO_MAX_RX; i++)
 		scope_asm_reset(&r->scope[i]);
 	set_interval(r);
@@ -2888,12 +2889,55 @@ static int mem_group_now(struct rig *r, size_t *len)
 		g = rigfile_band_group(&r->def, r->st.rx[0].freq_hz[0]);
 	if (g < 1 || (r->def.mem_groups > 0 && g > r->def.mem_groups))
 		g = a->len == 1 ? 1 : 0;
+	if (r->mem_group_user >= 0)
+		g = r->mem_group_user;	/* addition 60: the one picked with GROUP */
 	if (g != r->mem_group) {
 		memset(r->mem, 0, sizeof(r->mem));
 		r->mem_group = g;
 		r->mem_seq++;
 	}
+	r->st.mem_group.valid = true;
+	r->st.mem_group.value = g;
 	return g;
+}
+
+//
+// Addition 60 (2026-12-10): GROUP down / up on a rig with Memory Group (08 A0: IC-705,
+// IC-905, groups 00-99). The rig is set to the group (two BCD bytes, as the group in the
+// memory reads; Max=100 in the rig file needs two) and the channels are read from it.
+// The command is set only: a group changed on the rig itself is not seen. Without it (the
+// IC-9700: a group per band) the group follows MAIN's band
+//
+
+int rig_memory_group_step(struct rig *r, int dir)
+{
+	const int cmd = rig_cmd_index(r, "Memory Group");
+	const int first = 0;
+	const int count = r->def.mem_groups > 0 ? r->def.mem_groups : 1;
+	size_t glen = 0;
+	int g;
+	struct rig_item it;
+
+	if (!r->have_caps)
+		return RIG_ERR_NO_CAPS;
+	if (cmd < 0 || !r->def.cmds[cmd].set || mem_group_now(r, &glen) < 0 || glen != 2)
+		return RIG_ERR_UNSUPPORTED;
+	g = r->mem_group - first + (dir < 0 ? -1 : 1);
+	g = first + (g % count + count) % count;	/* round */
+	r->mem_group_user = g;
+	(void)mem_group_now(r, &glen);	/* a new group: the table empties */
+
+	memset(&it, 0, sizeof(it));
+	it.cmd = cmd;
+	it.has_value = true;
+	it.value = g;
+	it.range_check = false;
+	it.val[0] = bcd_encode_char(g / 100);
+	it.val[1] = bcd_encode_char(g % 100);
+	it.vlen = 2;
+	rig_queue_add(r, RIG_PRIO_IMMEDIATE, &it, false);
+	r->chg_extra |= RADIO_CHG_RIG;
+	return 0;
 }
 
 int rig_read_memory(struct rig *r, int channel)

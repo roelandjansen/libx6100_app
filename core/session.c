@@ -1125,6 +1125,9 @@ static void flush_ctl(struct session *s)
 				rc = c->vfo != 0 ? rig_set_fixed_edge(&s->rig, c->a, c->b, c->u, (uint64_t)c->c) :
 					rig_read_fixed_edge(&s->rig, c->a, c->b);
 				break;
+			case SESSION_CTL_MEM_GROUP:
+				rc = rig_memory_group_step(&s->rig, c->a);
+				break;
 			case SESSION_CTL_BSTACK:
 				rc = c->b >= 1 ? rig_read_band_stack_reg(&s->rig, c->a, c->b) : rig_read_band_stack(&s->rig, c->a);
 				break;
@@ -2127,4 +2130,14 @@ uint32_t session_get_band_stack_regs(struct session *s, struct radio_band_stack 
 	seq = s->bstack_reg_seq;
 	pthread_mutex_unlock(&s->lock);
 	return seq;
+}
+
+int session_memory_group_step(struct session *s, int dir)
+{
+	struct ctl_cmd c;
+
+	memset(&c, 0, sizeof(c));
+	c.op = SESSION_CTL_MEM_GROUP;
+	c.a = dir < 0 ? -1 : 1;
+	return ctl_push(s, &c);
 }
