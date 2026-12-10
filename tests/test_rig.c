@@ -2624,6 +2624,18 @@ static void test_refusing(void)
 	CHECK(st->refusing.valid && st->refusing.value == 1);
 	rig_input(&G_RIG, C_RF_POWER, sizeof(C_RF_POWER), t);
 	CHECK(st->refusing.value == 0);
+
+	// Keyed (2026-12-10): reads refused in TX do not count, nor for 2 s after; later
+	// they do again
+	rig_input(&G_RIG, (const uint8_t[]){ 0xfe, 0xfe, 0xe1, 0xa2, 0x1c, 0x00, 0x01, 0xfd }, 8, t);
+	CHECK(st->transmit.valid && st->transmit.value == 1);
+	(void)refuse_run_ms(8000, false, &t);
+	CHECK(st->refusing.value == 0);
+	rig_input(&G_RIG, (const uint8_t[]){ 0xfe, 0xfe, 0xe1, 0xa2, 0x1c, 0x00, 0x00, 0xfd }, 8, t);
+	(void)refuse_run_ms(1000, false, &t);
+	CHECK(st->refusing.value == 0);
+	(void)refuse_run_ms(8000, false, &t);
+	CHECK(st->refusing.value == 1);
 }
 
 int main(void)

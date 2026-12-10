@@ -134,6 +134,7 @@ struct rig {
 	int refuse_run;
 	int64_t data_ms;
 	uint32_t chg_extra;
+	int64_t refuse_tx_ms;	// addition 59: last seen keyed; refusals around TX not counted
 
 	//
 	// Frame reassembly across CI-V packets

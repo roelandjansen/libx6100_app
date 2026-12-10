@@ -1186,6 +1186,7 @@ static bool parse_memory(struct rig *r, const uint8_t *d, size_t dl)
 
 #define C_REFUSE_RUN		3
 #define C_REFUSE_ALL_MS		3000
+#define C_REFUSE_TX_MS		2000	/* refusals not counted while keyed and this long after */
 
 static bool refuse_watched(const struct rig_cmd *c)
 {
@@ -1221,6 +1222,8 @@ static void refuse_set(struct rig *r, int level)
 static void refuse_answered(struct rig *r, const struct rig_cmd *c, int64_t now_ms)
 {
 	r->data_ms = now_ms;
+	if (r->st.transmit.valid && r->st.transmit.value != 0)
+		r->refuse_tx_ms = now_ms;	/* the TX meters keep coming while keyed */
 	if (refuse_watched(c)) {
 		if (r->refuse_pending > 0)
 			r->refuse_pending--;
@@ -1231,12 +1234,19 @@ static void refuse_answered(struct rig *r, const struct rig_cmd *c, int64_t now_
 	}
 }
 
-// An NG (FA): one of the watched reads waiting, if any
+// An NG (FA): one of the watched reads waiting, if any. Not while keyed or for 2 s after
+// (2026-12-10): a rig may refuse scope reads in TX, and reads sent then are answered late
 static void refuse_ng(struct rig *r, int64_t now_ms)
 {
 	if (r->refuse_pending <= 0)
 		return;
 	r->refuse_pending--;
+	if (r->st.transmit.valid && r->st.transmit.value != 0)
+		r->refuse_tx_ms = now_ms;
+	if (r->refuse_tx_ms != 0 && now_ms - r->refuse_tx_ms < C_REFUSE_TX_MS) {
+		r->refuse_run = 0;
+		return;
+	}
 	if (++r->refuse_run >= C_REFUSE_RUN)
 		refuse_set(r, now_ms - r->data_ms >= C_REFUSE_ALL_MS ? 2 : 1);
 }
