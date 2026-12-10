@@ -1795,7 +1795,14 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 			}
 			r->st.rx[1].freq_hz[0] = hz;
 			r->st.rx[1].freq_valid[0] = true;
-			set_mode(r, &r->st.rx[1].mode[0], bcd1(d[7]), dl >= 10 ? (d[9] >> 4) & 0x0f : 0, d[8]);
+			{
+				struct radio_band_stack q;	/* addition 61: the data byte where the MemFormat has it */
+
+				memset(&q, 0, sizeof(q));
+				q.data = dl >= 10 ? (d[9] >> 4) & 0x0f : 0;
+				bsr_tone_dup(r, d, dl, &q);
+				set_mode(r, &r->st.rx[1].mode[0], bcd1(d[7]), q.data, d[8]);
+			}
 			return RADIO_CHG_FREQ;
 		}
 		memset(b, 0, sizeof(*b));
