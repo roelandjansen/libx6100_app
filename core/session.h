@@ -221,6 +221,11 @@ void session_set_rx_volume(struct session *s, int rx, uint8_t volume);	/* additi
 // per receiver, for a decoder in the app
 size_t session_rx_tap(struct session *s, int rx, float *out, size_t max);
 uint32_t session_rx_tap_rate(struct session *s);
+// Addition 66: the TX tap, as the RX tap: while keyed the audio as it goes to the rig (gain,
+// test tone, mute applied; before resampling and the codec), the mic with its gain while
+// not; at session_tx_tap_rate (0: no capture); one reader
+size_t session_tx_tap(struct session *s, float *out, size_t max);
+uint32_t session_tx_tap_rate(struct session *s);
 
 //
 // Radio state (any thread): consistent snapshots

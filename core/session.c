@@ -2200,3 +2200,13 @@ int session_set_dv_tx(struct session *s, const char *ur, const char *r1, const c
 	}
 	return ctl_push(s, &c);
 }
+
+size_t session_tx_tap(struct session *s, float *out, size_t max)
+{
+	return s->tx != NULL ? tx_audio_tap_read(s->tx, out, max) : 0;
+}
+
+uint32_t session_tx_tap_rate(struct session *s)
+{
+	return s->tx != NULL ? tx_audio_tap_rate(s->tx) : 0;
+}

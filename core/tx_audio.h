@@ -22,6 +22,7 @@
 #include "core/resample.h"
 
 #define TX_AUDIO_RING_FRAMES	(1u << 15)	// 0.68 s at 48 kHz, power of two
+#define TX_AUDIO_TAP_FRAMES	(1u << 15)	// addition 66: the TX tap, as the RX tap (addition 36)
 #define TX_AUDIO_BLOCK_MS	20		// wfview audioSetup.blockSize
 #define TX_AUDIO_MAX_BLOCK	960		// 20 ms at 48 kHz
 #define TX_AUDIO_MAX_ENC	(TX_AUDIO_MAX_BLOCK * 2)
@@ -78,6 +79,13 @@ struct tx_audio {
 	atomic_uint overrun_frames;
 	float ring[TX_AUDIO_RING_FRAMES];
 
+	// Addition 66: the TX tap, the audio as it goes to the rig while keyed (gain, test tone,
+	// mute applied; before resampling and the codec), the mic with its gain while not;
+	// written by the network thread, one reader
+	float tap[TX_AUDIO_TAP_FRAMES];
+	atomic_size_t tap_w;
+	atomic_size_t tap_r;
+
 	//
 	// Stats (reader side)
 	//
@@ -118,6 +126,11 @@ void tx_audio_set_gain(struct tx_audio *t, unsigned int percent);
 void tx_audio_set_tone(struct tx_audio *t, bool on);
 void tx_audio_set_mute(struct tx_audio *t, bool on);	/* silence in place of the mic */
 void tx_audio_get_stats(const struct tx_audio *t, struct tx_audio_stats *out);
+
+// Addition 66: the TX tap (see the struct): at most max samples at tx_audio_tap_rate (the
+// capture rate, 0 not configured); older than the tap holds are gone
+size_t tx_audio_tap_read(struct tx_audio *t, float *out, size_t max);
+uint32_t tx_audio_tap_rate(const struct tx_audio *t);
 
 //
 // Encoders, exposed for tests

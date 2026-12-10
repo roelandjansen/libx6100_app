@@ -30,6 +30,8 @@ void tx_audio_init(struct tx_audio *t, uint32_t cap_rate)
 	atomic_init(&t->head, 0);
 	atomic_init(&t->tail, 0);
 	atomic_init(&t->overrun_frames, 0u);
+	atomic_init(&t->tap_w, 0);	/* addition 66 */
+	atomic_init(&t->tap_r, 0);
 }
 
 static void free_encoders(struct tx_audio *t)
@@ -139,13 +141,63 @@ void tx_audio_write(struct tx_audio *t, const float *in, size_t frames, int chan
 }
 
 //
+// Addition 66 (2026-12-10): the TX tap. n samples times gain into it (network thread)
+//
+
+static void tap_write(struct tx_audio *t, const float *x, size_t n, float gain)
+{
+	size_t w = atomic_load_explicit(&t->tap_w, memory_order_relaxed);
+
+	for (size_t i = 0; i < n; i++)
+		t->tap[(w + i) & (TX_AUDIO_TAP_FRAMES - 1)] = x[i] * gain;
+	atomic_store_explicit(&t->tap_w, w + n, memory_order_release);
+}
+
+size_t tx_audio_tap_read(struct tx_audio *t, float *out, size_t max)
+{
+	size_t w;
+	size_t r;
+	size_t n;
+
+	if (t == NULL || out == NULL)
+		return 0;
+	w = atomic_load_explicit(&t->tap_w, memory_order_acquire);
+	r = atomic_load_explicit(&t->tap_r, memory_order_relaxed);
+	if (w - r > TX_AUDIO_TAP_FRAMES)
+		r = w - TX_AUDIO_TAP_FRAMES;	/* fell behind: the oldest are gone */
+	n = w - r < max ? w - r : max;
+	for (size_t i = 0; i < n; i++)
+		out[i] = t->tap[(r + i) & (TX_AUDIO_TAP_FRAMES - 1)];
+	atomic_store_explicit(&t->tap_r, r + n, memory_order_relaxed);
+	return n;
+}
+
+uint32_t tx_audio_tap_rate(const struct tx_audio *t)
+{
+	return t != NULL ? t->cap_rate : 0;
+}
+
+//
 // Network thread: throw away what was captured (not keyed / start of TX)
 //
 
 void tx_audio_discard(struct tx_audio *t)
 {
-	atomic_store_explicit(&t->tail, atomic_load_explicit(&t->head, memory_order_acquire),
-			memory_order_release);
+	const size_t head = atomic_load_explicit(&t->head, memory_order_acquire);
+	size_t tail = atomic_load_explicit(&t->tail, memory_order_relaxed);
+	const float gain = atomic_load(&t->mute) ? 0.0f : (float)atomic_load(&t->gain_pct) / 100.0f;
+
+	// Addition 66: not keyed, the mic with its gain into the tap (a check without TX)
+	if (head - tail > TX_AUDIO_TAP_FRAMES)
+		tail = head - TX_AUDIO_TAP_FRAMES;
+	while (tail != head) {
+		const size_t at = tail & C_RING_MASK;
+		const size_t run = (head - tail) < (TX_AUDIO_RING_FRAMES - at) ? (head - tail) : (TX_AUDIO_RING_FRAMES - at);
+
+		tap_write(t, t->ring + at, run, gain);
+		tail += run;
+	}
+	atomic_store_explicit(&t->tail, head, memory_order_release);
 	t->fifo_n = 0;
 	if (t->configured && t->cap_rate != t->tx_rate)
 		resampler_reset(&t->rs);
@@ -280,6 +332,7 @@ size_t tx_audio_pump(struct tx_audio *t, tx_audio_emit emit, void *ctx)
 			for (i = 0; i < t->block_in; i++)
 				t->in[i] = t->ring[(tail + i) & C_RING_MASK] * gain;
 		}
+		tap_write(t, t->in, t->block_in, 1.0f);	/* addition 66: as it goes to the rig */
 		tail += t->block_in;
 		atomic_store_explicit(&t->tail, tail, memory_order_release);
 

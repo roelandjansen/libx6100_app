@@ -320,6 +320,38 @@ static void test_late_reset(void)
 	audio_stream_close(&a);
 }
 
+// Addition 66: the TX tap. Not keyed (discard): the mic with its gain; keyed (pump): what
+// goes to the rig, the test tone in place of the mic
+static void test_tap(void)
+{
+	static float buf[4096];
+	float peak = 0.0f;
+	size_t n;
+
+	tx_audio_init(&G_TX, 48000);
+	CHECK(tx_audio_configure(&G_TX, AUDIO_CODEC_PCM16_1, 48000) == 0);
+	CHECK(tx_audio_tap_rate(&G_TX) == 48000);
+	tx_audio_set_gain(&G_TX, 200);
+	write_sine(&G_TX, 48000, 1000.0, 0.25, 960, 1);
+	tx_audio_discard(&G_TX);
+	n = tx_audio_tap_read(&G_TX, buf, sizeof(buf) / sizeof(buf[0]));
+	CHECK(n == 960);
+	for (size_t i = 0; i < n; i++)
+		peak = fmaxf(peak, fabsf(buf[i]));
+	CHECK(fabsf(peak - 0.5f) < 0.01f);	/* 0.25 at 200 % */
+	CHECK(tx_audio_tap_read(&G_TX, buf, 16) == 0);	/* read once */
+
+	tx_audio_set_tone(&G_TX, true);
+	write_sine(&G_TX, 48000, 1000.0, 0.0, 960, 1);
+	CHECK(tx_audio_pump(&G_TX, on_emit, NULL) == 1);
+	n = tx_audio_tap_read(&G_TX, buf, sizeof(buf) / sizeof(buf[0]));
+	peak = 0.0f;
+	for (size_t i = 0; i < n; i++)
+		peak = fmaxf(peak, fabsf(buf[i]));
+	CHECK(n == 960 && fabsf(peak - 0.5f) < 0.01f);	/* the tone, -6 dBFS */
+	tx_audio_stop(&G_TX);
+}
+
 int main(void)
 {
 	test_codecs();
@@ -329,6 +361,7 @@ int main(void)
 	test_ulaw();
 	test_packets();
 	test_late_reset();
+	test_tap();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_tx: %d failure(s)\n", G_FAILS);
