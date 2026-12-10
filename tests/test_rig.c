@@ -2788,6 +2788,44 @@ static void test_band_stack_tone(void)
 	CHECK(sent(C_OFFSET, sizeof(C_OFFSET)));
 }
 
+//
+// Addition 63: the IC-9700's D-STAR call signs read at start-up (1F 00, 1F 01, 1F 02) and
+// decoded as text
+//
+
+static void test_dv_text(void)
+{
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_GET_MY[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x1f, 0x00, 0xfd };
+	static const uint8_t C_GET_TX[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x1f, 0x01, 0xfd };
+	static const uint8_t C_GET_MSG[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x1f, 0x02, 0xfd };
+	static const uint8_t C_MY[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x1f, 0x00,
+		'P', 'A', '0', 'X', 'Y', 'Z', ' ', ' ', '9', '7', '0', '0', 0xfd };
+	static const uint8_t C_TX[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x1f, 0x01,
+		'C', 'Q', 'C', 'Q', 'C', 'Q', ' ', ' ', 'P', 'I', '1', 'X', 'Y', 'Z', ' ', 'B',
+		'P', 'I', '1', 'X', 'Y', 'Z', ' ', 'G', 0xfd };
+	const struct radio_state *st = &G_RIG.st;
+	int64_t t = 0;
+	int ticks;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_9700, sizeof(C_ID_9700));
+	CHECK(G_RIG.have_caps);
+	for (ticks = 0; ticks < 800 && !(sent(C_GET_MY, sizeof(C_GET_MY)) && sent(C_GET_TX, sizeof(C_GET_TX)) &&
+			sent(C_GET_MSG, sizeof(C_GET_MSG))); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_GET_MY, sizeof(C_GET_MY)) && sent(C_GET_TX, sizeof(C_GET_TX)) && sent(C_GET_MSG, sizeof(C_GET_MSG)));
+
+	feed(C_MY, sizeof(C_MY));
+	feed(C_TX, sizeof(C_TX));
+	CHECK(st->dv.my_valid && strcmp(st->dv.my, "PA0XYZ  ") == 0 && strcmp(st->dv.my_note, "9700") == 0);
+	CHECK(st->dv.tx_valid && strcmp(st->dv.ur, "CQCQCQ  ") == 0 && strcmp(st->dv.r1, "PI1XYZ B") == 0 &&
+		strcmp(st->dv.r2, "PI1XYZ G") == 0);
+	CHECK(rig_set_value(&G_RIG, "DV TX Call", 0, 0) != 0);	/* read only */
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -2826,6 +2864,7 @@ int main(void)
 	test_refusing();
 	test_memory_group();
 	test_band_stack_tone();
+	test_dv_text();
 	test_band_groups();
 	test_tx_dup_main();
 	test_sat_mode_off();

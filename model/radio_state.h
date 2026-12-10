@@ -213,6 +213,23 @@ struct radio_state {
 				// receiver byte name the receiver); else the selected / the other one
 	struct radio_value sat_mode;	// addition 48: Satellite Mode (16 5A), 0 off, 1 on; switched off at once for now
 	struct radio_value mem_group;	// addition 60: the memory group the channels are read from (MemGroups rigs)
+
+	//
+	// Addition 63: D-STAR call signs and message as the rig holds them (IC-9700 / 705 / 905,
+	// 1F 00-02, read only): MY call and its note, UR / R1 / R2 to transmit with, the TX
+	// message; text as sent, spaces kept, other bytes shown as dots
+	//
+	struct {
+		bool my_valid;
+		char my[9];
+		char my_note[5];
+		bool tx_valid;
+		char ur[9];
+		char r1[9];
+		char r2[9];
+		bool msg_valid;
+		char msg[21];
+	} dv;
 	struct radio_value refusing;	// addition 59: the rig refuses (FA) reads it always answers: 1 some (an IC-9700
 					// in DV terminal mode?), 2 every command (DV access point mode?); 0 none
 	bool sub_off;		// addition 45: SUB not in use (an IC-9700 with dual watch off: MAIN alone, SUB

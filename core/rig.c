@@ -59,6 +59,7 @@ enum kind {
 	K_SCOPE_FIXED,		// addition 20: Scope Fixed Edge Freq: range, edge, low, high
 	K_TONE,			// addition 22: Tone / TSQL Frequency, BCD 100 / 10 Hz, 1 / 0.1 Hz after a 00 byte
 	K_DTCS,			// addition 29: DTCS Code/Polarity: polarity (TX, RX nibbles), 0 hundreds, tens / units
+	K_DV_TEXT,		// addition 63: D-STAR MY / UR R1 R2 / TX message, text (1F 00-02)
 	K_BAND_STACK,		// addition 39: Band Stacking Reg: band, register, freq, mode, filter, data / tone
 	K_FREQ_OFFSET,		// addition 44: Read Freq Offset (0C): the duplex offset, BCD 100 Hz .. 10 MHz
 	K_FREQ_OFFSET_SET,	// addition 55: Send Freq Offset (0D): set the duplex offset, Hz in 100 Hz steps
@@ -187,6 +188,9 @@ static const struct kind_entry C_KINDS[] = {
 	{ "Scope Averaging", K_BCD1, F(scope_avg), 0 },		/* addition 41 */
 	{ "Scope Fixed Edge Freq", K_SCOPE_FIXED, 0, 0 },
 	{ "Band Stacking Reg", K_BAND_STACK, 0, 0 },		/* addition 39 */
+	{ "DV MY Call", K_DV_TEXT, 0, 0 },			/* addition 63 */
+	{ "DV TX Call", K_DV_TEXT, 0, 0 },
+	{ "DV TX Message", K_DV_TEXT, 0, 0 },
 	{ "Read Freq Offset", K_FREQ_OFFSET, F(dup_offset), 0 },	/* addition 44 */
 	{ "Send Freq Offset", K_FREQ_OFFSET_SET, 0, 0 },	/* addition 55 */
 
@@ -928,6 +932,7 @@ static void have_rig_id(struct rig *r, int model)
 			"AGC Status",						/* addition 42: per receiver */
 			"Mic Gain", "Tuner/ATU Status",				/* addition 43: never read */
 			"Read Freq Offset",					/* addition 44 */
+			"DV MY Call", "DV TX Call", "DV TX Message",		/* addition 63: read only */
 			"Vd Meter"	/* addition 30: the supply, a portable's 5 W on the battery */
 		};
 		size_t k;
@@ -1305,6 +1310,17 @@ static void bsr_tone_dup(const struct rig *r, const uint8_t *d, size_t dl, struc
 		b->tsql_tenths = bcd1(d[at + 1]) * 100 + bcd1(d[at + 2]);
 	if ((at = bsr_field(r, 's', dl, &len)) >= 0 && len == 3)
 		b->offset_hz = (uint32_t)(bcd_freq(d + at, 3) * 100u);	/* as 0C: 100 Hz digit first */
+}
+
+// Addition 63: D-STAR text as the rig sends it: n bytes, printable ASCII kept (spaces too),
+// anything else a dot
+static void dv_text(char *out, size_t size, const uint8_t *d, size_t n)
+{
+	size_t i;
+
+	for (i = 0; i < n && i + 1 < size; i++)
+		out[i] = d[i] >= 0x20 && d[i] < 0x7f ? (char)d[i] : '.';
+	out[i] = '\0';
 }
 
 static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8_t from, int64_t now_ms)
@@ -1767,6 +1783,33 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 		r->edge[range - 1][edge - 1].high_hz = bcd_freq(d + 7, 5);
 		r->edge_seq++;
 		return RADIO_CHG_SCOPE_CFG;
+	}
+
+	case K_DV_TEXT: {
+		// Addition 63 (2026-12-10): D-STAR text, read only for now (checked against a
+		// trace before anything is set): 1F 00 MY (8) and its note (4), 1F 01 UR / R1 / R2
+		// (8 each), 1F 02 the TX message (20)
+		const char *type = r->def.cmds[cmd].type;
+
+		if (strcmp(type, "DV MY Call") == 0 && dl >= 8) {
+			dv_text(r->st.dv.my, sizeof(r->st.dv.my), d, 8);
+			dv_text(r->st.dv.my_note, sizeof(r->st.dv.my_note), dl >= 12 ? d + 8 : d, dl >= 12 ? 4 : 0);
+			r->st.dv.my_valid = true;
+		} else if (strcmp(type, "DV TX Call") == 0 && dl >= 24) {
+			dv_text(r->st.dv.ur, sizeof(r->st.dv.ur), d, 8);
+			dv_text(r->st.dv.r1, sizeof(r->st.dv.r1), d + 8, 8);
+			dv_text(r->st.dv.r2, sizeof(r->st.dv.r2), d + 16, 8);
+			r->st.dv.tx_valid = true;
+		} else if (strcmp(type, "DV TX Message") == 0) {
+			dv_text(r->st.dv.msg, sizeof(r->st.dv.msg), d, dl < 20 ? dl : 20);
+			r->st.dv.msg_valid = true;
+		} else {
+			return 0;
+		}
+		if (r->trace != NULL)
+			fprintf(r->trace, "rig: DV MY \"%s\" /%s UR \"%s\" R1 \"%s\" R2 \"%s\" MSG \"%s\"\n", r->st.dv.my,
+				r->st.dv.my_note, r->st.dv.ur, r->st.dv.r1, r->st.dv.r2, r->st.dv.msg);
+		return RADIO_CHG_FLAGS;
 	}
 
 	case K_BAND_STACK: {
