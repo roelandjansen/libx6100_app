@@ -2640,8 +2640,8 @@ static void test_refusing(void)
 
 //
 // Addition 60: GROUP down / up on an IC-705 (Memory Group, 08 A0, groups 00-99): the rig
-// set to the group, round at the ends, and the channels read from it; the IC-9700 has no
-// Memory Group (a group per band)
+// set to the group, round at the ends, and the channels read from it; the IC-9700 (no
+// Memory Group, a group per band) browses (addition 62)
 //
 
 static void test_memory_group(void)
@@ -2683,7 +2683,54 @@ static void test_memory_group(void)
 	tick_n(3, &t);
 	feed(C_ID_9700, sizeof(C_ID_9700));
 	CHECK(G_RIG.have_caps);
-	CHECK(rig_memory_group_step(&G_RIG, 1) == RIG_ERR_UNSUPPORTED);
+
+	// Addition 62: the IC-9700 (a group per band, no Memory Group): GROUP browses the
+	// other bands' memories, nothing sent; a channel picked from 70 cm while MAIN is on
+	// 2 m takes MAIN there first (its frequency), then selects it
+	{
+		static const uint8_t C_MAIN_2M[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x25, 0x00, 0x00, 0x00, 0x50, 0x45, 0x01, 0xfd };
+		static const uint8_t C_READ_70_5[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x1a, 0x00, 0x02, 0x00, 0x05, 0xfd };
+		static const uint8_t C_SELECT_5[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x08, 0x00, 0x05, 0xfd };
+		uint8_t mem[8 + 67 + 1];
+		size_t k = 0;
+		bool tuned = false;
+
+		rig_input(&G_RIG, C_MAIN_2M, sizeof(C_MAIN_2M), t);
+		G.n = 0;
+		CHECK(rig_memory_group_step(&G_RIG, 1) == 0);
+		CHECK(st->mem_group.valid && st->mem_group.value == 2);
+		CHECK(rig_read_memory(&G_RIG, 5) == 0);
+		for (ticks = 0; ticks < 400 && !sent(C_READ_70_5, sizeof(C_READ_70_5)); ticks++)
+			tick_n(1, &t);
+		CHECK(sent(C_READ_70_5, sizeof(C_READ_70_5)));
+
+		// 02 / 0005: 435.000 MHz FM, "TEST"
+		{
+			static const uint8_t C_HEAD[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x1a, 0x00, 0x02, 0x00, 0x05, 0x00,
+				0x00, 0x00, 0x00, 0x35, 0x04, 0x05, 0x01 };
+
+			memcpy(mem, C_HEAD, sizeof(C_HEAD));
+			k = sizeof(C_HEAD);
+			while (k < sizeof(mem) - 1)
+				mem[k++] = 0x00;
+			memcpy(mem + 4 + 2 + 51, "TEST", 4);
+			mem[k++] = 0xfd;
+		}
+		rig_input(&G_RIG, mem, k, t);
+		G.n = 0;
+		CHECK(rig_select_memory(&G_RIG, 5) == 0);
+		for (ticks = 0; ticks < 200 && !sent(C_SELECT_5, sizeof(C_SELECT_5)); ticks++)
+			tick_n(1, &t);
+		CHECK(sent(C_SELECT_5, sizeof(C_SELECT_5)));
+		for (size_t i = 0; i < G.n && i < C_MAX_OUT; i++)
+			if (G.len[i] >= 10 && memcmp(G.f[i] + G.len[i] - 6, (const uint8_t[]){ 0x00, 0x00, 0x00, 0x35, 0x04, 0xfd }, 6) == 0)
+				tuned = true;
+		CHECK(tuned);
+
+		// Back down to MAIN's band (2 m): browsing ends, then round to 23 cm
+		CHECK(rig_memory_group_step(&G_RIG, -1) == 0 && st->mem_group.value == 1);
+		CHECK(rig_memory_group_step(&G_RIG, -1) == 0 && st->mem_group.value == 3);
+	}
 }
 
 //

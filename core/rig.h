@@ -160,6 +160,7 @@ struct rig {
 	struct radio_memory mem[RIG_MAX_MEMORIES];
 	int mem_group;		// addition 54: the band group the table holds (MemGroups rigs: IC-9700), 0 none
 	int mem_group_user;	// addition 60: the group picked with GROUP down / up (Memory Group), -1 none
+	int mem_group_band;	// addition 62: MAIN's band group when another band's memories were picked to browse
 	uint32_t mem_seq;
 
 	//

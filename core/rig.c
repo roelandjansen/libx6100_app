@@ -2953,6 +2953,9 @@ static int mem_group_now(struct rig *r, size_t *len)
 		g = rigfile_band_group(&r->def, r->st.rx[0].freq_hz[0]);
 	if (g < 1 || (r->def.mem_groups > 0 && g > r->def.mem_groups))
 		g = a->len == 1 ? 1 : 0;
+	// Addition 62: another band's memories browsed (IC-9700) until the band changes
+	if (r->mem_group_user >= 0 && a->len == 1 && g != r->mem_group_band)
+		r->mem_group_user = -1;
 	if (r->mem_group_user >= 0)
 		g = r->mem_group_user;	/* addition 60: the one picked with GROUP */
 	if (g != r->mem_group) {
@@ -2984,7 +2987,25 @@ int rig_memory_group_step(struct rig *r, int dir)
 
 	if (!r->have_caps)
 		return RIG_ERR_NO_CAPS;
-	if (cmd < 0 || !r->def.cmds[cmd].set || mem_group_now(r, &glen) < 0 || glen != 2)
+	if (mem_group_now(r, &glen) < 0)
+		return RIG_ERR_UNSUPPORTED;
+
+	// Addition 62 (2026-12-10): a group per band (IC-9700: 01 2 m, 02 70 cm, 03 23 cm, no
+	// Memory Group): GROUP browses another band's memories, nothing is sent; the group
+	// follows the band again once MAIN's band changes. A channel picked from it takes the
+	// band there first (rig_select_memory)
+	if (glen == 1 && (cmd < 0 || !r->def.cmds[cmd].set) && r->def.mem_groups > 1) {
+		const int band = r->mem_group;	/* the band's, or the one browsed */
+
+		g = ((band - 1 + (dir < 0 ? -1 : 1)) % r->def.mem_groups + r->def.mem_groups) % r->def.mem_groups + 1;
+		if (r->mem_group_user < 0)
+			r->mem_group_band = band;
+		r->mem_group_user = g == r->mem_group_band ? -1 : g;
+		(void)mem_group_now(r, &glen);
+		r->chg_extra |= RADIO_CHG_RIG;
+		return 0;
+	}
+	if (cmd < 0 || !r->def.cmds[cmd].set || glen != 2)
 		return RIG_ERR_UNSUPPORTED;
 	g = r->mem_group - first + (dir < 0 ? -1 : 1);
 	g = first + (g % count + count) % count;	/* round */
@@ -3042,8 +3063,32 @@ int rig_read_memory(struct rig *r, int channel)
 	return 0;
 }
 
+// Addition 62: a channel of a browsed band (IC-9700) is the selected band's to the rig (08
+// selects in the band selected): that band first. The receiver already on it (SUB) is
+// selected; else MAIN goes to the channel's frequency (read before). RIG_ERR_RANGE when
+// the channel's frequency is not known yet
+static int mem_band_first(struct rig *r, int channel)
+{
+	size_t glen = 0;
+	const int g = mem_group_now(r, &glen);
+	const int band = r->st.rx[0].freq_valid[0] ? rigfile_band_group(&r->def, r->st.rx[0].freq_hz[0]) : 0;
+	struct radio_memory m;
+
+	if (r->mem_group_user < 0 || glen != 1 || g == band)
+		return 0;
+	if (r->st.rx[1].freq_valid[0] && rigfile_band_group(&r->def, r->st.rx[1].freq_hz[0]) == g)
+		return rig_set_value(r, "VFO Main/Sub Band", 0, sub_is_selected(r) ? 0 : 1);
+	if (!rig_get_memory(r, channel, &m) || m.empty || m.freq_hz == 0)
+		return RIG_ERR_RANGE;
+	return rig_set_freq(r, 0, m.freq_hz);
+}
+
 int rig_select_memory(struct rig *r, int channel)
 {
+	const int rc = mem_band_first(r, channel);
+
+	if (rc != 0)
+		return rc;
 	return rig_set_value(r, "Memory Mode", 0, channel);
 }
 
@@ -3074,6 +3119,9 @@ int rig_memory_action(struct rig *r, int channel, const char *action)
 	// The select and the action not unique: a later select (another action on another
 	// channel) must not take the place of this one, which would put this action before
 	// its select. Sets at Immediate keep their order (addition 12)
+	rc = mem_band_first(r, channel);	/* addition 62: a browsed band's channel */
+	if (rc != 0)
+		return rc;
 	n = bcd_encode_int(channel, val);
 	rc = queue_set_u(r, sel, 0, val, n, true, channel, false);
 	if (rc != 0)
