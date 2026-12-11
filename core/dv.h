@@ -124,3 +124,17 @@ bool dv_position_parse(const uint8_t *d, size_t n, struct dv_position *out);
 
 // The Maidenhead locator of a position, 6 characters ("JO22NC")
 void dv_locator(double lat, double lon, char out[7]);
+
+//
+// Addition 71: the rig's own position (23 00): the same fields as a D-PRS position from
+// the latitude on (latitude 5, longitude 6, altitude 4, course 2, speed 3, date 7); call
+// and symbol empty. False when too short or no fix (FF)
+//
+bool dv_fix_parse(const uint8_t *d, size_t n, struct dv_position *out);
+
+// The centre of a Maidenhead locator (4, 6 or 8 characters, either case); false if not one
+bool dv_locator_pos(const char *loc, double *lat, double *lon);
+
+// Great circle distance (km) and the initial bearing (degrees from north, 0-359) from one
+// position to another
+void dv_distance(double lat1, double lon1, double lat2, double lon2, double *km, int *bearing);

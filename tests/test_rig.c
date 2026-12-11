@@ -2993,6 +2993,20 @@ static void test_dv_rx(void)
 		CHECK(strcmp(G_RIG.st.dv.gps_msg_call, "PA3XYZ-7") == 0);
 		feed(C_NO_GPS, sizeof(C_NO_GPS));
 		CHECK(!G_RIG.st.dv.gps_valid);
+
+		// Addition 71: the own position read in DV (23 00, no argument) and decoded
+		{
+			static const uint8_t C_READ_MY[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x23, 0x00, 0xfd };
+			static const uint8_t C_MY[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x23, 0x00,
+				0x02, 0x30, 0x00, 0x00, 0x01, 0x00, 0x05, 0x07, 0x45, 0x60, 0x01,
+				0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+				0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfd };
+
+			CHECK(frame_at(C_READ_MY, sizeof(C_READ_MY)) >= 0);
+			feed(C_MY, sizeof(C_MY));
+			CHECK(G_RIG.st.dv.my_pos_valid && G_RIG.st.dv.my_lat > 2.49 && G_RIG.st.dv.my_lat < 2.51);
+			CHECK(G_RIG.st.dv.my_lon > 5.12 && G_RIG.st.dv.my_lon < 5.13);	/* 02 30.000N: not taken for an echo */
+		}
 	}
 
 	// Refused (FA) while one is out: no refusal counted

@@ -682,7 +682,7 @@ static void update_dvrx(void)
 	char ur[9];
 	char r1[9];
 	char msg[21];
-	char loc[12];
+	char loc[40];
 	char line[160];
 	const bool busy = G.st.dv.rx_status.valid &&
 		(G.st.dv.rx_status.value & (RADIO_DV_RX_VOICE | RADIO_DV_RX_SIGNAL)) != 0;
@@ -703,8 +703,17 @@ static void update_dvrx(void)
 	// Addition 70: the caller's locator when its D-PRS position is its own (PA3XYZ or PA3XYZ-7)
 	loc[0] = '\0';
 	if (G.st.dv.gps_valid && call[0] != '\0' && strncmp(G.st.dv.gps_call, call, strlen(call)) == 0 &&
-			(G.st.dv.gps_call[strlen(call)] == '\0' || G.st.dv.gps_call[strlen(call)] == '-'))
-		snprintf(loc, sizeof(loc), "  %s", G.st.dv.gps_locator);
+			(G.st.dv.gps_call[strlen(call)] == '\0' || G.st.dv.gps_call[strlen(call)] == '-')) {
+		double km = 0.0;
+		int brg = 0;
+
+		if (G.st.dv.my_pos_valid) {	/* addition 71: the distance and bearing from the rig */
+			dv_distance(G.st.dv.my_lat, G.st.dv.my_lon, G.st.dv.gps_lat, G.st.dv.gps_lon, &km, &brg);
+			snprintf(loc, sizeof(loc), "  %s %.0f km %03d\xc2\xb0", G.st.dv.gps_locator, km, brg);
+		} else {
+			snprintf(loc, sizeof(loc), "  %s", G.st.dv.gps_locator);
+		}
+	}
 	if (busy) {
 		snprintf(line, sizeof(line), "%s%s%s > %s\n%s%s  %s", call, note[0] != '\0' ? " /" : "", note, ur, r1, loc, msg);
 	} else {

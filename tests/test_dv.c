@@ -165,12 +165,49 @@ static void test_position(void)
 	CHECK(strcmp(loc, "QF56OD") == 0);
 }
 
+//
+// Addition 71: the own position (23 00, from the latitude on), a locator's centre, the
+// distance and bearing (Utrecht to Amsterdam: some 35 km, north-north-west)
+//
+
+static void test_distance(void)
+{
+	static const uint8_t C_FIX[] = {
+		0x52, 0x05, 0x12, 0x30, 0x01, 0x00, 0x05, 0x07, 0x45, 0x60, 0x01,
+		0x00, 0x01, 0x23, 0x00, 0x00, 0x90, 0x00, 0x01, 0x05,
+		0x20, 0x26, 0x12, 0x11, 0x21, 0x59, 0x51 };
+	static const uint8_t C_NO_FIX[] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+		0xff, 0xff, 0xff, 0xff };
+	struct dv_position p;
+	double lat = 0.0;
+	double lon = 0.0;
+	double km = 0.0;
+	int brg = -1;
+
+	CHECK(dv_fix_parse(C_FIX, sizeof(C_FIX), &p));
+	CHECK(dabs(p.lat - (52.0 + 5.123 / 60.0)) < 1e-6 && p.call[0] == '\0' && p.alt_valid);
+	CHECK(!dv_fix_parse(C_NO_FIX, sizeof(C_NO_FIX), &p));
+
+	CHECK(dv_locator_pos("JO22NC", &lat, &lon));
+	CHECK(dabs(lon - 5.125) < 1e-3 && dabs(lat - 52.1042) < 1e-3);
+	CHECK(dv_locator_pos("jo22", &lat, &lon) && dabs(lon - 5.0) < 1e-9 && dabs(lat - 52.5) < 1e-9);
+	CHECK(!dv_locator_pos("JO2", &lat, &lon) && !dv_locator_pos("ZZ22", &lat, &lon));
+
+	dv_distance(52.0 + 5.123 / 60.0, 5.0 + 7.456 / 60.0, 52.3676, 4.9041, &km, &brg);
+	CHECK(km > 34.0 && km < 36.0 && brg >= 330 && brg <= 338);
+	dv_distance(52.3676, 4.9041, 52.0 + 5.123 / 60.0, 5.0 + 7.456 / 60.0, &km, &brg);
+	CHECK(brg >= 150 && brg <= 158);
+	dv_distance(52.0, 5.0, 52.0, 5.0, &km, &brg);
+	CHECK(km < 1e-6);
+}
+
 int main(void)
 {
 	test_make();
 	test_of();
 	test_book();
 	test_position();
+	test_distance();
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_dv: %d failure(s)\n", G_FAILS);
 		return EXIT_FAILURE;

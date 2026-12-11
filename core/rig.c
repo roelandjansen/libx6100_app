@@ -200,6 +200,7 @@ static const struct kind_entry C_KINDS[] = {
 	{ "DV RX Status", K_DV_RX, 0, 0 },
 	{ "DV RX GPS", K_DV_RX, 0, 0 },			/* addition 70 */
 	{ "DV RX GPS Message", K_DV_RX, 0, 0 },
+	{ "GPS Position", K_DV_RX, 0, 0 },		/* addition 71: the own position, read in DV */
 	{ "Read Freq Offset", K_FREQ_OFFSET, F(dup_offset), 0 },	/* addition 44 */
 	{ "Send Freq Offset", K_FREQ_OFFSET_SET, 0, 0 },	/* addition 55 */
 
@@ -859,6 +860,8 @@ static void have_rig_id(struct rig *r, int model)
 	r->dvrx_cmd[2] = rig_cmd_index(r, "DV RX Message");
 	r->dvrx_cmd[3] = rig_cmd_index(r, "DV RX GPS");		/* addition 70 */
 	r->dvrx_cmd[4] = rig_cmd_index(r, "DV RX GPS Message");
+	r->dvrx_cmd[5] = rig_cmd_index(r, "GPS Position");	/* addition 71 */
+	r->dvrx_my_next_ms = 0;
 	r->dvrx_step = 0;
 	r->dvrx_next_ms = 0;
 	r->dvrx_pending = 0;
@@ -1856,7 +1859,7 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 
 		if (r->dvrx_pending > 0)
 			r->dvrx_pending--;
-		if (dl >= 2 && (d[0] == 0x01 || d[0] == 0x02)) {	/* the 02 asked with (01 transceive) */
+		if (dl >= 2 && (d[0] == 0x01 || d[0] == 0x02) && strcmp(type, "GPS Position") != 0) {	/* the 02 asked with */
 			d++;
 			dl--;
 		}
@@ -1892,6 +1895,27 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 			r->st.dv.rx_msg_valid = !none;
 			if (r->trace != NULL)
 				fprintf(r->trace, "rig: DV RX message \"%s\"%s\n", m, none ? " (none)" : "");
+			return RADIO_CHG_FLAGS;
+		}
+		if (strcmp(type, "GPS Position") == 0) {
+			// Addition 71: the rig's own position (23 00); FF or no fix: none
+			struct dv_position pos;
+			const bool ok = dv_fix_parse(d, dl, &pos);
+
+			if (!ok) {
+				if (!r->st.dv.my_pos_valid)
+					return 0;
+				r->st.dv.my_pos_valid = false;
+				return RADIO_CHG_FLAGS;
+			}
+			if (r->st.dv.my_pos_valid && r->st.dv.my_lat == pos.lat && r->st.dv.my_lon == pos.lon)
+				return 0;
+			r->st.dv.my_pos_valid = true;
+			r->st.dv.my_lat = pos.lat;
+			r->st.dv.my_lon = pos.lon;
+			dv_locator(pos.lat, pos.lon, r->st.dv.my_locator);
+			if (r->trace != NULL)
+				fprintf(r->trace, "rig: GPS Position %.5f %.5f %s\n", pos.lat, pos.lon, r->st.dv.my_locator);
 			return RADIO_CHG_FLAGS;
 		}
 		if (strcmp(type, "DV RX GPS") == 0) {
@@ -2470,7 +2494,7 @@ void rig_init(struct rig *r, const char *rig_dir, uint32_t baudrate, int poll_ms
 	r->counter = RIG_PRIO_IMMEDIATE;
 	r->xchg_on = true;	/* addition 27 */
 	r->mem_group_user = -1;	/* addition 60: the group follows the band until one is picked */
-	for (i = 0; i < 5; i++)
+	for (i = 0; i < 6; i++)
 		r->dvrx_cmd[i] = -1;	/* additions 69, 70: none before the rig file */
 	for (i = 0; i < RADIO_MAX_RX; i++)
 		scope_asm_reset(&r->scope[i]);
@@ -2526,6 +2550,20 @@ static bool dvrx_tick(struct rig *r, int64_t now_ms)
 		return false;
 	if (r->dvrx_pending > 4)
 		r->dvrx_pending = 0;	/* unanswered: start again */
+	// Addition 71: the own position each 10 s, as a read with no argument (an FA to it is
+	// the DV round's, no refusal)
+	cmd = r->dvrx_cmd[5];
+	if (cmd >= 0 && r->def.cmds[cmd].get && now_ms >= r->dvrx_my_next_ms) {
+		r->dvrx_my_next_ms = now_ms + 10000;
+		r->dvrx_next_ms = now_ms + 250;
+		memset(&it, 0, sizeof(it));
+		it.cmd = cmd;
+		it.arg = true;
+		it.vlen = 0;
+		r->dvrx_pending++;
+		send_item(r, &it);
+		return true;
+	}
 	cmd = r->dvrx_cmd[C_ROUND[r->dvrx_step % 8]];
 	r->dvrx_step = (r->dvrx_step + 1) % 8;
 	r->dvrx_next_ms = now_ms + 250;

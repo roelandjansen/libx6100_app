@@ -261,6 +261,9 @@ static void fake_state(void)
 		snprintf(G.st.dv.gps_locator, sizeof(G.st.dv.gps_locator), "JO22NC");
 		G.st.dv.gps_lat = 52.08538;
 		G.st.dv.gps_lon = 5.12427;
+		G.st.dv.my_pos_valid = true;	/* addition 71: the rig in Amsterdam */
+		G.st.dv.my_lat = 52.3676;
+		G.st.dv.my_lon = 4.9041;
 	}
 	rx->scope.mode.valid = true;
 	rx->scope.mode.value = 0;

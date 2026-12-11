@@ -8,6 +8,7 @@
 #include "core/dv.h"
 
 #include <ctype.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -365,4 +366,76 @@ void dv_locator(double lat, double lon, char out[7])
 	out[4] = (char)('A' + (int)(x * 12.0));
 	out[5] = (char)('A' + (int)(y * 24.0));
 	out[6] = '\0';
+}
+
+//
+// Addition 71: own position, locator to position, distance and bearing (see dv.h)
+//
+
+bool dv_fix_parse(const uint8_t *d, size_t n, struct dv_position *out)
+{
+	uint8_t b[11 + 64];
+	const size_t m = n < 64 ? n : 64;
+
+	memset(b, ' ', 11);
+	memcpy(b + 11, d, m);
+	if (!dv_position_parse(b, 11 + m, out))
+		return false;
+	out->call[0] = '\0';
+	out->symbol[0] = '\0';
+	return true;
+}
+
+bool dv_locator_pos(const char *loc, double *lat, double *lon)
+{
+	const size_t n = strlen(loc);
+	double w = 20.0;	/* the size of the square in longitude; latitude half of it */
+	int c[8];
+	size_t i;
+
+	if (n != 4 && n != 6 && n != 8)
+		return false;
+	for (i = 0; i < n; i++) {
+		const int ch = toupper((unsigned char)loc[i]);
+
+		if (i % 4 < 2 && i < 2)
+			c[i] = ch >= 'A' && ch <= 'R' ? ch - 'A' : -1;
+		else if (i == 4 || i == 5)
+			c[i] = ch >= 'A' && ch <= 'X' ? ch - 'A' : -1;
+		else
+			c[i] = ch >= '0' && ch <= '9' ? ch - '0' : -1;
+		if (c[i] < 0)
+			return false;
+	}
+	*lon = -180.0 + c[0] * 20.0 + c[2] * 2.0;
+	*lat = -90.0 + c[1] * 10.0 + c[3] * 1.0;
+	w = 2.0;
+	if (n >= 6) {
+		*lon += c[4] * (2.0 / 24.0);
+		*lat += c[5] * (1.0 / 24.0);
+		w = 2.0 / 24.0;
+	}
+	if (n == 8) {
+		*lon += c[6] * (2.0 / 240.0);
+		*lat += c[7] * (1.0 / 240.0);
+		w = 2.0 / 240.0;
+	}
+	*lon += w / 2.0;
+	*lat += w / 4.0;
+	return true;
+}
+
+void dv_distance(double lat1, double lon1, double lat2, double lon2, double *km, int *bearing)
+{
+	const double r = 3.14159265358979323846 / 180.0;
+	const double p1 = lat1 * r;
+	const double p2 = lat2 * r;
+	const double dl = (lon2 - lon1) * r;
+	const double a = sin((p2 - p1) / 2.0) * sin((p2 - p1) / 2.0) + cos(p1) * cos(p2) * sin(dl / 2.0) * sin(dl / 2.0);
+	double b = atan2(sin(dl) * cos(p2), cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dl)) / r;
+
+	*km = 6371.0 * 2.0 * atan2(sqrt(a), sqrt(1.0 - a));
+	if (b < 0.0)
+		b += 360.0;
+	*bearing = (int)(b + 0.5) % 360;
 }

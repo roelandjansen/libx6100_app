@@ -283,6 +283,13 @@ struct radio_state {
 		bool gps_msg_valid;
 		char gps_msg_call[10];
 		char gps_msg[44];	/* up to 43 characters */
+
+		// Addition 71: the rig's own position (23 00, GPS Position: its GPS, or the manual
+		// position), for the distance and bearing to a caller's
+		bool my_pos_valid;
+		double my_lat;
+		double my_lon;
+		char my_locator[7];
 	} dv;
 	struct radio_value refusing;	// addition 59: the rig refuses (FA) reads it always answers: 1 some (an IC-9700
 					// in DV terminal mode?), 2 every command (DV access point mode?); 0 none
