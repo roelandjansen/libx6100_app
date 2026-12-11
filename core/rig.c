@@ -1839,11 +1839,10 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 	}
 
 	case K_DV_RX: {
-		// Addition 69 (2026-12-11): what is received in DV, read with 02 after 20 00-02. The
-		// layout is a first reading, to be checked against a trace: the 02 asked with (01 / 00
-		// on a transceive output) may come back first; the call signs are the caller (8)
-		// and its note (4), then UR, R1, R2 (8 each), maybe after a flag byte; the
-		// message 20 characters; the status one byte
+		// Addition 69 (2026-12-11): what is received in DV, read with 02 after 20 00-02. As the
+		// IC-9700 answers (trace 2026-12-11): the 02 first; the call signs after two flag
+		// bytes, caller (8), note (4), UR, RPT1, RPT2 (8 each); the message 20 characters;
+		// the status one byte, 50 while receiving and 00 idle (which bit is which not known)
 		const char *type = r->def.cmds[cmd].type;
 
 		if (r->dvrx_pending > 0)
@@ -1886,12 +1885,18 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 
 			r->st.dv.rx_raw_len = (uint8_t)(dl < sizeof(r->st.dv.rx_raw) ? dl : sizeof(r->st.dv.rx_raw));
 			memcpy(r->st.dv.rx_raw, d, r->st.dv.rx_raw_len);
-			if (dl >= 37 && d[0] <= 0x02) {	/* the 02 asked with */
+			// The IC-9700 (trace 2026-12-11): 02 (as asked), two flag bytes (00 00; 00 01 on
+			// the repeater's answer to an INFO call), then caller, note, UR, RPT1, RPT2
+			if (dl >= 39 && d[0] <= 0x02) {	/* the 02 asked with */
 				d++;
 				dl--;
 			}
 			r->st.dv.rx_flags = -1;
-			if (dl >= 37 && d[0] < 0x20) {	/* a flag byte */
+			if (dl >= 38) {			/* the two flag bytes */
+				r->st.dv.rx_flags = (d[0] << 8) | d[1];
+				d += 2;
+				dl -= 2;
+			} else if (dl == 37) {		/* one, should a rig send one */
 				r->st.dv.rx_flags = d[0];
 				d++;
 				dl--;

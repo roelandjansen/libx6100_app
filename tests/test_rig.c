@@ -2894,7 +2894,7 @@ static void test_dv_leaves_dr(void)
 
 //
 // Addition 69: in DV the receive side is read (20 02 02, 20 00 02, 20 01 02); never out
-// of DV; the call signs decoded with or without the 02 echoed first; an FA to one of them
+// of DV; the call signs decoded as the IC-9700 answers (02, two flag bytes); an FA to one of them
 // is no refusal
 //
 
@@ -2906,13 +2906,15 @@ static void test_dv_rx(void)
 	static const uint8_t C_READ_STATUS[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x20, 0x02, 0x02, 0xfd };
 	static const uint8_t C_READ_CALL[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x20, 0x00, 0x02, 0xfd };
 	static const uint8_t C_READ_MSG[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x20, 0x01, 0x02, 0xfd };
-	static const uint8_t C_CALL[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x20, 0x00, 0x02,
-		'P', 'A', '3', 'X', 'Y', 'Z', ' ', ' ', '9', '7', '0', '0',
-		'C', 'Q', 'C', 'Q', 'C', 'Q', ' ', ' ', 'P', 'I', '1', 'A', 'L', 'K', ' ', 'B',
-		'P', 'I', '1', 'A', 'L', 'K', ' ', 'G', 0xfd };
+	// The IC-9700's answer to an echo test (trace 2026-12-11): 02, flags 00 00, caller,
+	// note, UR, RPT1, RPT2
+	static const uint8_t C_CALL[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x20, 0x00, 0x02, 0x00, 0x00,
+		'P', 'I', '1', 'U', 'T', 'R', ' ', ' ', 'E', 'C', 'H', 'O',
+		'C', 'Q', 'C', 'Q', 'C', 'Q', ' ', ' ', 'P', 'I', '1', 'U', 'T', 'R', ' ', 'G',
+		'P', 'I', '1', 'U', 'T', 'R', ' ', 'B', 0xfd };
 	static const uint8_t C_MSG[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x20, 0x01, 0x02,
 		'H', 'e', 'l', 'l', 'o', ' ', 'f', 'r', 'o', 'm', ' ', 'A', 'm', 's', 't', 'e', 'r', 'd', 'a', 'm', 0xfd };
-	static const uint8_t C_STATUS[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x20, 0x02, 0x02, 0x03, 0xfd };
+	static const uint8_t C_STATUS[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x20, 0x02, 0x02, 0x50, 0xfd };
 	static const uint8_t C_NG[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0xfa, 0xfd };
 	int64_t t = 0;
 	int ticks;
@@ -2940,16 +2942,16 @@ static void test_dv_rx(void)
 	CHECK(frame_at(C_READ_MSG, sizeof(C_READ_MSG)) >= 0);
 
 	feed(C_CALL, sizeof(C_CALL));
-	CHECK(G_RIG.st.dv.rx_valid && strcmp(G_RIG.st.dv.rx_call, "PA3XYZ  ") == 0);
-	CHECK(strcmp(G_RIG.st.dv.rx_note, "9700") == 0 && strcmp(G_RIG.st.dv.rx_ur, "CQCQCQ  ") == 0);
-	CHECK(strcmp(G_RIG.st.dv.rx_r1, "PI1ALK B") == 0 && strcmp(G_RIG.st.dv.rx_r2, "PI1ALK G") == 0);
-	CHECK(G_RIG.st.dv.rx_flags == -1 && G_RIG.st.dv.rx_seq == 1);
+	CHECK(G_RIG.st.dv.rx_valid && strcmp(G_RIG.st.dv.rx_call, "PI1UTR  ") == 0);
+	CHECK(strcmp(G_RIG.st.dv.rx_note, "ECHO") == 0 && strcmp(G_RIG.st.dv.rx_ur, "CQCQCQ  ") == 0);
+	CHECK(strcmp(G_RIG.st.dv.rx_r1, "PI1UTR G") == 0 && strcmp(G_RIG.st.dv.rx_r2, "PI1UTR B") == 0);
+	CHECK(G_RIG.st.dv.rx_flags == 0 && G_RIG.st.dv.rx_seq == 1);
 	feed(C_CALL, sizeof(C_CALL));
 	CHECK(G_RIG.st.dv.rx_seq == 1);	/* the same caller */
 	feed(C_MSG, sizeof(C_MSG));
 	CHECK(G_RIG.st.dv.rx_msg_valid && strcmp(G_RIG.st.dv.rx_msg, "Hello from Amsterdam") == 0);
 	feed(C_STATUS, sizeof(C_STATUS));
-	CHECK(G_RIG.st.dv.rx_status.valid && G_RIG.st.dv.rx_status.value == 3);
+	CHECK(G_RIG.st.dv.rx_status.valid && G_RIG.st.dv.rx_status.value == 0x50);
 
 	// Refused (FA) while one is out: no refusal counted
 	for (int k = 0; k < 6; k++) {

@@ -244,7 +244,7 @@ struct radio_state {
 		char rx_ur[9];
 		char rx_r1[9];
 		char rx_r2[9];
-		int rx_flags;		/* a byte before the call signs, -1 none */
+		int rx_flags;		/* the two bytes before the call signs (IC-9700: 0000, 0001 an INFO answer), -1 none */
 		bool rx_msg_valid;
 		char rx_msg[21];
 		struct radio_value rx_status;

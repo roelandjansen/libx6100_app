@@ -255,7 +255,7 @@ static void fake_state(void)
 		G.st.dv.rx_msg_valid = true;
 		snprintf(G.st.dv.rx_msg, sizeof(G.st.dv.rx_msg), "Hello from Amsterdam");
 		G.st.dv.rx_status.valid = true;
-		G.st.dv.rx_status.value = 0x01;
+		G.st.dv.rx_status.value = 0x50;
 	}
 	rx->scope.mode.valid = true;
 	rx->scope.mode.value = 0;
