@@ -120,6 +120,9 @@ wfview main is the reference for protocol, timing and behaviour. Where this clie
 17. A rig that refuses (FA) reads it always answers is told from the refusals, as no CI-V read shows an IC-9700's DV gateway mode (core addition 59): three refused in a row is "refusing", no answer with data for 3 s "refusing all"; meanwhile the recurring Scope On/Off (it recurs until the first scope row) is held, so nothing is sent again and again. A refused ID query counts too.
 18. The IC-9700's SUB is polled from its band stacking register, never taken from the rig's broadcasts: the rig broadcasts changes on the selected band only, and not to the port that made them.
 19. A band stacking register is decoded by the rig file's MemFormat from the frequency on (HF rigs: data / tone mode, tone, TSQL; IC-9700 / 705 / 905: data, duplex / tone mode, tone, TSQL, DTCS, offset, call signs), not by fixed offsets; a register picked from the list sets its tone and duplex too (core addition 61). The core can step the memory group on rigs with Memory Group (08 A0, IC-705 / 905; addition 60).
+20. The IC-9700 browses the memories of its other bands with GROUP (core addition 62: each band's memory group). Out of DV the rig is taken out of DR first with VFO Mode (07), as its own key does (core addition 67); the IC-9700, 705 and 905 rig files gain VFO Mode and the DV call sign entries (additions 63, 67).
+21. Memory Contents can be written back as read (core addition 68): a channel's bytes as the rig gave them, with a new channel number, every field kept (tone, duplex, DV call signs, name); an empty channel is cleared with Memory Clear. wfview writes a memory from its own fields only. Used by wfba2's memory editor to move and insert channels.
+22. Rig file corrections over wfview's: the IC-9700 has OFF, BK-IN and F-BKIN, so Break-In Status goes to 2 (wfview: 1; 2026-12-11).
 
 ## To do
 
