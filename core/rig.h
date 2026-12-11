@@ -165,7 +165,7 @@ struct rig {
 	// Addition 68: channels to write as the client gave them (a queue item names the slot)
 	struct { bool used; uint8_t n; uint8_t d[RADIO_MEM_RAW]; } memw[8];
 
-	// Addition 69: the DV receive reads (20 00-02 with 01), polled only while a receiver is in
+	// Addition 69: the DV receive reads (20 00-02 with 02), polled only while a receiver is in
 	// DV, round as status, call, status, message; an FA to one is not a refusal (addition 59)
 	int dvrx_cmd[3];	/* DV RX Status, Call, Message; -1 not in the rig file */
 	int dvrx_step;

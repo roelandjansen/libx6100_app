@@ -234,7 +234,7 @@ struct radio_state {
 		char msg[21];
 
 		//
-		// Addition 69: what is received in DV (20 00-02 read with 01, while in DV): the
+		// Addition 69: what is received in DV (20 00-02 read with 02, while in DV): the
 		// caller and its note, the UR / R1 / R2 it sent, its message, the RX status byte;
 		// rx_seq counts new callers. The layout is checked against a trace (rx_raw)
 		//

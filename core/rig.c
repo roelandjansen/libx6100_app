@@ -1839,8 +1839,8 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 	}
 
 	case K_DV_RX: {
-		// Addition 69 (2026-12-11): what is received in DV, read with 01 after 20 00-02. The
-		// layout is a first reading, to be checked against a trace: the 01 asked with (00
+		// Addition 69 (2026-12-11): what is received in DV, read with 02 after 20 00-02. The
+		// layout is a first reading, to be checked against a trace: the 02 asked with (01 / 00
 		// on a transceive output) may come back first; the call signs are the caller (8)
 		// and its note (4), then UR, R1, R2 (8 each), maybe after a flag byte; the
 		// message 20 characters; the status one byte
@@ -1849,7 +1849,7 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 		if (r->dvrx_pending > 0)
 			r->dvrx_pending--;
 		if (strcmp(type, "DV RX Status") == 0) {
-			if (dl >= 2 && d[0] <= 0x01) {
+			if (dl >= 2 && d[0] <= 0x02) {
 				d++;
 				dl--;
 			}
@@ -1866,7 +1866,7 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 		if (strcmp(type, "DV RX Message") == 0) {
 			char m[sizeof(r->st.dv.rx_msg)];
 
-			if (dl >= 1 && d[0] <= 0x01) {
+			if (dl >= 1 && d[0] <= 0x02) {
 				d++;
 				dl--;
 			}
@@ -1886,7 +1886,7 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 
 			r->st.dv.rx_raw_len = (uint8_t)(dl < sizeof(r->st.dv.rx_raw) ? dl : sizeof(r->st.dv.rx_raw));
 			memcpy(r->st.dv.rx_raw, d, r->st.dv.rx_raw_len);
-			if (dl >= 37 && d[0] <= 0x01) {	/* the 01 asked with */
+			if (dl >= 37 && d[0] <= 0x02) {	/* the 02 asked with */
 				d++;
 				dl--;
 			}
@@ -2455,7 +2455,7 @@ static bool dvrx_tick(struct rig *r, int64_t now_ms)
 	memset(&it, 0, sizeof(it));
 	it.cmd = cmd;
 	it.arg = true;
-	it.val[0] = 0x01;
+	it.val[0] = 0x02;	/* read: 02 (01 writes; the IC-9700 refused 01 reads, trace 2026-12-11) */
 	it.vlen = 1;
 	r->dvrx_pending++;
 	send_item(r, &it);
