@@ -657,7 +657,7 @@ static bool service_block(const uint8_t *f, size_t n)
 
 static void send_item(struct rig *r, const struct rig_item *it)
 {
-	uint8_t f[64];
+	uint8_t f[16 + RADIO_MEM_RAW];	/* addition 68: a whole memory channel */
 	size_t n = 0;
 	const struct rig_cmd *c;
 	int k;
@@ -721,12 +721,19 @@ static void send_item(struct rig *r, const struct rig_item *it)
 
 		if (!c->set)
 			return;
-		memcpy(f + n, it->val, it->vlen);
-		n += it->vlen;
+		if (k == K_MEM_CONTENTS && it->vlen == 0 && it->value >= 0 && it->value < 8 && r->memw[it->value].used) {
+			// Addition 68: a channel written as the client gave it, from its slot
+			memcpy(f + n, r->memw[it->value].d, r->memw[it->value].n);
+			n += r->memw[it->value].n;
+			r->memw[it->value].used = false;
+		} else {
+			memcpy(f + n, it->val, it->vlen);
+			n += it->vlen;
+		}
 
 		// A set of a gettable command queues a get to read the new value back: next, ahead
 		// of the reads waiting at Immediate (addition 13; it waited for the start-up reads)
-		if (c->get && k != K_SCOPE_RX_OTHER && k != K_ACTION && k != K_SCOPE_FIXED) {
+		if (c->get && k != K_SCOPE_RX_OTHER && k != K_ACTION && k != K_SCOPE_FIXED && k != K_MEM_CONTENTS) {
 			get.cmd = it->cmd;
 			get.receiver = it->receiver;
 			get.recurring = false;
@@ -1174,6 +1181,9 @@ static bool parse_memory(struct rig *r, const uint8_t *d, size_t dl)
 			break;
 		}
 	}
+	// Addition 68: as answered, for a client to write it to another channel unchanged
+	m.raw_len = (uint8_t)(dl < RADIO_MEM_RAW ? dl : RADIO_MEM_RAW);
+	memcpy(m.raw, d, m.raw_len);
 	r->mem[idx] = m;
 	r->mem_seq++;
 	return true;
@@ -3482,4 +3492,62 @@ int rig_set_dv_tx(struct rig *r, const char *ur, const char *r1, const char *r2)
 			val[k * 8 + i] = ' ';
 	}
 	return queue_set(r, cmd, 0, val, sizeof(val), false, 0);
+}
+
+//
+// Addition 68 (2026-12-11): a memory channel written as the client gives it, its bytes as
+// the rig answered them for another channel (radio_memory.raw), only the channel number
+// put in (MemFormat b; the group, a, as read). Moving and inserting channels so keeps
+// every field the rig holds (tone, duplex, DV call signs, name) without encoding them. An
+// empty one (FF after the channel) is cleared. Read back after
+//
+
+int rig_write_memory_raw(struct rig *r, int channel, const uint8_t *raw, size_t len)
+{
+	const int cmd = rig_cmd_index(r, "Memory Contents");
+	const struct rig_memfield *b = NULL;
+	struct rig_item it;
+	int slot = -1;
+	size_t after;
+
+	if (!r->have_caps)
+		return RIG_ERR_NO_CAPS;
+	if (cmd < 0 || !r->def.cmds[cmd].set || r->def.n_memfmt == 0)
+		return RIG_ERR_UNSUPPORTED;
+	if (channel < r->def.mem_start || channel >= r->def.mem_start + r->def.memories || raw == NULL ||
+			len == 0 || len > RADIO_MEM_RAW)
+		return RIG_ERR_RANGE;
+	for (size_t f = 0; f < r->def.n_memfmt; f++)
+		if (r->def.memfmt[f].spec == 'b')
+			b = &r->def.memfmt[f];
+	if (b == NULL || (b->len != 1 && b->len != 2) || (size_t)(b->pos - 1 + b->len) > len)
+		return RIG_ERR_UNSUPPORTED;
+	after = (size_t)(b->pos - 1 + b->len);
+
+	// Empty: cleared, as M-CLR
+	if (len <= after || raw[after] == 0xff)
+		return rig_memory_action(r, channel, "Memory Clear");
+
+	for (int i = 0; i < 8 && slot < 0; i++)
+		if (!r->memw[i].used)
+			slot = i;
+	if (slot < 0)
+		return RIG_ERR_BUSY;
+	memcpy(r->memw[slot].d, raw, len);
+	r->memw[slot].n = (uint8_t)len;
+	if (b->len == 1) {
+		r->memw[slot].d[b->pos - 1] = bcd_encode_char(channel % 100);
+	} else {
+		r->memw[slot].d[b->pos - 1] = bcd_encode_char(channel / 100);
+		r->memw[slot].d[b->pos] = bcd_encode_char(channel % 100);
+	}
+	r->memw[slot].used = true;
+
+	memset(&it, 0, sizeof(it));
+	it.cmd = cmd;
+	it.has_value = true;
+	it.value = slot;
+	it.vlen = 0;
+	rig_queue_add(r, RIG_PRIO_IMMEDIATE, &it, false);
+	return rig_read_memory(r, channel);
 }

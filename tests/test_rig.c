@@ -2892,6 +2892,78 @@ static void test_dv_leaves_dr(void)
 	CHECK(frame_at(C_VFO_MODE, sizeof(C_VFO_MODE)) < 0);
 }
 
+//
+// Addition 68: a memory channel written with another's bytes as read, the channel number
+// put in (IC-785x: 1A 00 cc cc ...; IC-9700: 1A 00 gg cc cc ...), read back; an empty one
+// cleared; eight writes waiting at most
+//
+
+static void test_memory_write_raw(void)
+{
+	static const uint8_t C_ID_785X[] = { 0xfe, 0xfe, 0xe1, 0x8e, 0x19, 0x00, 0x8e, 0xfd };
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	// Channel 5: 14.074 MHz USB FIL1, data off, tones, name "FT8"
+	static const uint8_t C_MEM5[] = { 0xfe, 0xfe, 0xe1, 0x8e, 0x1a, 0x00, 0x00, 0x05, 0x00,
+		0x00, 0x40, 0x07, 0x14, 0x00, 0x01, 0x01, 0x00, 0x00, 0x08, 0x85, 0x00, 0x08, 0x85,
+		'F', 'T', '8', ' ', ' ', ' ', ' ', ' ', ' ', ' ', 0xfd };
+	static const uint8_t C_WRITE12[] = { 0xfe, 0xfe, 0x8e, 0xe1, 0x1a, 0x00, 0x00, 0x12, 0x00,
+		0x00, 0x40, 0x07, 0x14, 0x00, 0x01, 0x01, 0x00, 0x00, 0x08, 0x85, 0x00, 0x08, 0x85,
+		'F', 'T', '8', ' ', ' ', ' ', ' ', ' ', ' ', ' ', 0xfd };
+	static const uint8_t C_READ12[] = { 0xfe, 0xfe, 0x8e, 0xe1, 0x1a, 0x00, 0x00, 0x12, 0xfd };
+	static const uint8_t C_EMPTY[] = { 0x00, 0x07, 0xff };
+	static const uint8_t C_CLEAR[] = { 0xfe, 0xfe, 0x8e, 0xe1, 0x0b, 0xfd };	/* Memory Clear (0B) */
+	struct radio_memory m;
+	int64_t t = 0;
+	int ticks;
+	int busy = 0;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_785X, sizeof(C_ID_785X));
+	CHECK(G_RIG.have_caps);
+	feed(C_MEM5, sizeof(C_MEM5));
+	CHECK(rig_get_memory(&G_RIG, 5, &m) && !m.empty && m.raw_len == sizeof(C_MEM5) - 7);
+
+	G.n = 0;
+	CHECK(rig_write_memory_raw(&G_RIG, 12, m.raw, m.raw_len) == 0);
+	for (ticks = 0; ticks < 200 && !sent(C_READ12, sizeof(C_READ12)); ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_WRITE12, sizeof(C_WRITE12)));
+	CHECK(sent(C_READ12, sizeof(C_READ12)));
+
+	// Empty: cleared (its select, then Memory Clear)
+	G.n = 0;
+	CHECK(rig_write_memory_raw(&G_RIG, 7, C_EMPTY, sizeof(C_EMPTY)) == 0);
+	for (ticks = 0; ticks < 200; ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_CLEAR, sizeof(C_CLEAR)));
+
+	// Eight at most waiting
+	for (int i = 0; i < 9; i++)
+		if (rig_write_memory_raw(&G_RIG, 20 + i, m.raw, m.raw_len) == RIG_ERR_BUSY)
+			busy++;
+	CHECK(busy == 1);
+	CHECK(rig_write_memory_raw(&G_RIG, 0, m.raw, m.raw_len) == RIG_ERR_RANGE);
+
+	// IC-9700: the group byte first, kept
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_9700, sizeof(C_ID_9700));
+	{
+		static const uint8_t C_RAW[] = { 0x01, 0x00, 0x05, 0x00, 0x00, 0x00, 0x60, 0x45, 0x01, 0x05, 0x01 };
+		static const uint8_t C_W7[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x1a, 0x00, 0x01, 0x00, 0x07,
+			0x00, 0x00, 0x00, 0x60, 0x45, 0x01, 0x05, 0x01, 0xfd };
+
+		G.n = 0;
+		CHECK(rig_write_memory_raw(&G_RIG, 7, C_RAW, sizeof(C_RAW)) == 0);
+		for (ticks = 0; ticks < 200 && !sent(C_W7, sizeof(C_W7)); ticks++)
+			tick_n(1, &t);
+		CHECK(sent(C_W7, sizeof(C_W7)));
+	}
+}
+
 int main(void)
 {
 	test_rigfile();
@@ -2932,6 +3004,7 @@ int main(void)
 	test_band_stack_tone();
 	test_dv_text();
 	test_dv_leaves_dr();
+	test_memory_write_raw();
 	test_band_groups();
 	test_tx_dup_main();
 	test_sat_mode_off();

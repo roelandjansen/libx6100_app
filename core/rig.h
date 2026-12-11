@@ -162,6 +162,8 @@ struct rig {
 	int mem_group_user;	// addition 60: the group picked with GROUP down / up (Memory Group), -1 none
 	int mem_group_band;	// addition 62: MAIN's band group when another band's memories were picked to browse
 	uint32_t mem_seq;
+	// Addition 68: channels to write as the client gave them (a queue item names the slot)
+	struct { bool used; uint8_t n; uint8_t d[RADIO_MEM_RAW]; } memw[8];
 
 	//
 	// Scope fixed edges read (addition 20), by range - 1 and edge - 1
@@ -207,6 +209,7 @@ void rig_queue_add(struct rig *r, enum rig_prio prio, const struct rig_item *it,
 #define RIG_ERR_NO_CAPS		(-1)
 #define RIG_ERR_UNSUPPORTED	(-2)
 #define RIG_ERR_RANGE		(-3)
+#define RIG_ERR_BUSY		(-4)	/* addition 68: no room now, try again */
 
 int rig_set_freq(struct rig *r, uint8_t vfo, uint64_t hz);
 int rig_tune(struct rig *r, uint8_t vfo, int steps, uint32_t step_hz);
@@ -230,6 +233,10 @@ bool rig_get_memory(const struct rig *r, int channel, struct radio_memory *out);
 // Addition 19: select the channel, then Memory Write (the selected receiver's VFO into
 // it), Memory to VFO or Memory Clear, in that order through the queue
 int rig_memory_action(struct rig *r, int channel, const char *action);
+
+// Addition 68: a channel written as the rig answered another (radio_memory.raw), the channel
+// number put in; empty: cleared. RIG_ERR_BUSY: eight writes waiting, try again
+int rig_write_memory_raw(struct rig *r, int channel, const uint8_t *raw, size_t len);
 
 // Addition 60: the memory group down (-1) / up (+1), round, on a rig with Memory Group
 int rig_memory_group_step(struct rig *r, int dir);

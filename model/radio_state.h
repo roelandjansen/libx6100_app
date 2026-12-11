@@ -148,6 +148,7 @@ struct radio_rx {
 //
 
 #define RADIO_MEM_NAME_LEN	11	/* 10 characters */
+#define RADIO_MEM_RAW		128	/* addition 68: a channel as the rig answered it (IC-705: 115 bytes) */
 
 struct radio_memory {
 	bool valid;		/* read from the rig */
@@ -158,6 +159,8 @@ struct radio_memory {
 	int filter;
 	int data;
 	char name[RADIO_MEM_NAME_LEN];
+	uint8_t raw[RADIO_MEM_RAW];	/* addition 68: the answer after 1A 00, group and channel first */
+	uint8_t raw_len;
 };
 
 //

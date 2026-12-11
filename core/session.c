@@ -50,6 +50,8 @@ struct ctl_cmd {
 	int b;
 	int c;
 	char name[RIG_NAME_LEN];
+	uint8_t blob[RADIO_MEM_RAW];	/* addition 68: a memory channel's bytes */
+	uint8_t blob_n;
 };
 
 struct session {
@@ -1150,6 +1152,9 @@ static void flush_ctl(struct session *s)
 				rc = rig_set_dv_tx(&s->rig, f[0], f[1], f[2]);
 				break;
 			}
+			case SESSION_CTL_MEM_RAW:
+				rc = rig_write_memory_raw(&s->rig, c->a, c->blob, c->blob_n);
+				break;
 			case SESSION_CTL_MEM_GROUP:
 				rc = rig_memory_group_step(&s->rig, c->a);
 				break;
@@ -2209,4 +2214,18 @@ size_t session_tx_tap(struct session *s, float *out, size_t max)
 uint32_t session_tx_tap_rate(struct session *s)
 {
 	return s->tx != NULL ? tx_audio_tap_rate(s->tx) : 0;
+}
+
+int session_memory_write_raw(struct session *s, int channel, const uint8_t *raw, size_t len)
+{
+	struct ctl_cmd c;
+
+	if (raw == NULL || len == 0 || len > RADIO_MEM_RAW)
+		return -1;
+	memset(&c, 0, sizeof(c));
+	c.op = SESSION_CTL_MEM_RAW;
+	c.a = channel;
+	memcpy(c.blob, raw, len);
+	c.blob_n = (uint8_t)len;
+	return ctl_push(s, &c);
 }
