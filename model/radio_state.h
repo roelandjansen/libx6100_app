@@ -39,6 +39,18 @@ enum radio_meter {
 	RADIO_METER_COUNT
 };
 
+//
+// Addition 69: the DV RX status bits (20 02), as Icom's CI-V reference has them
+//
+
+#define RADIO_DV_RX_VOICE	0x40	/* receiving a digital voice call (whatever DSQL / CSQL) */
+#define RADIO_DV_RX_LAST_MINE	0x20	/* the last call was finished by this station */
+#define RADIO_DV_RX_SIGNAL	0x10	/* receiving a signal (the audio can be heard) */
+#define RADIO_DV_RX_BK		0x08	/* receiving a BK call */
+#define RADIO_DV_RX_EMR		0x04	/* receiving an EMR call */
+#define RADIO_DV_RX_OTHER	0x02	/* a signal other than DV (DV and FM blink) */
+#define RADIO_DV_RX_LOSS	0x01	/* packet loss shown */
+
 struct radio_value {
 	bool valid;
 	int value;
@@ -247,7 +259,7 @@ struct radio_state {
 		int rx_flags;		/* the two bytes before the call signs (IC-9700: 0000, 0001 an INFO answer), -1 none */
 		bool rx_msg_valid;
 		char rx_msg[21];
-		struct radio_value rx_status;
+		struct radio_value rx_status;	/* RADIO_DV_RX_* bits (20 02) */
 		uint32_t rx_seq;
 		int64_t rx_heard_ms;	/* when the caller was last read (the core's clock) */
 		uint8_t rx_raw[48];	/* the last call sign answer after 20 00, as received */

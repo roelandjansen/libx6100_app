@@ -2953,6 +2953,19 @@ static void test_dv_rx(void)
 	feed(C_STATUS, sizeof(C_STATUS));
 	CHECK(G_RIG.st.dv.rx_status.valid && G_RIG.st.dv.rx_status.value == 0x50);
 
+	// FF: nothing heard since the rig was switched on (Icom's CI-V reference)
+	{
+		static const uint8_t C_NONE[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x20, 0x00, 0x02, 0xff, 0xfd };
+		static const uint8_t C_NO_MSG[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x20, 0x01, 0x02, 0xff, 0xfd };
+
+		feed(C_NONE, sizeof(C_NONE));
+		CHECK(!G_RIG.st.dv.rx_valid);
+		feed(C_NO_MSG, sizeof(C_NO_MSG));
+		CHECK(!G_RIG.st.dv.rx_msg_valid);
+		feed(C_CALL, sizeof(C_CALL));
+		CHECK(G_RIG.st.dv.rx_valid && G_RIG.st.dv.rx_seq == 2);
+	}
+
 	// Refused (FA) while one is out: no refusal counted
 	for (int k = 0; k < 6; k++) {
 		G_RIG.dvrx_pending = 1;

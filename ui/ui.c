@@ -673,7 +673,7 @@ static void dv_trim(char *out, size_t size, const char *in)
 
 // What is received in DV (core addition 69), over the bottom left of the spectrum while a
 // receiver is in DV: the caller /note > UR, then RPT1 and the message; green while the
-// rig receives DV (the status byte not 00: the IC-9700 shows 50), the age after a pause
+// rig receives a voice call or a signal (status bits 6, 4), the age after a pause
 static void update_dvrx(void)
 {
 	const struct radio_mode *m = &G.st.rx[act_rx()].mode[0];
@@ -683,7 +683,8 @@ static void update_dvrx(void)
 	char r1[9];
 	char msg[21];
 	char line[160];
-	const bool busy = G.st.dv.rx_status.valid && G.st.dv.rx_status.value != 0;	/* IC-9700: 50 receiving, 00 idle */
+	const bool busy = G.st.dv.rx_status.valid &&
+		(G.st.dv.rx_status.value & (RADIO_DV_RX_VOICE | RADIO_DV_RX_SIGNAL)) != 0;
 
 	if (!m->valid || strcmp(m->name, "DV") != 0 || !G.st.dv.rx_valid || G.st.dv.rx_seq == 0) {
 		lv_obj_add_flag(G.l_dvrx, LV_OBJ_FLAG_HIDDEN);

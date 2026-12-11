@@ -1839,19 +1839,22 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 	}
 
 	case K_DV_RX: {
-		// Addition 69 (2026-12-11): what is received in DV, read with 02 after 20 00-02. As the
-		// IC-9700 answers (trace 2026-12-11): the 02 first; the call signs after two flag
-		// bytes, caller (8), note (4), UR, RPT1, RPT2 (8 each); the message 20 characters;
-		// the status one byte, 50 while receiving and 00 idle (which bit is which not known)
+		// Addition 69 (2026-12-11): what is received in DV, read with 02 after 20 00-02 (01 is
+		// the transceive output's), as Icom's CI-V reference (IC-7110) has it and the IC-9700
+		// answers (traces 2026-12-11). The 02 comes back first. 20 00: two header flag bytes,
+		// the caller (8), its note (4), the called station (8), R1 the access / area repeater
+		// (8; on a gateway call its gateway), R2 the link / gateway repeater (8). 20 01: the
+		// message (20), then the caller and its note again. 20 02: the status bits
+		// (RADIO_DV_RX_*). FF in place of the data: nothing heard since the rig was switched on
 		const char *type = r->def.cmds[cmd].type;
 
 		if (r->dvrx_pending > 0)
 			r->dvrx_pending--;
+		if (dl >= 2 && (d[0] == 0x01 || d[0] == 0x02)) {	/* the 02 asked with (01 transceive) */
+			d++;
+			dl--;
+		}
 		if (strcmp(type, "DV RX Status") == 0) {
-			if (dl >= 2 && d[0] <= 0x02) {
-				d++;
-				dl--;
-			}
 			if (dl < 1)
 				return 0;
 			if (r->st.dv.rx_status.valid && r->st.dv.rx_status.value == d[0])
@@ -1859,47 +1862,51 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 			r->st.dv.rx_status.valid = true;
 			r->st.dv.rx_status.value = d[0];
 			if (r->trace != NULL)
-				fprintf(r->trace, "rig: DV RX status %02x\n", d[0]);
+				fprintf(r->trace, "rig: DV RX status %02x%s%s%s%s%s%s%s\n", d[0],
+					(d[0] & RADIO_DV_RX_VOICE) != 0 ? " voice" : "",
+					(d[0] & RADIO_DV_RX_SIGNAL) != 0 ? " signal" : "",
+					(d[0] & RADIO_DV_RX_LAST_MINE) != 0 ? " last-mine" : "",
+					(d[0] & RADIO_DV_RX_BK) != 0 ? " BK" : "",
+					(d[0] & RADIO_DV_RX_EMR) != 0 ? " EMR" : "",
+					(d[0] & RADIO_DV_RX_OTHER) != 0 ? " not-DV" : "",
+					(d[0] & RADIO_DV_RX_LOSS) != 0 ? " loss" : "");
 			return RADIO_CHG_FLAGS;
 		}
 		if (strcmp(type, "DV RX Message") == 0) {
 			char m[sizeof(r->st.dv.rx_msg)];
+			const bool none = dl < 1 || d[0] == 0xff;
 
-			if (dl >= 1 && d[0] <= 0x02) {
-				d++;
-				dl--;
-			}
-			dv_text(m, sizeof(m), d, dl < 20 ? dl : 20);
-			if (r->st.dv.rx_msg_valid && strcmp(m, r->st.dv.rx_msg) == 0)
+			if (none)
+				m[0] = '\0';
+			else
+				dv_text(m, sizeof(m), d, dl < 20 ? dl : 20);
+			if (r->st.dv.rx_msg_valid == !none && strcmp(m, r->st.dv.rx_msg) == 0)
 				return 0;
 			memcpy(r->st.dv.rx_msg, m, sizeof(m));
-			r->st.dv.rx_msg_valid = true;
+			r->st.dv.rx_msg_valid = !none;
 			if (r->trace != NULL)
-				fprintf(r->trace, "rig: DV RX message \"%s\"\n", m);
+				fprintf(r->trace, "rig: DV RX message \"%s\"%s\n", m, none ? " (none)" : "");
 			return RADIO_CHG_FLAGS;
 		}
 		if (strcmp(type, "DV RX Call") == 0) {
 			char call[sizeof(r->st.dv.rx_call)];
-			const bool same_raw = r->st.dv.rx_raw_len == (dl < sizeof(r->st.dv.rx_raw) ? dl : sizeof(r->st.dv.rx_raw)) &&
-				memcmp(r->st.dv.rx_raw, d, r->st.dv.rx_raw_len) == 0;
+			const size_t keep = dl < sizeof(r->st.dv.rx_raw) ? dl : sizeof(r->st.dv.rx_raw);
+			const bool same_raw = r->st.dv.rx_raw_len == keep && memcmp(r->st.dv.rx_raw, d, keep) == 0;
 
-			r->st.dv.rx_raw_len = (uint8_t)(dl < sizeof(r->st.dv.rx_raw) ? dl : sizeof(r->st.dv.rx_raw));
-			memcpy(r->st.dv.rx_raw, d, r->st.dv.rx_raw_len);
-			// The IC-9700 (trace 2026-12-11): 02 (as asked), two flag bytes (00 00; 00 01 on
-			// the repeater's answer to an INFO call), then caller, note, UR, RPT1, RPT2
-			if (dl >= 39 && d[0] <= 0x02) {	/* the 02 asked with */
-				d++;
-				dl--;
+			r->st.dv.rx_raw_len = (uint8_t)keep;
+			memcpy(r->st.dv.rx_raw, d, keep);
+			if (dl < 1 || d[0] == 0xff) {	/* nothing heard since power on */
+				if (!r->st.dv.rx_valid)
+					return 0;
+				r->st.dv.rx_valid = false;
+				r->st.dv.rx_flags = -1;
+				return RADIO_CHG_FLAGS;
 			}
 			r->st.dv.rx_flags = -1;
-			if (dl >= 38) {			/* the two flag bytes */
+			if (dl >= 38) {			/* the two header flag bytes */
 				r->st.dv.rx_flags = (d[0] << 8) | d[1];
 				d += 2;
 				dl -= 2;
-			} else if (dl == 37) {		/* one, should a rig send one */
-				r->st.dv.rx_flags = d[0];
-				d++;
-				dl--;
 			}
 			if (dl < 8)
 				return 0;
@@ -1918,8 +1925,8 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 			if (same_raw)
 				return 0;
 			if (r->trace != NULL) {
-				fprintf(r->trace, "rig: DV RX call \"%s\" /%s UR \"%s\" R1 \"%s\" R2 \"%s\" flags %d raw", r->st.dv.rx_call,
-					r->st.dv.rx_note, r->st.dv.rx_ur, r->st.dv.rx_r1, r->st.dv.rx_r2, r->st.dv.rx_flags);
+				fprintf(r->trace, "rig: DV RX call \"%s\" /%s UR \"%s\" R1 \"%s\" R2 \"%s\" flags %04x raw", r->st.dv.rx_call,
+					r->st.dv.rx_note, r->st.dv.rx_ur, r->st.dv.rx_r1, r->st.dv.rx_r2, (unsigned int)r->st.dv.rx_flags);
 				for (size_t k = 0; k < r->st.dv.rx_raw_len; k++)
 					fprintf(r->trace, " %02x", r->st.dv.rx_raw[k]);
 				fprintf(r->trace, "\n");
