@@ -150,19 +150,15 @@ static uint64_t parse_mhz(const char *s)
 	return whole * 1000000u + frac;
 }
 
-static void on_key(lv_event_t *e)
+// A key: a digit or the point (one), DEL (beside the entry), ENT
+static void keypad_key(const char *k)
 {
-	lv_obj_t *bm = lv_event_get_target(e);
-	const char *k = lv_buttonmatrix_get_button_text(bm, lv_buttonmatrix_get_selected_button(bm));
 	const size_t n = strlen(G.entry);
-
-	if (k == NULL)
-		return;
 
 	if (strcmp(k, "DEL") == 0) {
 		if (n > 0)
 			G.entry[n - 1] = '\0';
-	} else if (strcmp(k, "OK") == 0) {
+	} else if (strcmp(k, "ENT") == 0) {
 		const uint64_t hz = parse_mhz(G.entry);
 		const ui_freq_cb cb = G.freq_cb;
 		void *ud = G.ud;
@@ -171,39 +167,76 @@ static void on_key(lv_event_t *e)
 		if (cb != NULL && hz > 0)
 			cb(hz, ud);
 		return;
-	} else if (n < C_KEYPAD_MAX) {
+	} else if (n < C_KEYPAD_MAX && (k[0] != '.' || strchr(G.entry, '.') == NULL)) {
 		G.entry[n] = k[0];
 		G.entry[n + 1] = '\0';
 	}
 	lv_textarea_set_text(G.ta, G.entry);
 }
 
+static void on_key(lv_event_t *e)
+{
+	lv_obj_t *bm = lv_event_get_target(e);
+	const char *k = lv_buttonmatrix_get_button_text(bm, lv_buttonmatrix_get_selected_button(bm));
+
+	if (k != NULL)
+		keypad_key(k);
+}
+
+static void on_key_del(lv_event_t *e)
+{
+	(void)e;
+	keypad_key("DEL");
+}
+
+// The pad laid out as the rig's F-INP keys (2026-12-11; was . 0 DEL and an OK row):
+// 1 2 3 / 4 5 6 / 7 8 9 / . 0 ENT, DEL beside the entry
 void ui_keypad_open(const char *title, ui_freq_cb cb, void *ud)
 {
 	static const char *map[] = {
 		"1", "2", "3", "\n",
 		"4", "5", "6", "\n",
 		"7", "8", "9", "\n",
-		".", "0", "DEL", "\n",
-		"OK", ""
+		".", "0", "ENT", ""
 	};
 	lv_obj_t *p = panel(title, U(320));
+	lv_obj_t *line;
+	lv_obj_t *del;
+	lv_obj_t *l;
 	lv_obj_t *bm;
 
 	G.freq_cb = cb;
 	G.ud = ud;
 	G.entry[0] = '\0';
 
-	G.ta = lv_textarea_create(p);
-	lv_obj_set_width(G.ta, LV_PCT(100));
+	line = lv_obj_create(p);
+	lv_obj_remove_style_all(line);
+	lv_obj_set_size(line, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(line, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(line, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(line, U(6), 0);
+
+	G.ta = lv_textarea_create(line);
+	lv_obj_set_flex_grow(G.ta, 1);
 	lv_textarea_set_one_line(G.ta, true);
 	lv_obj_set_style_text_font(G.ta, G.f_title, 0);
+	lv_obj_set_style_text_align(G.ta, LV_TEXT_ALIGN_RIGHT, 0);
 	lv_textarea_set_placeholder_text(G.ta, "MHz");
 	lv_obj_remove_flag(G.ta, LV_OBJ_FLAG_CLICKABLE);
 
+	del = lv_button_create(line);
+	lv_obj_set_size(del, U(64), U(40));
+	lv_obj_set_style_bg_color(del, lv_color_hex(0x263241), 0);	/* as the list rows */
+	lv_obj_set_style_shadow_width(del, 0, 0);
+	lv_obj_add_event_cb(del, on_key_del, LV_EVENT_CLICKED, NULL);
+	l = lv_label_create(del);
+	lv_obj_set_style_text_font(l, G.f_title, 0);
+	lv_label_set_text(l, "DEL");
+	lv_obj_center(l);
+
 	bm = lv_buttonmatrix_create(p);
 	lv_buttonmatrix_set_map(bm, map);
-	lv_obj_set_size(bm, LV_PCT(100), U(300));
+	lv_obj_set_size(bm, LV_PCT(100), U(240));
 	lv_obj_set_style_text_font(bm, G.f_title, 0);
 	lv_obj_add_event_cb(bm, on_key, LV_EVENT_VALUE_CHANGED, NULL);
 }

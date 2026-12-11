@@ -136,6 +136,7 @@ static struct {
 	lv_obj_t *l_active;	/* MAIN / SUB on the big frequency: the active receiver */
 	lv_obj_t *l_band_dn;	/* << and >> above < and >: a band down / up (2026-11-21) */
 	lv_obj_t *l_band_up;
+	lv_obj_t *l_finp;		/* F-INP: the keypad (2026-12-11) */
 	lv_obj_t *l_txf;	/* SPLIT TX n.nnn.nnn mode on the scope, top left, with split (2026-11-20) */
 	uint32_t rxsel_next;	/* next ask of VFO Main/Sub Band */
 	int route;		/* the choice in C_ROUTES: 0 the selected receiver (follows it), else AUDIO_ROUTE_* + 1 */
@@ -1787,7 +1788,7 @@ static void on_freq_entered(uint64_t hz, void *ud)
 static void on_freq(lv_event_t *e)
 {
 	(void)e;
-	ui_keypad_open("Frequency (MHz)", on_freq_entered, NULL);
+	ui_keypad_open("F-INP (MHz)", on_freq_entered, NULL);
 }
 
 // VOL (2026-11-18): a short tap mutes RX and TX (silence in place of the mic) or ends
@@ -2112,6 +2113,10 @@ static void build_freq(lv_obj_t *scr)
 	lv_obj_align(G.l_band_up, LV_ALIGN_TOP_RIGHT, -U(8), U(0));
 	lv_obj_set_ext_click_area(G.l_band_dn, U(8));
 	lv_obj_set_ext_click_area(G.l_band_up, U(8));
+	// F-INP between them: the keypad, as the long press on the digits (2026-12-11)
+	G.l_finp = tap_label(r, G.f_large, C_ACCENT, "F-INP", on_freq);
+	lv_obj_align(G.l_finp, LV_ALIGN_TOP_MID, 0, U(0));
+	lv_obj_set_ext_click_area(G.l_finp, U(8));
 
 	r = row(scr, U(32));
 	// MODE: a tap the mode chooser, a long press in DV the D-STAR routes (2026-12-10)

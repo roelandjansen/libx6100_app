@@ -390,7 +390,7 @@ int main(int argc, char **argv)
 	} else if (G.dv) {
 		ui_dv_routes_open();
 	} else if (strcmp(what, "keypad") == 0) {
-		ui_keypad_open("Frequency (MHz)", NULL, NULL);
+		ui_keypad_open("F-INP (MHz)", NULL, NULL);
 	}
 	lv_obj_invalidate(lv_screen_active());
 	lv_refr_now(d);
