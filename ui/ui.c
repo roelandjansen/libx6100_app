@@ -682,6 +682,7 @@ static void update_dvrx(void)
 	char ur[9];
 	char r1[9];
 	char msg[21];
+	char loc[12];
 	char line[160];
 	const bool busy = G.st.dv.rx_status.valid &&
 		(G.st.dv.rx_status.value & (RADIO_DV_RX_VOICE | RADIO_DV_RX_SIGNAL)) != 0;
@@ -699,13 +700,18 @@ static void update_dvrx(void)
 	dv_trim(ur, sizeof(ur), G.st.dv.rx_ur);
 	dv_trim(r1, sizeof(r1), G.st.dv.rx_r1);
 	dv_trim(msg, sizeof(msg), G.st.dv.rx_msg_valid ? G.st.dv.rx_msg : "");
+	// Addition 70: the caller's locator when its D-PRS position is its own (PA3XYZ or PA3XYZ-7)
+	loc[0] = '\0';
+	if (G.st.dv.gps_valid && call[0] != '\0' && strncmp(G.st.dv.gps_call, call, strlen(call)) == 0 &&
+			(G.st.dv.gps_call[strlen(call)] == '\0' || G.st.dv.gps_call[strlen(call)] == '-'))
+		snprintf(loc, sizeof(loc), "  %s", G.st.dv.gps_locator);
 	if (busy) {
-		snprintf(line, sizeof(line), "%s%s%s > %s\n%s  %s", call, note[0] != '\0' ? " /" : "", note, ur, r1, msg);
+		snprintf(line, sizeof(line), "%s%s%s > %s\n%s%s  %s", call, note[0] != '\0' ? " /" : "", note, ur, r1, loc, msg);
 	} else {
 		const uint32_t s = (lv_tick_get() - G.dvrx_from) / 1000u;
 
-		snprintf(line, sizeof(line), "%s%s%s > %s  %um%02us ago\n%s  %s", call, note[0] != '\0' ? " /" : "", note,
-			ur, (unsigned int)(s / 60u), (unsigned int)(s % 60u), r1, msg);
+		snprintf(line, sizeof(line), "%s%s%s > %s  %um%02us ago\n%s%s  %s", call, note[0] != '\0' ? " /" : "", note,
+			ur, (unsigned int)(s / 60u), (unsigned int)(s % 60u), r1, loc, msg);
 	}
 	set_text_if(G.l_dvrx, line);
 	lv_obj_set_style_text_color(G.l_dvrx, lv_color_hex(busy ? C_GREEN : C_DIM), 0);

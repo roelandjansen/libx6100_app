@@ -2966,6 +2966,35 @@ static void test_dv_rx(void)
 		CHECK(G_RIG.st.dv.rx_valid && G_RIG.st.dv.rx_seq == 2);
 	}
 
+	// Addition 70: the GPS position (20 03 02 00) and GPS message (20 04 02) read in DV and decoded
+	{
+		static const uint8_t C_READ_GPS[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x20, 0x03, 0x02, 0x00, 0xfd };
+		static const uint8_t C_READ_GPSM[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x20, 0x04, 0x02, 0xfd };
+		static const uint8_t C_GPS[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x20, 0x03, 0x02, 0x00,
+			'P', 'A', '3', 'X', 'Y', 'Z', '-', '7', ' ', '/', '>',
+			0x52, 0x05, 0x12, 0x30, 0x01, 0x00, 0x05, 0x07, 0x45, 0x60, 0x01,
+			0x00, 0x01, 0x23, 0x00, 0x00, 0x90, 0x00, 0x01, 0x05,
+			0x20, 0x26, 0x12, 0x11, 0x21, 0x59, 0x51, 0x05, 0x02, 0x03, 0x00, 0xfd };
+		static const uint8_t C_GPSM[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x20, 0x04, 0x02,
+			'P', 'A', '3', 'X', 'Y', 'Z', '-', '7', ' ', 'm', 'o', 'b', 'i', 'l', 'e', ' ', 'U', 't', 'r', 'e', 'c', 'h', 't', 0xfd };
+		static const uint8_t C_NO_GPS[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x20, 0x03, 0x02, 0xff, 0xfd };
+
+		G.n = 0;
+		for (ticks = 0; ticks < 800; ticks++)
+			tick_n(1, &t);
+		CHECK(frame_at(C_READ_GPS, sizeof(C_READ_GPS)) >= 0);
+		CHECK(frame_at(C_READ_GPSM, sizeof(C_READ_GPSM)) >= 0);
+		feed(C_GPS, sizeof(C_GPS));
+		CHECK(G_RIG.st.dv.gps_valid && strcmp(G_RIG.st.dv.gps_call, "PA3XYZ-7") == 0);
+		CHECK(strcmp(G_RIG.st.dv.gps_locator, "JO22NC") == 0 && G_RIG.st.dv.gps_course == 90);
+		CHECK(strcmp(G_RIG.st.dv.gps_time, "2026-12-11 21:59:51") == 0);
+		feed(C_GPSM, sizeof(C_GPSM));
+		CHECK(G_RIG.st.dv.gps_msg_valid && strcmp(G_RIG.st.dv.gps_msg, "mobile Utrecht") == 0);
+		CHECK(strcmp(G_RIG.st.dv.gps_msg_call, "PA3XYZ-7") == 0);
+		feed(C_NO_GPS, sizeof(C_NO_GPS));
+		CHECK(!G_RIG.st.dv.gps_valid);
+	}
+
 	// Refused (FA) while one is out: no refusal counted
 	for (int k = 0; k < 6; k++) {
 		G_RIG.dvrx_pending = 1;

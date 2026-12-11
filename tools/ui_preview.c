@@ -256,6 +256,11 @@ static void fake_state(void)
 		snprintf(G.st.dv.rx_msg, sizeof(G.st.dv.rx_msg), "Hello from Amsterdam");
 		G.st.dv.rx_status.valid = true;
 		G.st.dv.rx_status.value = 0x50;
+		G.st.dv.gps_valid = true;	/* addition 70 */
+		snprintf(G.st.dv.gps_call, sizeof(G.st.dv.gps_call), "PA3XYZ-7");
+		snprintf(G.st.dv.gps_locator, sizeof(G.st.dv.gps_locator), "JO22NC");
+		G.st.dv.gps_lat = 52.08538;
+		G.st.dv.gps_lon = 5.12427;
 	}
 	rx->scope.mode.valid = true;
 	rx->scope.mode.value = 0;

@@ -16,6 +16,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #define DV_FIELD	8
 
@@ -96,3 +97,30 @@ bool dv_book_learn(struct dv_book *b, const char *ur, const char *r1, const char
 // One list as "PI1UTR B,PI1ALK B" (into out, size bytes), and back
 void dv_book_format(const struct dv_book *b, enum dv_list list, char *out, size_t size);
 void dv_book_parse(struct dv_book *b, enum dv_list list, const char *text);
+
+//
+// Addition 70: a D-PRS position as the rig gives it (20 03 read with 02 00, after the
+// data number): call / SSID (9), symbol (2), latitude (5: dd mm .mm m(0) 0N), longitude
+// (6: 0d dd mm .mm m(0) 0E), altitude (4: 0.1 m BCD, then 0 and the sign), course (2: BCD
+// degrees), speed (3: BCD 0.1 km/h), date (7: BCD yyyymmddHHMMSS). FF in an item: not in
+// the data (Icom's CI-V reference, IC-7110 pages 26 and 29)
+//
+
+struct dv_position {
+	char call[10];
+	char symbol[3];
+	double lat;		/* degrees, north positive */
+	double lon;		/* degrees, east positive */
+	bool alt_valid;
+	double alt_m;
+	int course;		/* degrees, -1 none */
+	int speed_tenths;	/* 0.1 km/h, -1 none */
+	char time[20];		/* "2026-12-11 21:59:51", "" none */
+};
+
+// The position from d (n bytes, from the call sign on); false when too short, or FF where
+// the latitude / longitude should be (no position heard)
+bool dv_position_parse(const uint8_t *d, size_t n, struct dv_position *out);
+
+// The Maidenhead locator of a position, 6 characters ("JO22NC")
+void dv_locator(double lat, double lon, char out[7]);

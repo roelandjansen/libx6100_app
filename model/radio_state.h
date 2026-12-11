@@ -264,6 +264,25 @@ struct radio_state {
 		int64_t rx_heard_ms;	/* when the caller was last read (the core's clock) */
 		uint8_t rx_raw[48];	/* the last call sign answer after 20 00, as received */
 		uint8_t rx_raw_len;
+
+		//
+		// Addition 70: the GPS / D-PRS position a caller sends (20 03 read with 02 00) and its
+		// GPS message (20 04 read with 02), while in DV; degrees north / east positive
+		//
+		bool gps_valid;
+		char gps_call[10];	/* call sign / SSID (9) */
+		char gps_symbol[3];	/* the D-PRS symbol (2) */
+		double gps_lat;
+		double gps_lon;
+		bool gps_alt_valid;
+		double gps_alt_m;
+		int gps_course;		/* degrees, -1 none */
+		int gps_speed_tenths;	/* 0.1 km/h, -1 none */
+		char gps_time[20];	/* "2026-12-11 21:59:51" UTC, "" none */
+		char gps_locator[7];	/* Maidenhead, 6 characters */
+		bool gps_msg_valid;
+		char gps_msg_call[10];
+		char gps_msg[44];	/* up to 43 characters */
 	} dv;
 	struct radio_value refusing;	// addition 59: the rig refuses (FA) reads it always answers: 1 some (an IC-9700
 					// in DV terminal mode?), 2 every command (DV access point mode?); 0 none

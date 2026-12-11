@@ -167,7 +167,7 @@ struct rig {
 
 	// Addition 69: the DV receive reads (20 00-02 with 02), polled only while a receiver is in
 	// DV, round as status, call, status, message; an FA to one is not a refusal (addition 59)
-	int dvrx_cmd[3];	/* DV RX Status, Call, Message; -1 not in the rig file */
+	int dvrx_cmd[5];	/* DV RX Status, Call, Message, GPS, GPS Message (addition 70); -1 none */
 	int dvrx_step;
 	int64_t dvrx_next_ms;
 	int dvrx_pending;	/* sent, not answered yet */

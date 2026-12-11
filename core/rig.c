@@ -19,6 +19,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/dv.h"
+
 //
 // Decode kinds for rig file command names (wfview funcString names)
 //
@@ -196,6 +198,8 @@ static const struct kind_entry C_KINDS[] = {
 	{ "DV RX Call", K_DV_RX, 0, 0 },			/* addition 69 */
 	{ "DV RX Message", K_DV_RX, 0, 0 },
 	{ "DV RX Status", K_DV_RX, 0, 0 },
+	{ "DV RX GPS", K_DV_RX, 0, 0 },			/* addition 70 */
+	{ "DV RX GPS Message", K_DV_RX, 0, 0 },
 	{ "Read Freq Offset", K_FREQ_OFFSET, F(dup_offset), 0 },	/* addition 44 */
 	{ "Send Freq Offset", K_FREQ_OFFSET_SET, 0, 0 },	/* addition 55 */
 
@@ -853,6 +857,8 @@ static void have_rig_id(struct rig *r, int model)
 	r->dvrx_cmd[0] = rig_cmd_index(r, "DV RX Status");	/* addition 69 */
 	r->dvrx_cmd[1] = rig_cmd_index(r, "DV RX Call");
 	r->dvrx_cmd[2] = rig_cmd_index(r, "DV RX Message");
+	r->dvrx_cmd[3] = rig_cmd_index(r, "DV RX GPS");		/* addition 70 */
+	r->dvrx_cmd[4] = rig_cmd_index(r, "DV RX GPS Message");
 	r->dvrx_step = 0;
 	r->dvrx_next_ms = 0;
 	r->dvrx_pending = 0;
@@ -1888,6 +1894,64 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 				fprintf(r->trace, "rig: DV RX message \"%s\"%s\n", m, none ? " (none)" : "");
 			return RADIO_CHG_FLAGS;
 		}
+		if (strcmp(type, "DV RX GPS") == 0) {
+			// Addition 70: the D-PRS position (data number 00 first); FF: none heard
+			struct dv_position pos;
+			const bool ok = dl >= 2 && d[0] == 0x00 && dv_position_parse(d + 1, dl - 1, &pos);
+
+			if (!ok) {
+				if (!r->st.dv.gps_valid)
+					return 0;
+				r->st.dv.gps_valid = false;
+				return RADIO_CHG_FLAGS;
+			}
+			if (r->st.dv.gps_valid && strcmp(r->st.dv.gps_call, pos.call) == 0 && r->st.dv.gps_lat == pos.lat &&
+					r->st.dv.gps_lon == pos.lon && strcmp(r->st.dv.gps_time, pos.time) == 0 &&
+					r->st.dv.gps_course == pos.course && r->st.dv.gps_speed_tenths == pos.speed_tenths)
+				return 0;
+			r->st.dv.gps_valid = true;
+			memcpy(r->st.dv.gps_call, pos.call, sizeof(r->st.dv.gps_call));
+			memcpy(r->st.dv.gps_symbol, pos.symbol, sizeof(r->st.dv.gps_symbol));
+			r->st.dv.gps_lat = pos.lat;
+			r->st.dv.gps_lon = pos.lon;
+			r->st.dv.gps_alt_valid = pos.alt_valid;
+			r->st.dv.gps_alt_m = pos.alt_m;
+			r->st.dv.gps_course = pos.course;
+			r->st.dv.gps_speed_tenths = pos.speed_tenths;
+			memcpy(r->st.dv.gps_time, pos.time, sizeof(r->st.dv.gps_time));
+			dv_locator(pos.lat, pos.lon, r->st.dv.gps_locator);
+			if (r->trace != NULL)
+				fprintf(r->trace, "rig: DV RX GPS \"%s\" %.5f %.5f %s alt %s%.1f course %d speed %d time \"%s\"\n",
+					pos.call, pos.lat, pos.lon, r->st.dv.gps_locator, pos.alt_valid ? "" : "-", pos.alt_m,
+					pos.course, pos.speed_tenths, pos.time);
+			return RADIO_CHG_FLAGS;
+		}
+		if (strcmp(type, "DV RX GPS Message") == 0) {
+			// Addition 70: call / SSID (9), then the message (up to 43); FF: none heard
+			char call[sizeof(r->st.dv.gps_msg_call)];
+			char m[sizeof(r->st.dv.gps_msg)];
+			const bool none = dl < 9 || d[0] == 0xff;
+			size_t k;
+
+			call[0] = '\0';
+			m[0] = '\0';
+			if (!none) {
+				dv_text(call, sizeof(call), d, 9);
+				for (k = strlen(call); k > 0 && call[k - 1] == ' '; k--)
+					call[k - 1] = '\0';
+				dv_text(m, sizeof(m), d + 9, dl - 9 < 43 ? dl - 9 : 43);
+				for (k = strlen(m); k > 0 && m[k - 1] == ' '; k--)
+					m[k - 1] = '\0';
+			}
+			if (r->st.dv.gps_msg_valid == !none && strcmp(call, r->st.dv.gps_msg_call) == 0 && strcmp(m, r->st.dv.gps_msg) == 0)
+				return 0;
+			r->st.dv.gps_msg_valid = !none;
+			memcpy(r->st.dv.gps_msg_call, call, sizeof(call));
+			memcpy(r->st.dv.gps_msg, m, sizeof(m));
+			if (r->trace != NULL)
+				fprintf(r->trace, "rig: DV RX GPS message \"%s\" \"%s\"%s\n", call, m, none ? " (none)" : "");
+			return RADIO_CHG_FLAGS;
+		}
 		if (strcmp(type, "DV RX Call") == 0) {
 			char call[sizeof(r->st.dv.rx_call)];
 			const size_t keep = dl < sizeof(r->st.dv.rx_raw) ? dl : sizeof(r->st.dv.rx_raw);
@@ -2406,7 +2470,8 @@ void rig_init(struct rig *r, const char *rig_dir, uint32_t baudrate, int poll_ms
 	r->counter = RIG_PRIO_IMMEDIATE;
 	r->xchg_on = true;	/* addition 27 */
 	r->mem_group_user = -1;	/* addition 60: the group follows the band until one is picked */
-	r->dvrx_cmd[0] = r->dvrx_cmd[1] = r->dvrx_cmd[2] = -1;	/* addition 69: none before the rig file */
+	for (i = 0; i < 5; i++)
+		r->dvrx_cmd[i] = -1;	/* additions 69, 70: none before the rig file */
 	for (i = 0; i < RADIO_MAX_RX; i++)
 		scope_asm_reset(&r->scope[i]);
 	set_interval(r);
@@ -2434,8 +2499,9 @@ void rig_init(struct rig *r, const char *rig_dir, uint32_t baudrate, int poll_ms
 //
 // Addition 69 (2026-12-11, not in wfview): what is received in DV. The rig sends none of it
 // on its own over the LAN (traced 2026-12-10), so while a receiver is in DV it is read: the
-// status, the call signs, the status again, the message, one each 250 ms (status 2 a
-// second, the others 1). Never outside DV: there the rig may refuse them (FA)
+// status, the call signs, the status again, the message, then (addition 70) status, the
+// GPS position, status, the GPS message, one each 250 ms (status 2 a second, call and
+// message 1, GPS one each 2 s). Never outside DV: there the rig may refuse them (FA)
 //
 
 static bool dvrx_in_dv(const struct rig *r)
@@ -2449,18 +2515,19 @@ static bool dvrx_in_dv(const struct rig *r)
 
 static bool dvrx_tick(struct rig *r, int64_t now_ms)
 {
-	static const int C_ROUND[] = { 0, 1, 0, 2 };	/* status, call, status, message */
+	// status, call, status, message, status, GPS position, status, GPS message (addition 70)
+	static const int C_ROUND[] = { 0, 1, 0, 2, 0, 3, 0, 4 };
 	struct rig_item it;
 	int cmd;
 
-	if (r->dvrx_cmd[0] < 0 && r->dvrx_cmd[1] < 0 && r->dvrx_cmd[2] < 0)
+	if (r->dvrx_cmd[0] < 0 && r->dvrx_cmd[1] < 0 && r->dvrx_cmd[2] < 0 && r->dvrx_cmd[3] < 0)
 		return false;
 	if (!dvrx_in_dv(r) || r->q[RIG_PRIO_IMMEDIATE].n != 0 || now_ms < r->dvrx_next_ms)
 		return false;
 	if (r->dvrx_pending > 4)
 		r->dvrx_pending = 0;	/* unanswered: start again */
-	cmd = r->dvrx_cmd[C_ROUND[r->dvrx_step % 4]];
-	r->dvrx_step = (r->dvrx_step + 1) % 4;
+	cmd = r->dvrx_cmd[C_ROUND[r->dvrx_step % 8]];
+	r->dvrx_step = (r->dvrx_step + 1) % 8;
 	r->dvrx_next_ms = now_ms + 250;
 	if (cmd < 0 || !r->def.cmds[cmd].get)
 		return false;
@@ -2469,6 +2536,10 @@ static bool dvrx_tick(struct rig *r, int64_t now_ms)
 	it.arg = true;
 	it.val[0] = 0x02;	/* read: 02 (01 writes; the IC-9700 refused 01 reads, trace 2026-12-11) */
 	it.vlen = 1;
+	if (cmd == r->dvrx_cmd[3]) {
+		it.val[1] = 0x00;	/* the position: data number 00 (D-PRS position) */
+		it.vlen = 2;
+	}
 	r->dvrx_pending++;
 	send_item(r, &it);
 	return true;

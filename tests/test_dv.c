@@ -4,6 +4,7 @@
 // the routes told back from what the rig shows (an IC-9700 trace, 2026-12-10)
 //
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -109,11 +110,67 @@ static void test_book(void)
 		strcmp(b.e[DV_LIST_RPT][2], "PI1XYZ C") == 0);
 }
 
+//
+// Addition 70: a D-PRS position as Icom's CI-V reference lays it out: PA3XYZ-7 in
+// Utrecht, 52 05.123 N 005 07.456 E, 12.3 m, course 090, 10.5 km/h, 2026-12-11 21:59:51
+//
+
+static double dabs(double x)
+{
+	return x < 0.0 ? -x : x;
+}
+
+static void test_position(void)
+{
+	static const uint8_t C_POS[] = {
+		'P', 'A', '3', 'X', 'Y', 'Z', '-', '7', ' ', '/', '>',
+		0x52, 0x05, 0x12, 0x30, 0x01,			/* latitude, north */
+		0x00, 0x05, 0x07, 0x45, 0x60, 0x01,		/* longitude, east */
+		0x00, 0x01, 0x23, 0x00,				/* 12.3 m */
+		0x00, 0x90,					/* course 090 */
+		0x00, 0x01, 0x05,				/* 10.5 km/h */
+		0x20, 0x26, 0x12, 0x11, 0x21, 0x59, 0x51,	/* the date */
+		0x05, 0x02, 0x03, 0x00				/* power, height, gain, directivity */
+	};
+	uint8_t south_west[sizeof(C_POS)];
+	uint8_t none[sizeof(C_POS)];
+	struct dv_position p;
+	char loc[7];
+
+	CHECK(dv_position_parse(C_POS, sizeof(C_POS), &p));
+	CHECK(strcmp(p.call, "PA3XYZ-7") == 0 && strcmp(p.symbol, "/>") == 0);
+	CHECK(dabs(p.lat - (52.0 + 5.123 / 60.0)) < 1e-6 && dabs(p.lon - (5.0 + 7.456 / 60.0)) < 1e-6);
+	CHECK(p.alt_valid && dabs(p.alt_m - 12.3) < 1e-6);
+	CHECK(p.course == 90 && p.speed_tenths == 105);
+	CHECK(strcmp(p.time, "2026-12-11 21:59:51") == 0);
+	dv_locator(p.lat, p.lon, loc);
+	CHECK(strcmp(loc, "JO22NC") == 0);
+
+	// South and west; a longitude over 100 degrees (the hundreds in the leading byte)
+	memcpy(south_west, C_POS, sizeof(C_POS));
+	south_west[15] = 0x00;
+	south_west[16] = 0x01;
+	south_west[21] = 0x00;
+	CHECK(dv_position_parse(south_west, sizeof(south_west), &p));
+	CHECK(p.lat < -52.0 && p.lon < -105.0 && p.lon > -106.0);
+
+	// FF where the position should be: none; FF altitude, course, speed: those not given
+	memset(none, 0xff, sizeof(none));
+	CHECK(!dv_position_parse(none, sizeof(none), &p));
+	memcpy(none, C_POS, 22);
+	CHECK(dv_position_parse(none, sizeof(none), &p));
+	CHECK(!p.alt_valid && p.course == -1 && p.speed_tenths == -1 && p.time[0] == '\0');
+
+	dv_locator(-33.8688, 151.2093, loc);	/* Sydney */
+	CHECK(strcmp(loc, "QF56OD") == 0);
+}
+
 int main(void)
 {
 	test_make();
 	test_of();
 	test_book();
+	test_position();
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_dv: %d failure(s)\n", G_FAILS);
 		return EXIT_FAILURE;

@@ -8,6 +8,7 @@
 #include "core/dv.h"
 
 #include <ctype.h>
+#include <stdio.h>
 #include <string.h>
 
 void dv_field(char out[DV_FIELD + 1], const char *text)
@@ -250,4 +251,118 @@ void dv_book_parse(struct dv_book *b, enum dv_list list, const char *text)
 		}
 		p = comma != NULL ? comma + 1 : NULL;
 	}
+}
+
+//
+// Addition 70: D-PRS position (see dv.h)
+//
+
+// One BCD digit pair, -1 when a nibble is not a digit (FF: not in the data)
+static int bcd2(uint8_t b)
+{
+	if ((b >> 4) > 9 || (b & 0x0f) > 9)
+		return -1;
+	return (b >> 4) * 10 + (b & 0x0f);
+}
+
+// dd mm .mm m(0) [hundreds in the low nibble of a leading byte for the longitude]: degrees
+static bool angle(const uint8_t *d, int hundreds, double *out)
+{
+	const int deg = bcd2(d[0]);
+	const int min = bcd2(d[1]);
+	const int frac = bcd2(d[2]);
+	const int thou = (d[3] >> 4) <= 9 ? (d[3] >> 4) : -1;
+
+	if (deg < 0 || min < 0 || min > 59 || frac < 0 || thou < 0 || hundreds < 0)
+		return false;
+	*out = (double)(hundreds * 100 + deg) + ((double)min + (double)(frac * 10 + thou) / 1000.0) / 60.0;
+	return true;
+}
+
+bool dv_position_parse(const uint8_t *d, size_t n, struct dv_position *out)
+{
+	size_t i;
+
+	memset(out, 0, sizeof(*out));
+	out->course = -1;
+	out->speed_tenths = -1;
+	if (n < 22)
+		return false;
+	for (i = 0; i < 9; i++)
+		out->call[i] = d[i] >= 0x20 && d[i] < 0x7f ? (char)d[i] : ' ';
+	for (i = 9; i > 0 && out->call[i - 1] == ' '; i--)
+		out->call[i - 1] = '\0';
+	out->symbol[0] = d[9] >= 0x20 && d[9] < 0x7f ? (char)d[9] : ' ';
+	out->symbol[1] = d[10] >= 0x20 && d[10] < 0x7f ? (char)d[10] : ' ';
+
+	// Latitude d[11..15], longitude d[16..21]
+	if (!angle(d + 11, 0, &out->lat) || (d[16] >> 4) != 0 || (d[16] & 0x0f) > 1 || !angle(d + 17, d[16] & 0x0f, &out->lon))
+		return false;
+	if ((d[15] & 0x0f) == 0)
+		out->lat = -out->lat;		/* south */
+	if ((d[21] & 0x0f) == 0)
+		out->lon = -out->lon;		/* west */
+	if (out->lat < -90.0 || out->lat > 90.0 || out->lon < -180.0 || out->lon > 180.0)
+		return false;
+
+	// Altitude d[22..25]: 10000 1000 / 100 10 / 1 0.1 m, then the sign
+	if (n >= 26 && bcd2(d[22]) >= 0 && bcd2(d[23]) >= 0 && bcd2(d[24]) >= 0) {
+		out->alt_valid = true;
+		out->alt_m = (double)(bcd2(d[22]) * 1000 + bcd2(d[23]) * 10) + (double)bcd2(d[24]) / 10.0;
+		if ((d[25] & 0x0f) == 1)
+			out->alt_m = -out->alt_m;
+	}
+	// Course d[26..27] (0359), speed d[28..30] (0.1 km/h)
+	if (n >= 28 && bcd2(d[26]) >= 0 && bcd2(d[27]) >= 0)
+		out->course = bcd2(d[26]) * 100 + bcd2(d[27]);
+	if (n >= 31 && bcd2(d[28]) >= 0 && bcd2(d[29]) >= 0 && bcd2(d[30]) >= 0)
+		out->speed_tenths = bcd2(d[28]) * 10000 + bcd2(d[29]) * 100 + bcd2(d[30]);
+	// Date d[31..37]: yyyy mm dd HH MM SS
+	if (n >= 38) {
+		int v[7];
+
+		for (i = 0; i < 7; i++)
+			v[i] = bcd2(d[31 + i]);
+		if (v[0] >= 0 && v[1] >= 0 && v[2] >= 1 && v[2] <= 12 && v[3] >= 1 && v[3] <= 31 && v[4] >= 0 && v[4] <= 23 &&
+				v[5] >= 0 && v[5] <= 59 && v[6] >= 0 && v[6] <= 59) {
+			char t[64];	/* wide enough for any int, as the compiler sees it */
+
+			snprintf(t, sizeof(t), "%02d%02d-%02d-%02d %02d:%02d:%02d", v[0], v[1], v[2], v[3], v[4], v[5], v[6]);
+			memcpy(out->time, t, sizeof(out->time) - 1);
+			out->time[sizeof(out->time) - 1] = '\0';
+		}
+	}
+	return true;
+}
+
+void dv_locator(double lat, double lon, char out[7])
+{
+	double x = lon + 180.0;
+	double y = lat + 90.0;
+	int a;
+	int b;
+
+	if (x < 0.0)
+		x = 0.0;
+	if (x >= 360.0)
+		x = 359.999999;
+	if (y < 0.0)
+		y = 0.0;
+	if (y >= 180.0)
+		y = 179.999999;
+	a = (int)(x / 20.0);
+	b = (int)(y / 10.0);
+	out[0] = (char)('A' + a);
+	out[1] = (char)('A' + b);
+	x -= a * 20.0;
+	y -= b * 10.0;
+	a = (int)(x / 2.0);
+	b = (int)y;
+	out[2] = (char)('0' + a);
+	out[3] = (char)('0' + b);
+	x -= a * 2.0;
+	y -= b;
+	out[4] = (char)('A' + (int)(x * 12.0));
+	out[5] = (char)('A' + (int)(y * 24.0));
+	out[6] = '\0';
 }
