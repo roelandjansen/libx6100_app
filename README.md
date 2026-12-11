@@ -89,7 +89,7 @@ Toolchain paths come from the environment or a local `config.mk` (copy `config.m
 ./build/native/ui-preview /usr/share/fonts/truetype/DejaVuSans.ttf out.ppm 1080 2400 [mode|keypad|tx|refuse1|refuse2|dv]
 ```
 
-`refuse1` / `refuse2` show an IC-9700 refusing commands (DV gateway terminal / access point mode). `UI_PREVIEW_MONO=<font.ttf>` renders with a monospace font as the app on Android does.
+`dvrx` an IC-9700 in DV with a station heard; `refuse1` / `refuse2` show an IC-9700 refusing commands (DV gateway terminal / access point mode). `UI_PREVIEW_MONO=<font.ttf>` renders with a monospace font as the app on Android does.
 
 The native test mode:
 
@@ -123,6 +123,7 @@ wfview main is the reference for protocol, timing and behaviour. Where this clie
 20. The IC-9700 browses the memories of its other bands with GROUP (core addition 62: each band's memory group). Out of DV the rig is taken out of DR first with VFO Mode (07), as its own key does (core addition 67); the IC-9700, 705 and 905 rig files gain VFO Mode and the DV call sign entries (additions 63, 67).
 21. Memory Contents can be written back as read (core addition 68): a channel's bytes as the rig gave them, with a new channel number, every field kept (tone, duplex, DV call signs, name); an empty channel is cleared with Memory Clear. wfview writes a memory from its own fields only. Used by wfba2's memory editor to move and insert channels.
 22. Rig file corrections over wfview's: the IC-9700 has OFF, BK-IN and F-BKIN, so Break-In Status goes to 2 (wfview: 1; 2026-12-11).
+23. What is received in DV is read (core addition 69): 20 00 (caller, note, UR, RPT1, RPT2), 20 01 (message) and 20 02 (status) with 01, while a receiver is in DV only (the rig sends none of it over the LAN on its own), status twice a second, the others once; an FA to them is no refusal. The layout is a first reading, checked against a trace (`rig: DV RX call ... raw` lines). The app shows the caller over the bottom left of the scope (green while it receives, then how long ago).
 
 ## To do
 

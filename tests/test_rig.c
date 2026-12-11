@@ -2893,6 +2893,73 @@ static void test_dv_leaves_dr(void)
 }
 
 //
+// Addition 69: in DV the receive side is read (20 02 01, 20 00 01, 20 01 01); never out
+// of DV; the call signs decoded with or without the 01 echoed first; an FA to one of them
+// is no refusal
+//
+
+static void test_dv_rx(void)
+{
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_DV_NOW[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x26, 0x00, 0x17, 0x00, 0x01, 0xfd };
+	static const uint8_t C_FM_NOW[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x26, 0x00, 0x05, 0x00, 0x01, 0xfd };
+	static const uint8_t C_READ_STATUS[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x20, 0x02, 0x01, 0xfd };
+	static const uint8_t C_READ_CALL[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x20, 0x00, 0x01, 0xfd };
+	static const uint8_t C_READ_MSG[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x20, 0x01, 0x01, 0xfd };
+	static const uint8_t C_CALL[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x20, 0x00, 0x01,
+		'P', 'A', '3', 'X', 'Y', 'Z', ' ', ' ', '9', '7', '0', '0',
+		'C', 'Q', 'C', 'Q', 'C', 'Q', ' ', ' ', 'P', 'I', '1', 'A', 'L', 'K', ' ', 'B',
+		'P', 'I', '1', 'A', 'L', 'K', ' ', 'G', 0xfd };
+	static const uint8_t C_MSG[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x20, 0x01, 0x01,
+		'H', 'e', 'l', 'l', 'o', ' ', 'f', 'r', 'o', 'm', ' ', 'A', 'm', 's', 't', 'e', 'r', 'd', 'a', 'm', 0xfd };
+	static const uint8_t C_STATUS[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x20, 0x02, 0x01, 0x03, 0xfd };
+	static const uint8_t C_NG[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0xfa, 0xfd };
+	int64_t t = 0;
+	int ticks;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_9700, sizeof(C_ID_9700));
+	CHECK(G_RIG.have_caps);
+	feed(C_FM_NOW, sizeof(C_FM_NOW));
+
+	// FM: none of them
+	G.n = 0;
+	for (ticks = 0; ticks < 400; ticks++)
+		tick_n(1, &t);
+	CHECK(frame_at(C_READ_STATUS, sizeof(C_READ_STATUS)) < 0 && frame_at(C_READ_CALL, sizeof(C_READ_CALL)) < 0);
+
+	// DV: all three, within a couple of seconds
+	feed(C_DV_NOW, sizeof(C_DV_NOW));
+	G.n = 0;
+	for (ticks = 0; ticks < 400; ticks++)
+		tick_n(1, &t);
+	CHECK(frame_at(C_READ_STATUS, sizeof(C_READ_STATUS)) >= 0);
+	CHECK(frame_at(C_READ_CALL, sizeof(C_READ_CALL)) >= 0);
+	CHECK(frame_at(C_READ_MSG, sizeof(C_READ_MSG)) >= 0);
+
+	feed(C_CALL, sizeof(C_CALL));
+	CHECK(G_RIG.st.dv.rx_valid && strcmp(G_RIG.st.dv.rx_call, "PA3XYZ  ") == 0);
+	CHECK(strcmp(G_RIG.st.dv.rx_note, "9700") == 0 && strcmp(G_RIG.st.dv.rx_ur, "CQCQCQ  ") == 0);
+	CHECK(strcmp(G_RIG.st.dv.rx_r1, "PI1ALK B") == 0 && strcmp(G_RIG.st.dv.rx_r2, "PI1ALK G") == 0);
+	CHECK(G_RIG.st.dv.rx_flags == -1 && G_RIG.st.dv.rx_seq == 1);
+	feed(C_CALL, sizeof(C_CALL));
+	CHECK(G_RIG.st.dv.rx_seq == 1);	/* the same caller */
+	feed(C_MSG, sizeof(C_MSG));
+	CHECK(G_RIG.st.dv.rx_msg_valid && strcmp(G_RIG.st.dv.rx_msg, "Hello from Amsterdam") == 0);
+	feed(C_STATUS, sizeof(C_STATUS));
+	CHECK(G_RIG.st.dv.rx_status.valid && G_RIG.st.dv.rx_status.value == 3);
+
+	// Refused (FA) while one is out: no refusal counted
+	for (int k = 0; k < 6; k++) {
+		G_RIG.dvrx_pending = 1;
+		feed(C_NG, sizeof(C_NG));
+	}
+	CHECK(!G_RIG.st.refusing.valid || G_RIG.st.refusing.value == 0);
+}
+
+//
 // Addition 68: a memory channel written with another's bytes as read, the channel number
 // put in (IC-785x: 1A 00 cc cc ...; IC-9700: 1A 00 gg cc cc ...), read back; an empty one
 // cleared; eight writes waiting at most
@@ -3005,6 +3072,7 @@ int main(void)
 	test_dv_text();
 	test_dv_leaves_dr();
 	test_memory_write_raw();
+	test_dv_rx();
 	test_band_groups();
 	test_tx_dup_main();
 	test_sat_mode_off();

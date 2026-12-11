@@ -232,6 +232,26 @@ struct radio_state {
 		char r2[9];
 		bool msg_valid;
 		char msg[21];
+
+		//
+		// Addition 69: what is received in DV (20 00-02 read with 01, while in DV): the
+		// caller and its note, the UR / R1 / R2 it sent, its message, the RX status byte;
+		// rx_seq counts new callers. The layout is checked against a trace (rx_raw)
+		//
+		bool rx_valid;
+		char rx_call[9];
+		char rx_note[5];
+		char rx_ur[9];
+		char rx_r1[9];
+		char rx_r2[9];
+		int rx_flags;		/* a byte before the call signs, -1 none */
+		bool rx_msg_valid;
+		char rx_msg[21];
+		struct radio_value rx_status;
+		uint32_t rx_seq;
+		int64_t rx_heard_ms;	/* when the caller was last read (the core's clock) */
+		uint8_t rx_raw[48];	/* the last call sign answer after 20 00, as received */
+		uint8_t rx_raw_len;
 	} dv;
 	struct radio_value refusing;	// addition 59: the rig refuses (FA) reads it always answers: 1 some (an IC-9700
 					// in DV terminal mode?), 2 every command (DV access point mode?); 0 none

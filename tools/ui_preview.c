@@ -3,7 +3,7 @@
 // Host preview of the operating screen: renders the UI with made-up radio
 // data into memory and writes it as a binary PPM.
 //
-//	ui-preview <font.ttf> <out.ppm> [width] [height] [mode|keypad|tx|refuse1|refuse2|dv]
+//	ui-preview <font.ttf> <out.ppm> [width] [height] [mode|keypad|tx|refuse1|refuse2|dv|dvrx]
 //	(UI_PREVIEW_MONO=<mono.ttf>: the monospace font the app uses on Android)
 //
 
@@ -244,6 +244,18 @@ static void fake_state(void)
 		snprintf(G.st.dv.ur, sizeof(G.st.dv.ur), "REF030CL");
 		snprintf(G.st.dv.r1, sizeof(G.st.dv.r1), "PI1UTR B");
 		snprintf(G.st.dv.r2, sizeof(G.st.dv.r2), "PI1UTR G");
+		// dvrx: a station heard (core addition 69), the routes not open (2026-12-11)
+		G.st.dv.rx_valid = true;
+		G.st.dv.rx_seq = 1;
+		snprintf(G.st.dv.rx_call, sizeof(G.st.dv.rx_call), "PA3XYZ  ");
+		snprintf(G.st.dv.rx_note, sizeof(G.st.dv.rx_note), "9700");
+		snprintf(G.st.dv.rx_ur, sizeof(G.st.dv.rx_ur), "CQCQCQ  ");
+		snprintf(G.st.dv.rx_r1, sizeof(G.st.dv.rx_r1), "PI1UTR B");
+		snprintf(G.st.dv.rx_r2, sizeof(G.st.dv.rx_r2), "PI1UTR G");
+		G.st.dv.rx_msg_valid = true;
+		snprintf(G.st.dv.rx_msg, sizeof(G.st.dv.rx_msg), "Hello from Amsterdam");
+		G.st.dv.rx_status.valid = true;
+		G.st.dv.rx_status.value = 0x01;
 	}
 	rx->scope.mode.valid = true;
 	rx->scope.mode.value = 0;
@@ -316,7 +328,7 @@ int main(int argc, char **argv)
 	int i;
 
 	if (argc < 3) {
-		fprintf(stderr, "usage: %s <font.ttf> <out.ppm> [width] [height] [mode|keypad|tx|refuse1|refuse2|dv]\n", argv[0]);
+		fprintf(stderr, "usage: %s <font.ttf> <out.ppm> [width] [height] [mode|keypad|tx|refuse1|refuse2|dv|dvrx]\n", argv[0]);
 		return EXIT_FAILURE;
 	}
 	G.w = argc > 3 ? (int32_t)strtol(argv[3], NULL, 10) : 480;
@@ -324,7 +336,7 @@ int main(int argc, char **argv)
 	G.step = 100;
 	G.tx = strcmp(what, "tx") == 0;
 	G.refusing = strcmp(what, "refuse1") == 0 ? 1 : strcmp(what, "refuse2") == 0 ? 2 : 0;
-	G.dv = strcmp(what, "dv") == 0;
+	G.dv = strcmp(what, "dv") == 0 || strcmp(what, "dvrx") == 0;
 	G.rig_ok = rigfile_load(&G.rig, "rigs/X6100.rig", err, sizeof(err)) == 0;
 	fake_state();
 
@@ -387,7 +399,7 @@ int main(int argc, char **argv)
 		for (k = 0; k < G.rig.n_modes && k < 8; k++)
 			names[k] = G.rig.modes[k].name;
 		ui_chooser_open("Mode", names, k, 1, NULL, NULL);
-	} else if (G.dv) {
+	} else if (G.dv && strcmp(what, "dv") == 0) {
 		ui_dv_routes_open();
 	} else if (strcmp(what, "keypad") == 0) {
 		ui_keypad_open("F-INP (MHz)", NULL, NULL);

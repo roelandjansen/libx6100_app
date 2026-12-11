@@ -138,6 +138,9 @@ static struct {
 	lv_obj_t *l_band_up;
 	lv_obj_t *l_finp;		/* F-INP: the keypad (2026-12-11) */
 	lv_obj_t *l_txf;	/* SPLIT TX n.nnn.nnn mode on the scope, top left, with split (2026-11-20) */
+	lv_obj_t *l_dvrx;	/* DV received: caller, UR, RPT1, message, bottom left of the scope (2026-12-11) */
+	uint32_t dvrx_seq;	/* the caller shown (radio_state dv.rx_seq) */
+	uint32_t dvrx_from;	/* lv_tick_get() it was last heard */
 	uint32_t rxsel_next;	/* next ask of VFO Main/Sub Band */
 	int route;		/* the choice in C_ROUTES: 0 the selected receiver (follows it), else AUDIO_ROUTE_* + 1 */
 	int route_sent;		/* AUDIO_ROUTE_* as last sent to the session, the new session starts at AUTO */
@@ -654,6 +657,58 @@ static void dv_learn(void)
 	snprintf(G.dv_learned[2], sizeof(G.dv_learned[2]), "%s", G.st.dv.r2);
 	if (dv_book_learn(&G.dv_book, G.st.dv.ur, G.st.dv.r1, G.st.dv.r2))
 		state_save();
+}
+
+static void set_text_if(lv_obj_t *l, const char *text);
+
+// Trailing spaces off a D-STAR field, into out
+static void dv_trim(char *out, size_t size, const char *in)
+{
+	size_t n = strlen(in);
+
+	while (n > 0 && in[n - 1] == ' ')
+		n--;
+	snprintf(out, size, "%.*s", (int)n, in);
+}
+
+// What is received in DV (core addition 69), over the bottom left of the spectrum while a
+// receiver is in DV: the caller /note > UR, then RPT1 and the message; green while the
+// rig receives DV (the status byte's low bit, to be checked), the age after a pause
+static void update_dvrx(void)
+{
+	const struct radio_mode *m = &G.st.rx[act_rx()].mode[0];
+	char call[9];
+	char note[5];
+	char ur[9];
+	char r1[9];
+	char msg[21];
+	char line[160];
+	const bool busy = G.st.dv.rx_status.valid && (G.st.dv.rx_status.value & 0x01) != 0;
+
+	if (!m->valid || strcmp(m->name, "DV") != 0 || !G.st.dv.rx_valid || G.st.dv.rx_seq == 0) {
+		lv_obj_add_flag(G.l_dvrx, LV_OBJ_FLAG_HIDDEN);
+		return;
+	}
+	if (G.dvrx_seq != G.st.dv.rx_seq || busy) {
+		G.dvrx_seq = G.st.dv.rx_seq;
+		G.dvrx_from = lv_tick_get();
+	}
+	dv_trim(call, sizeof(call), G.st.dv.rx_call);
+	dv_trim(note, sizeof(note), G.st.dv.rx_note);
+	dv_trim(ur, sizeof(ur), G.st.dv.rx_ur);
+	dv_trim(r1, sizeof(r1), G.st.dv.rx_r1);
+	dv_trim(msg, sizeof(msg), G.st.dv.rx_msg_valid ? G.st.dv.rx_msg : "");
+	if (busy) {
+		snprintf(line, sizeof(line), "%s%s%s > %s\n%s  %s", call, note[0] != '\0' ? " /" : "", note, ur, r1, msg);
+	} else {
+		const uint32_t s = (lv_tick_get() - G.dvrx_from) / 1000u;
+
+		snprintf(line, sizeof(line), "%s%s%s > %s  %um%02us ago\n%s  %s", call, note[0] != '\0' ? " /" : "", note,
+			ur, (unsigned int)(s / 60u), (unsigned int)(s % 60u), r1, msg);
+	}
+	set_text_if(G.l_dvrx, line);
+	lv_obj_set_style_text_color(G.l_dvrx, lv_color_hex(busy ? C_GREEN : C_DIM), 0);
+	lv_obj_remove_flag(G.l_dvrx, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void on_step_chosen(int idx, void *ud)
@@ -2248,6 +2303,15 @@ static void build_scope(lv_obj_t *scr, int32_t spec_h, int32_t wf_h)
 	lv_obj_set_style_pad_hor(G.l_txf, U(4), 0);
 	lv_obj_align(G.l_txf, LV_ALIGN_TOP_LEFT, U(4), U(2));
 	lv_obj_add_flag(G.l_txf, LV_OBJ_FLAG_HIDDEN);
+
+	// DV received (core addition 69): two lines over the bottom left of the spectrum, on
+	// the same strip, above the frequency scale; in DV only (2026-12-11)
+	G.l_dvrx = label(G.scope.spec, G.f_med, C_DIM, "");
+	lv_obj_set_style_bg_color(G.l_dvrx, lv_color_hex(C_BG), 0);
+	lv_obj_set_style_bg_opa(G.l_dvrx, LV_OPA_70, 0);
+	lv_obj_set_style_pad_hor(G.l_dvrx, U(4), 0);
+	lv_obj_align(G.l_dvrx, LV_ALIGN_BOTTOM_LEFT, U(4), -U(18));
+	lv_obj_add_flag(G.l_dvrx, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void build_bottom(lv_obj_t *scr)
@@ -3066,4 +3130,5 @@ void ui_poll(void)
 	update_meter();
 	update_overlay();
 	dv_learn();	/* D-STAR: the routes used, 2026-12-10 */
+	update_dvrx();	/* D-STAR: what is received, 2026-12-11 */
 }

@@ -60,6 +60,7 @@ enum kind {
 	K_TONE,			// addition 22: Tone / TSQL Frequency, BCD 100 / 10 Hz, 1 / 0.1 Hz after a 00 byte
 	K_DTCS,			// addition 29: DTCS Code/Polarity: polarity (TX, RX nibbles), 0 hundreds, tens / units
 	K_DV_TEXT,		// addition 63: D-STAR MY / UR R1 R2 / TX message, text (1F 00-02)
+	K_DV_RX,		// addition 69: D-STAR received: call signs, message, status (20 00-02)
 	K_BAND_STACK,		// addition 39: Band Stacking Reg: band, register, freq, mode, filter, data / tone
 	K_FREQ_OFFSET,		// addition 44: Read Freq Offset (0C): the duplex offset, BCD 100 Hz .. 10 MHz
 	K_FREQ_OFFSET_SET,	// addition 55: Send Freq Offset (0D): set the duplex offset, Hz in 100 Hz steps
@@ -192,6 +193,9 @@ static const struct kind_entry C_KINDS[] = {
 	{ "DV MY Call", K_DV_TEXT, 0, 0 },			/* addition 63 */
 	{ "DV TX Call", K_DV_TEXT, 0, 0 },
 	{ "DV TX Message", K_DV_TEXT, 0, 0 },
+	{ "DV RX Call", K_DV_RX, 0, 0 },			/* addition 69 */
+	{ "DV RX Message", K_DV_RX, 0, 0 },
+	{ "DV RX Status", K_DV_RX, 0, 0 },
 	{ "Read Freq Offset", K_FREQ_OFFSET, F(dup_offset), 0 },	/* addition 44 */
 	{ "Send Freq Offset", K_FREQ_OFFSET_SET, 0, 0 },	/* addition 55 */
 
@@ -846,6 +850,13 @@ static void have_rig_id(struct rig *r, int model)
 	r->n_slow = 0;		/* addition 25: filled with the read-once values below */
 	r->slow_next = 0;
 	xchg_setup(r);		/* addition 27 */
+	r->dvrx_cmd[0] = rig_cmd_index(r, "DV RX Status");	/* addition 69 */
+	r->dvrx_cmd[1] = rig_cmd_index(r, "DV RX Call");
+	r->dvrx_cmd[2] = rig_cmd_index(r, "DV RX Message");
+	r->dvrx_step = 0;
+	r->dvrx_next_ms = 0;
+	r->dvrx_pending = 0;
+	r->st.dv.rx_flags = -1;
 
 	for (i = 0; i < r->def.n_periodic; i++) {
 		const struct rig_periodic *p = &r->def.periodic[i];
@@ -1376,6 +1387,10 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 		return 0;
 	}
 	if (len == 1 && p[0] == 0xfa) {
+		if (r->dvrx_pending > 0) {
+			r->dvrx_pending--;	/* addition 69: a DV receive read refused, no refusal */
+			return 0;
+		}
 		refuse_ng(r, now_ms);	/* addition 59 */
 		return 0;
 	}
@@ -1821,6 +1836,92 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 			fprintf(r->trace, "rig: DV MY \"%s\" /%s UR \"%s\" R1 \"%s\" R2 \"%s\" MSG \"%s\"\n", r->st.dv.my,
 				r->st.dv.my_note, r->st.dv.ur, r->st.dv.r1, r->st.dv.r2, r->st.dv.msg);
 		return RADIO_CHG_FLAGS;
+	}
+
+	case K_DV_RX: {
+		// Addition 69 (2026-12-11): what is received in DV, read with 01 after 20 00-02. The
+		// layout is a first reading, to be checked against a trace: the 01 asked with (00
+		// on a transceive output) may come back first; the call signs are the caller (8)
+		// and its note (4), then UR, R1, R2 (8 each), maybe after a flag byte; the
+		// message 20 characters; the status one byte
+		const char *type = r->def.cmds[cmd].type;
+
+		if (r->dvrx_pending > 0)
+			r->dvrx_pending--;
+		if (strcmp(type, "DV RX Status") == 0) {
+			if (dl >= 2 && d[0] <= 0x01) {
+				d++;
+				dl--;
+			}
+			if (dl < 1)
+				return 0;
+			if (r->st.dv.rx_status.valid && r->st.dv.rx_status.value == d[0])
+				return 0;
+			r->st.dv.rx_status.valid = true;
+			r->st.dv.rx_status.value = d[0];
+			if (r->trace != NULL)
+				fprintf(r->trace, "rig: DV RX status %02x\n", d[0]);
+			return RADIO_CHG_FLAGS;
+		}
+		if (strcmp(type, "DV RX Message") == 0) {
+			char m[sizeof(r->st.dv.rx_msg)];
+
+			if (dl >= 1 && d[0] <= 0x01) {
+				d++;
+				dl--;
+			}
+			dv_text(m, sizeof(m), d, dl < 20 ? dl : 20);
+			if (r->st.dv.rx_msg_valid && strcmp(m, r->st.dv.rx_msg) == 0)
+				return 0;
+			memcpy(r->st.dv.rx_msg, m, sizeof(m));
+			r->st.dv.rx_msg_valid = true;
+			if (r->trace != NULL)
+				fprintf(r->trace, "rig: DV RX message \"%s\"\n", m);
+			return RADIO_CHG_FLAGS;
+		}
+		if (strcmp(type, "DV RX Call") == 0) {
+			char call[sizeof(r->st.dv.rx_call)];
+			const bool same_raw = r->st.dv.rx_raw_len == (dl < sizeof(r->st.dv.rx_raw) ? dl : sizeof(r->st.dv.rx_raw)) &&
+				memcmp(r->st.dv.rx_raw, d, r->st.dv.rx_raw_len) == 0;
+
+			r->st.dv.rx_raw_len = (uint8_t)(dl < sizeof(r->st.dv.rx_raw) ? dl : sizeof(r->st.dv.rx_raw));
+			memcpy(r->st.dv.rx_raw, d, r->st.dv.rx_raw_len);
+			if (dl >= 37 && d[0] <= 0x01) {	/* the 01 asked with */
+				d++;
+				dl--;
+			}
+			r->st.dv.rx_flags = -1;
+			if (dl >= 37 && d[0] < 0x20) {	/* a flag byte */
+				r->st.dv.rx_flags = d[0];
+				d++;
+				dl--;
+			}
+			if (dl < 8)
+				return 0;
+			dv_text(call, sizeof(call), d, 8);
+			dv_text(r->st.dv.rx_note, sizeof(r->st.dv.rx_note), dl >= 12 ? d + 8 : d, dl >= 12 ? 4 : 0);
+			dv_text(r->st.dv.rx_ur, sizeof(r->st.dv.rx_ur), dl >= 20 ? d + 12 : d, dl >= 20 ? 8 : 0);
+			dv_text(r->st.dv.rx_r1, sizeof(r->st.dv.rx_r1), dl >= 28 ? d + 20 : d, dl >= 28 ? 8 : 0);
+			dv_text(r->st.dv.rx_r2, sizeof(r->st.dv.rx_r2), dl >= 36 ? d + 28 : d, dl >= 36 ? 8 : 0);
+			if (call[0] != '\0' && strspn(call, " ") != strlen(call)) {
+				if (!r->st.dv.rx_valid || strcmp(call, r->st.dv.rx_call) != 0)
+					r->st.dv.rx_seq++;
+				r->st.dv.rx_heard_ms = now_ms;
+			}
+			memcpy(r->st.dv.rx_call, call, sizeof(call));
+			r->st.dv.rx_valid = true;
+			if (same_raw)
+				return 0;
+			if (r->trace != NULL) {
+				fprintf(r->trace, "rig: DV RX call \"%s\" /%s UR \"%s\" R1 \"%s\" R2 \"%s\" flags %d raw", r->st.dv.rx_call,
+					r->st.dv.rx_note, r->st.dv.rx_ur, r->st.dv.rx_r1, r->st.dv.rx_r2, r->st.dv.rx_flags);
+				for (size_t k = 0; k < r->st.dv.rx_raw_len; k++)
+					fprintf(r->trace, " %02x", r->st.dv.rx_raw[k]);
+				fprintf(r->trace, "\n");
+			}
+			return RADIO_CHG_FLAGS;
+		}
+		return 0;
 	}
 
 	case K_BAND_STACK: {
@@ -2293,6 +2394,7 @@ void rig_init(struct rig *r, const char *rig_dir, uint32_t baudrate, int poll_ms
 	r->counter = RIG_PRIO_IMMEDIATE;
 	r->xchg_on = true;	/* addition 27 */
 	r->mem_group_user = -1;	/* addition 60: the group follows the band until one is picked */
+	r->dvrx_cmd[0] = r->dvrx_cmd[1] = r->dvrx_cmd[2] = -1;	/* addition 69: none before the rig file */
 	for (i = 0; i < RADIO_MAX_RX; i++)
 		scope_asm_reset(&r->scope[i]);
 	set_interval(r);
@@ -2317,6 +2419,49 @@ void rig_init(struct rig *r, const char *rig_dir, uint32_t baudrate, int poll_ms
 // Scheduler: one item per interval (cachingQueue::run)
 //
 
+//
+// Addition 69 (2026-12-11, not in wfview): what is received in DV. The rig sends none of it
+// on its own over the LAN (traced 2026-12-10), so while a receiver is in DV it is read: the
+// status, the call signs, the status again, the message, one each 250 ms (status 2 a
+// second, the others 1). Never outside DV: there the rig may refuse them (FA)
+//
+
+static bool dvrx_in_dv(const struct rig *r)
+{
+	for (int i = 0; i < r->st.receivers && i < RADIO_MAX_RX; i++) {
+		if (r->st.rx[i].mode[0].valid && strcmp(r->st.rx[i].mode[0].name, "DV") == 0)
+			return true;
+	}
+	return false;
+}
+
+static bool dvrx_tick(struct rig *r, int64_t now_ms)
+{
+	static const int C_ROUND[] = { 0, 1, 0, 2 };	/* status, call, status, message */
+	struct rig_item it;
+	int cmd;
+
+	if (r->dvrx_cmd[0] < 0 && r->dvrx_cmd[1] < 0 && r->dvrx_cmd[2] < 0)
+		return false;
+	if (!dvrx_in_dv(r) || r->q[RIG_PRIO_IMMEDIATE].n != 0 || now_ms < r->dvrx_next_ms)
+		return false;
+	if (r->dvrx_pending > 4)
+		r->dvrx_pending = 0;	/* unanswered: start again */
+	cmd = r->dvrx_cmd[C_ROUND[r->dvrx_step % 4]];
+	r->dvrx_step = (r->dvrx_step + 1) % 4;
+	r->dvrx_next_ms = now_ms + 250;
+	if (cmd < 0 || !r->def.cmds[cmd].get)
+		return false;
+	memset(&it, 0, sizeof(it));
+	it.cmd = cmd;
+	it.arg = true;
+	it.val[0] = 0x01;
+	it.vlen = 1;
+	r->dvrx_pending++;
+	send_item(r, &it);
+	return true;
+}
+
 void rig_tick(struct rig *r, int64_t now_ms)
 {
 	enum rig_prio prio = RIG_PRIO_IMMEDIATE;
@@ -2329,6 +2474,9 @@ void rig_tick(struct rig *r, int64_t now_ms)
 
 	// Addition 27: the band exchange holds the line while it runs
 	if (xchg_tick(r, now_ms))
+		return;
+	// Addition 69: the DV receive reads, in DV only
+	if (dvrx_tick(r, now_ms))
 		return;
 
 	if (r->q[RIG_PRIO_IMMEDIATE].n == 0) {
