@@ -3026,6 +3026,51 @@ static void test_dv_rx(void)
 }
 
 //
+// 2026-12-12 (IC-9700 trace): a memory write selects the channel, goes back to VFO mode
+// and then writes (08 00 47, 07, 09); no bare 08 read-back (it means "memory mode"); a
+// clear ends in VFO mode too (08 00 47, 0B, 07)
+//
+
+static void test_memory_write_vfo(void)
+{
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_SEL47[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x08, 0x00, 0x47, 0xfd };
+	static const uint8_t C_BARE08[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x08, 0xfd };
+	static const uint8_t C_VFO[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x07, 0xfd };
+	static const uint8_t C_MW[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x09, 0xfd };
+	static const uint8_t C_MC[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x0b, 0xfd };
+	int64_t t = 0;
+	int sel;
+	int vfo;
+	int mw;
+	int mc;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_9700, sizeof(C_ID_9700));
+	CHECK(G_RIG.have_caps);
+	tick_n(400, &t);
+
+	G.n = 0;
+	CHECK(rig_memory_action(&G_RIG, 47, "Memory Write") == 0);
+	tick_n(100, &t);
+	sel = frame_at(C_SEL47, sizeof(C_SEL47));
+	vfo = frame_at(C_VFO, sizeof(C_VFO));
+	mw = frame_at(C_MW, sizeof(C_MW));
+	CHECK(sel >= 0 && vfo > sel && mw > vfo);
+	CHECK(frame_at(C_BARE08, sizeof(C_BARE08)) < 0);
+
+	G.n = 0;
+	CHECK(rig_memory_action(&G_RIG, 47, "Memory Clear") == 0);
+	tick_n(100, &t);
+	sel = frame_at(C_SEL47, sizeof(C_SEL47));
+	mc = frame_at(C_MC, sizeof(C_MC));
+	vfo = frame_at(C_VFO, sizeof(C_VFO));
+	CHECK(sel >= 0 && mc > sel && vfo > mc);
+}
+
+//
 // Addition 68: a memory channel written with another's bytes as read, the channel number
 // put in (IC-785x: 1A 00 cc cc ...; IC-9700: 1A 00 gg cc cc ...), read back; an empty one
 // cleared; eight writes waiting at most
@@ -3138,6 +3183,7 @@ int main(void)
 	test_dv_text();
 	test_dv_leaves_dr();
 	test_memory_write_raw();
+	test_memory_write_vfo();
 	test_dv_rx();
 	test_band_groups();
 	test_tx_dup_main();

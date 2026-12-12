@@ -742,7 +742,8 @@ static void send_item(struct rig *r, const struct rig_item *it)
 
 		// A set of a gettable command queues a get to read the new value back: next, ahead
 		// of the reads waiting at Immediate (addition 13; it waited for the start-up reads)
-		if (c->get && k != K_SCOPE_RX_OTHER && k != K_ACTION && k != K_SCOPE_FIXED && k != K_MEM_CONTENTS) {
+		if (c->get && k != K_SCOPE_RX_OTHER && k != K_ACTION && k != K_SCOPE_FIXED && k != K_MEM_CONTENTS &&
+				k != K_MEM_CH) {	/* a bare 08 is "memory mode", no read (IC-9700, trace 2026-12-12) */
 			get.cmd = it->cmd;
 			get.receiver = it->receiver;
 			get.recurring = false;
@@ -3475,7 +3476,27 @@ int rig_memory_action(struct rig *r, int channel, const char *action)
 	rc = queue_set_u(r, sel, 0, val, n, true, channel, false);
 	if (rc != 0)
 		return rc;
-	return queue_set_u(r, cmd, 0, &C_NO_DATA, 0, false, 0, false);
+
+	// 2026-12-12 (IC-9700 trace): selecting a channel (08 ch) puts the rig in memory mode,
+	// where MW (09) copies the VFO it no longer shows: refused (FA) on a blank channel,
+	// and the rig was left there. MW goes in VFO mode, after VFO Mode (07): the channel
+	// stays selected and gets the VFO. Memory Clear and Memory to VFO act in memory mode,
+	// then VFO Mode takes the rig back to its VFO. Without VFO Mode in the rig file, as before
+	{
+		const int vm = rig_cmd_index(r, "VFO Mode");
+		const bool back = vm >= 0 && r->def.cmds[vm].set;
+
+		if (back && strcmp(action, "Memory Write") == 0) {
+			rc = queue_set_u(r, vm, 0, &C_NO_DATA, 0, false, 0, false);
+			if (rc != 0)
+				return rc;
+			return queue_set_u(r, cmd, 0, &C_NO_DATA, 0, false, 0, false);
+		}
+		rc = queue_set_u(r, cmd, 0, &C_NO_DATA, 0, false, 0, false);
+		if (rc != 0 || !back)
+			return rc;
+		return queue_set_u(r, vm, 0, &C_NO_DATA, 0, false, 0, false);
+	}
 }
 
 //
