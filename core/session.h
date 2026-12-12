@@ -64,6 +64,7 @@ struct profile {
 	int ptt_timeout_s;
 	int ptt_heartbeat_ms;
 	unsigned int mic_gain;
+	unsigned int rx_gain;	/* RX audio after the volume, 100-1600 % (0: 100), soft limited (2026-12-12) */
 
 	//
 	// The rig's DATA OFF MOD input to LAN while connected (2026-11-15, as x6100_trx

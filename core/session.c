@@ -1493,6 +1493,7 @@ int session_connect(struct session **out, const struct profile *p, const struct 
 			return -1;
 		}
 		audio_rx_init(s->arx, p->dev_rate);
+		audio_rx_set_gain(s->arx, p->rx_gain != 0 ? p->rx_gain : 100u);	/* 2026-12-12 */
 	}
 
 	if (pipe(s->wake) != 0) {

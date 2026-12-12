@@ -93,6 +93,7 @@ public class ProfileActivity extends Activity {
 		int rxCodec = 0x04;
 		int rxRate = 48000;
 		int latency = 150;
+		int rxGain = 100;		/* %, 100-1600: RX audio after the volume (2026-12-12) */
 		int txCodec = 0x04;
 		int txRate = 48000;
 		int pttTimeout = 300;
@@ -130,6 +131,7 @@ public class ProfileActivity extends Activity {
 	private EditText pass;
 	private EditText name;
 	private EditText latency;
+	private EditText rxGain;
 	private EditText pttTimeout;
 	private Spinner micSrc;
 	private EditText micGain;
@@ -243,6 +245,7 @@ public class ProfileActivity extends Activity {
 		c.rxCodec = prefs.getInt("rx_codec", 0x04);
 		c.rxRate = prefs.getInt("rx_rate", 48000);
 		c.latency = prefs.getInt("latency", 150);
+		c.rxGain = prefs.getInt("rx_gain", 100);
 		c.txCodec = prefs.getInt("tx_codec", 0x04);
 		c.txRate = prefs.getInt("tx_rate", 48000);
 		c.pttTimeout = prefs.getInt("ptt_timeout", 300);
@@ -271,6 +274,7 @@ public class ProfileActivity extends Activity {
 			c.rxCodec = store.getInt("rx_codec_" + i, 0x04);
 			c.rxRate = store.getInt("rx_rate_" + i, 48000);
 			c.latency = store.getInt("latency_" + i, 150);
+			c.rxGain = store.getInt("rx_gain_" + i, 100);
 			c.txCodec = store.getInt("tx_codec_" + i, 0x04);
 			c.txRate = store.getInt("tx_rate_" + i, 48000);
 			c.pttTimeout = store.getInt("ptt_timeout_" + i, 300);
@@ -296,6 +300,7 @@ public class ProfileActivity extends Activity {
 				.putInt("rx_codec_" + i, c.rxCodec)
 				.putInt("rx_rate_" + i, c.rxRate)
 				.putInt("latency_" + i, c.latency)
+				.putInt("rx_gain_" + i, c.rxGain)
 				.putInt("tx_codec_" + i, c.txCodec)
 				.putInt("tx_rate_" + i, c.txRate)
 				.putInt("ptt_timeout_" + i, c.pttTimeout)
@@ -326,6 +331,7 @@ public class ProfileActivity extends Activity {
 		rxCodec.setSelection(indexOf(RX_CODECS, c.rxCodec, 3));
 		rxRate.setSelection(indexOf(RATES, c.rxRate, 0));
 		latency.setText(Integer.toString(c.latency));
+		rxGain.setText(Integer.toString(c.rxGain));
 		txCodec.setSelection(indexOf(TX_CODECS, c.txCodec, 1));
 		txRate.setSelection(indexOf(RATES, c.txRate, 0));
 		pttTimeout.setText(Integer.toString(c.pttTimeout));
@@ -347,6 +353,7 @@ public class ProfileActivity extends Activity {
 		c.rxCodec = RX_CODECS[rxCodec.getSelectedItemPosition()];
 		c.rxRate = RATES[rxRate.getSelectedItemPosition()];
 		c.latency = parse(latency, 150);
+		c.rxGain = Math.max(100, Math.min(1600, parse(rxGain, 100)));
 		c.txCodec = TX_CODECS[txCodec.getSelectedItemPosition()];
 		c.txRate = RATES[txRate.getSelectedItemPosition()];
 		c.pttTimeout = parse(pttTimeout, 300);
@@ -424,6 +431,7 @@ public class ProfileActivity extends Activity {
 		rxCodec = choice("RX codec", RX_CODEC_NAMES, 3);
 		rxRate = choice("RX sample rate", RATE_NAMES, 0);
 		latency = field("Audio latency (ms)", "", number);
+		rxGain = field("RX gain (%, 100-1600)", "", number);
 		txCodec = choice("TX codec", TX_CODEC_NAMES, 1);
 		txRate = choice("TX sample rate", RATE_NAMES, 0);
 		pttTimeout = field("PTT timeout (s, 0 = off, 30-999)", "", number);
@@ -526,6 +534,7 @@ public class ProfileActivity extends Activity {
 			.putInt("rx_codec", c.rxCodec)
 			.putInt("rx_rate", c.rxRate)
 			.putInt("latency", c.latency)
+			.putInt("rx_gain", c.rxGain)
 			.putInt("tx_codec", c.txCodec)
 			.putInt("tx_rate", c.txRate)
 			.putInt("ptt_timeout", c.pttTimeout)
