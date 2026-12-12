@@ -15,6 +15,7 @@
 
 #include <errno.h>
 #include <poll.h>
+#include <stdarg.h>
 #include <stdatomic.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -726,6 +727,22 @@ static bool link_lost(struct session *s, int64_t now)
 }
 
 //
+// --trace: the network side of a disconnect (2026-12-12: an IC-7851 held a session until
+// its time-out after a profile switch; what went out and what came back), as "net:" lines
+static void net_trace(struct session *s, const char *fmt, ...)
+{
+	va_list ap;
+
+	if (!atomic_load(&s->trace))
+		return;
+	fputs("net: ", stderr);
+	va_start(ap, fmt);
+	vfprintf(stderr, fmt, ap);
+	va_end(ap);
+	fputc('\n', stderr);
+	fflush(stderr);
+}
+
 // After control_shutdown: up to C_LINGER_MS before the sockets close, so the rig can ask
 // for a lost close / token remove again (its retransmit requests are answered from the
 // stream's TX buffer) and the disconnect goes out C_BYE_REPEATS times on each stream.
@@ -733,25 +750,33 @@ static bool link_lost(struct session *s, int64_t now)
 // some 90 s, until its own timeout (2026-11-15). Ends early when the rig closes control
 //
 
-static void linger_stream(struct udp_socket *u, struct udp_stream *st, int64_t now, bool *closed)
+static int linger_stream(struct udp_socket *u, struct udp_stream *st, int64_t now, bool *closed)
 {
 	uint8_t buf[PROTO_MAX_PACKET];
 	ssize_t n;
+	int got = 0;
 
 	while ((n = udp_socket_recv(u, buf, sizeof(buf))) > 0) {
+		got++;
 		if ((udp_stream_receive(st, buf, (size_t)n, now) & UDP_EV_DISCONNECT) != 0 &&
 				st->kind == UDP_STREAM_CONTROL)
 			*closed = true;
 	}
+	return got;
 }
 
 static void linger(struct session *s, bool had_streams)
 {
 	int64_t now = clock_mono_ms();
+	const int64_t start = now;
 	const int64_t end = now + C_LINGER_MS;
 	int64_t next = now + C_BYE_PERIOD_MS;
 	int repeats = C_BYE_REPEATS - 1;	/* the first went out with the shutdown */
 	bool closed = false;
+	int rx_ctl = 0;
+	int rx_civ = 0;
+	int rx_audio = 0;
+	const uint32_t re0 = s->ctl.s.stats.retransmitted + s->civ.s.stats.retransmitted;
 
 	while (!closed && now < end) {
 		struct pollfd pfd[3];
@@ -770,10 +795,10 @@ static void linger(struct session *s, bool had_streams)
 			break;
 
 		now = clock_mono_ms();
-		linger_stream(&s->u_ctl, &s->ctl.s, now, &closed);
+		rx_ctl += linger_stream(&s->u_ctl, &s->ctl.s, now, &closed);
 		if (had_streams) {
-			linger_stream(&s->u_civ, &s->civ.s, now, &closed);
-			linger_stream(&s->u_audio, &s->audio.s, now, &closed);
+			rx_civ += linger_stream(&s->u_civ, &s->civ.s, now, &closed);
+			rx_audio += linger_stream(&s->u_audio, &s->audio.s, now, &closed);
 		}
 
 		if (repeats > 0 && now >= next) {
@@ -786,6 +811,10 @@ static void linger(struct session *s, bool had_streams)
 			next = now + C_BYE_PERIOD_MS;
 		}
 	}
+	net_trace(s, "linger %d ms, %s; from the rig: control %d, CI-V %d, audio %d datagrams; %u resent on its "
+		"request; disconnect sent %d times", (int)(now - start), closed ? "the rig closed control" :
+		"ended without the rig's disconnect", rx_ctl, rx_civ, rx_audio,
+		(unsigned int)(s->ctl.s.stats.retransmitted + s->civ.s.stats.retransmitted - re0), C_BYE_REPEATS - repeats);
 }
 
 //
@@ -1394,11 +1423,17 @@ static void *net_thread(void *arg)
 
 	{
 		const bool had_streams = s->streams_open;
+		const bool logged_in = s->ctl.authenticated;
 
 		control_shutdown(&s->ctl, clock_mono_ms());
+		net_trace(s, "shutdown: %s%stoken %s, control disconnect", had_streams ? "CI-V close and disconnect, " : "",
+			had_streams ? "audio disconnect, " : "", logged_in ? "removed" : "none (not logged in)");
 		// Linger only when the rig was heard and has not closed control itself
 		if (s->ctl.s.last_rx != 0 && s->peer_closed != 1)
 			linger(s, had_streams);
+		else
+			net_trace(s, "no linger: %s", s->ctl.s.last_rx == 0 ? "the rig never answered" :
+				"the rig had closed control itself");
 	}
 	udp_socket_close(&s->u_civ);
 	udp_socket_close(&s->u_audio);
