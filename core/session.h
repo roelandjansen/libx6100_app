@@ -215,6 +215,8 @@ void session_audio_read(struct session *s, float *out, size_t frames);
 void session_set_volume(struct session *s, uint8_t volume);
 void session_set_audio_route(struct session *s, int route);	/* AUDIO_ROUTE_*: two-channel RX */
 void session_set_rx_volume(struct session *s, int rx, uint8_t volume);	/* addition 26: MAIN / SUB level, 0 mutes */
+// RX output gain after the volume, 100-1600 % (0 to +24 dB), soft limited (2026-12-12)
+void session_set_rx_gain(struct session *s, unsigned int pct);
 
 // Addition 36: a receiver's received audio (0 MAIN, 1 SUB; one channel: the same) since
 // the last call, before AF and MUTE, at session_rx_tap_rate (0: no stream); one reader

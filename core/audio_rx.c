@@ -67,6 +67,7 @@ void audio_rx_init(struct audio_rx *a, uint32_t dev_rate)
 	atomic_init(&a->route, AUDIO_ROUTE_AUTO);
 	atomic_init(&a->rx_volume[0], 255u);
 	atomic_init(&a->rx_volume[1], 255u);
+	atomic_init(&a->gain_pct, 100u);
 	atomic_init(&a->underrun, false);
 	atomic_init(&a->head, 0);
 	atomic_init(&a->tail, 0);
@@ -133,6 +134,23 @@ void audio_rx_set_rx_volume(struct audio_rx *a, int rx, uint8_t volume)
 {
 	if (rx == 0 || rx == 1)
 		atomic_store(&a->rx_volume[rx], volume);
+}
+
+void audio_rx_set_gain(struct audio_rx *a, unsigned int pct)
+{
+	atomic_store(&a->gain_pct, pct < 100u ? 100u : pct > 1600u ? 1600u : pct);
+}
+
+// The gain and a soft limiter: linear to 0.7 of full scale, then a tanh knee to 1.0, so a
+// strong signal with the gain up rounds off instead of clipping hard
+static float gain_limit(float x, float g)
+{
+	const float y = x * g;
+	const float a = fabsf(y);
+
+	if (a <= 0.7f)
+		return y;
+	return copysignf(0.7f + 0.3f * tanhf((a - 0.7f) / 0.3f), y);
 }
 
 //
@@ -242,6 +260,18 @@ void audio_rx_push(struct audio_rx *a, const uint8_t *payload, size_t len, int64
 				a->stereo[i * 2] = l;
 				a->stereo[i * 2 + 1] = r + (l - r) * a->fill;
 			}
+		}
+	}
+
+	// The output gain (2026-12-12), soft limited; 100 % leaves the samples as they are
+	{
+		const unsigned int pct = atomic_load(&a->gain_pct);
+
+		if (pct > 100u) {
+			const float g = (float)pct / 100.0f;
+
+			for (i = 0; i < frames * 2; i++)
+				a->stereo[i] = gain_limit(a->stereo[i], g);
 		}
 	}
 

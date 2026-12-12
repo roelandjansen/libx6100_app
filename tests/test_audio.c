@@ -397,6 +397,48 @@ static void test_two_channels(void)
 	audio_rx_stop(&a);
 }
 
+//
+// The output gain (2026-12-12): 100 % unchanged; 400 % four times a quiet signal (under
+// the limiter's knee); 1600 % on a loud one rounded off under full scale, never clipped
+//
+
+static float gain_sample(struct audio_rx *a, int16_t level, unsigned int pct, float *out)
+{
+	uint8_t pkt[960 * 2];
+
+	for (size_t i = 0; i < 960; i++) {
+		pkt[i * 2] = (uint8_t)(level & 0xff);
+		pkt[i * 2 + 1] = (uint8_t)((uint16_t)level >> 8);
+	}
+	audio_rx_set_gain(a, pct);
+	audio_rx_push(a, pkt, sizeof(pkt), 1000, 1000);
+	audio_rx_read(a, out, 960);
+	return out[500 * 2];
+}
+
+static void test_gain(void)
+{
+	static struct audio_rx a;
+	static float out[48000 * 2];
+	float v;
+
+	audio_rx_init(&a, 48000);
+	CHECK(audio_rx_configure(&a, AUDIO_CODEC_PCM16_1, 48000, 100) == 0);
+	audio_rx_read(&a, out, 2400);	/* the pre-fill */
+
+	v = gain_sample(&a, 1638, 100, out);			/* 0.05 of full scale */
+	CHECK(near(v, 1638.0 / 32767.0, 1e-4));
+	v = gain_sample(&a, 1638, 400, out);
+	CHECK(near(v, 4.0 * 1638.0 / 32767.0, 1e-4));
+	v = gain_sample(&a, 16384, 1600, out);			/* 0.5 x 16: limited */
+	CHECK(v > 0.7f && v <= 1.0f);
+	v = gain_sample(&a, -16384, 1600, out);
+	CHECK(v < -0.7f && v >= -1.0f);
+	audio_rx_set_gain(&a, 5000);				/* clamped to 1600 */
+	CHECK(atomic_load(&a.gain_pct) == 1600u);
+	audio_rx_stop(&a);
+}
+
 int main(void)
 {
 	test_simple_codecs();
@@ -405,6 +447,7 @@ int main(void)
 	test_adpcm_roundtrip();
 	test_output_buffer();
 	test_two_channels();
+	test_gain();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_audio: %d failure(s)\n", G_FAILS);

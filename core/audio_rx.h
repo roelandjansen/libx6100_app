@@ -67,6 +67,7 @@ struct audio_rx {
 	//
 	atomic_uint volume;		// 0..255 index into AUDIO_TAPER
 	atomic_uint rx_volume[2];	// addition 26: MAIN (left), SUB (right), 0..255 into AUDIO_TAPER
+	atomic_uint gain_pct;		// 2026-12-12: output gain after the volume, 100-1600 %, soft limited
 	atomic_bool underrun;
 	atomic_size_t head;		// written frames (writer)
 	atomic_size_t tail;		// read frames (reader)
@@ -127,6 +128,10 @@ void audio_rx_set_route(struct audio_rx *a, int route);
 // the volume (0 mutes it): MAIN the left channel, SUB the right; a single receiver on
 // both sides and a one-channel stream take MAIN's
 void audio_rx_set_rx_volume(struct audio_rx *a, int rx, uint8_t volume);
+
+// Output gain after the volume (2026-12-12: the rigs' LAN audio peaked some 30 dB under
+// full scale): 100-1600 % (0 to +24 dB), with a soft limiter over 0.7 of full scale
+void audio_rx_set_gain(struct audio_rx *a, unsigned int pct);
 
 // Addition 36: the received audio of a receiver (0 MAIN, 1 SUB) since the last call, at
 // most max samples at audio_rx_tap_rate; one reader per receiver. Older than the tap
