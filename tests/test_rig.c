@@ -815,7 +815,7 @@ static void test_per_receiver(void)
 	for (ticks = 0; ticks < 100 && G.n < 1; ticks++)
 		tick_n(1, &t);
 	CHECK(sent(C_SET_RXANT_SUB, sizeof(C_SET_RXANT_SUB)));
-	CHECK(st->rx[1].antenna_rx.valid && st->rx[1].antenna_rx.value == 0);
+	CHECK(st->rx[1].antenna_rx.valid && st->rx[1].antenna_rx.value == 1);	/* as read: left to the rig's answer */
 }
 
 //

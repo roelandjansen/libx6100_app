@@ -3041,12 +3041,11 @@ int rig_set_value(struct rig *r, const char *type, uint8_t receiver, int value)
 			return RIG_ERR_UNSUPPORTED;
 		if (value < 0 || value > 1 || !ant->valid)
 			return RIG_ERR_RANGE;
-		r->st.antenna_rx.value = value;
-		if (rx >= 0) {
-			r->st.rx[rx].antenna_rx.valid = true;
-			r->st.rx[rx].antenna_rx.value = value;
-		}
-		return rig_set_value(r, "Antenna", receiver, ant->value);
+		// The state is left to the rig's answer: the IC-7851 refuses 12 aa 01 (FA), and a
+		// value put in ahead showed RX for a moment (2026-12-12)
+		val[n++] = (uint8_t)ant->value;
+		val[n++] = (uint8_t)value;
+		return queue_set(r, ant_cmd, receiver, val, n, false, 0);
 	}
 	if (cmd < 0)
 		return RIG_ERR_UNSUPPORTED;
