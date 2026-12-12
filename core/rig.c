@@ -186,6 +186,7 @@ static const struct kind_entry C_KINDS[] = {
 	{ "Memory to VFO", K_ACTION, 0, 0 },		/* addition 19 */
 	{ "Memory Clear", K_ACTION, 0, 0 },		/* addition 19 */
 	{ "VFO Mode", K_ACTION, 0, 0 },			/* addition 67: 07, VFO mode (DR left) */
+	{ "VFO Mode Select", K_ACTION, 0, 0 },		/* wfview's 07 entry: an action, never read back */
 
 	// Addition 20 (2026-11-28): the scope during TX, the scope fixed edges
 	{ "Scope During TX", K_BOOL, F(scope_during_tx), 0 },
@@ -2899,6 +2900,17 @@ int rig_tune_rx(struct rig *r, uint8_t rx, int steps, uint32_t step_hz)
 // bcd(reg) [data for Selected/Unselected Mode] [filter if the rig has filters]
 //
 
+// The command that puts the rig in VFO mode (07): VFO Mode (addition 67) or wfview's VFO
+// Mode Select, settable; -1 none
+static int vfo_mode_cmd(const struct rig *r)
+{
+	int c = rig_cmd_index(r, "VFO Mode");
+
+	if (c < 0 || !r->def.cmds[c].set)
+		c = rig_cmd_index(r, "VFO Mode Select");
+	return c >= 0 && r->def.cmds[c].set ? c : -1;
+}
+
 int rig_set_mode(struct rig *r, uint8_t vfo, int mode_num, int data, int filter)
 {
 	uint8_t val[3];
@@ -2951,7 +2963,7 @@ int rig_set_mode(struct rig *r, uint8_t vfo, int mode_num, int data, int filter)
 	// and the mode is set there. Only where the rig file has VFO Mode (IC-9700 / 705 / 905)
 	if (vfo == 0) {
 		const struct radio_mode *cur = &r->st.rx[r->st.rx_absolute && sub_is_selected(r) ? 1 : 0].mode[0];
-		const int vm = rig_cmd_index(r, "VFO Mode");
+		const int vm = vfo_mode_cmd(r);
 		static const uint8_t C_NONE = 0;
 		bool to_dv = false;
 
@@ -3481,10 +3493,10 @@ int rig_memory_action(struct rig *r, int channel, const char *action)
 	// where MW (09) copies the VFO it no longer shows: refused (FA) on a blank channel,
 	// and the rig was left there. MW goes in VFO mode, after VFO Mode (07): the channel
 	// stays selected and gets the VFO. Memory Clear and Memory to VFO act in memory mode,
-	// then VFO Mode takes the rig back to its VFO. Without VFO Mode in the rig file, as before
+	// then VFO Mode takes the rig back to its VFO. VFO Mode or wfview's VFO Mode Select (07)
 	{
-		const int vm = rig_cmd_index(r, "VFO Mode");
-		const bool back = vm >= 0 && r->def.cmds[vm].set;
+		const int vm = vfo_mode_cmd(r);
+		const bool back = vm >= 0;
 
 		if (back && strcmp(action, "Memory Write") == 0) {
 			rc = queue_set_u(r, vm, 0, &C_NO_DATA, 0, false, 0, false);
