@@ -1963,7 +1963,13 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 				dv_text(call, sizeof(call), d, 9);
 				for (k = strlen(call); k > 0 && call[k - 1] == ' '; k--)
 					call[k - 1] = '\0';
-				dv_text(m, sizeof(m), d + 9, dl - 9 < 43 ? dl - 9 : 43);
+				// The message up to an FF (none: the IC-9700 sends the call and FF, trace 2026-12-12)
+				size_t ml = dl - 9 < 43 ? dl - 9 : 43;
+				const uint8_t *ff = memchr(d + 9, 0xff, ml);
+
+				if (ff != NULL)
+					ml = (size_t)(ff - (d + 9));
+				dv_text(m, sizeof(m), d + 9, ml);
 				for (k = strlen(m); k > 0 && m[k - 1] == ' '; k--)
 					m[k - 1] = '\0';
 			}

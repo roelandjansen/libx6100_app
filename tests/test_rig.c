@@ -2991,6 +2991,14 @@ static void test_dv_rx(void)
 		feed(C_GPSM, sizeof(C_GPSM));
 		CHECK(G_RIG.st.dv.gps_msg_valid && strcmp(G_RIG.st.dv.gps_msg, "mobile Utrecht") == 0);
 		CHECK(strcmp(G_RIG.st.dv.gps_msg_call, "PA3XYZ-7") == 0);
+		{
+			// The IC-9700: a call and FF, no message (trace 2026-12-12)
+			static const uint8_t C_GPSM_FF[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x20, 0x04, 0x02,
+				0x50, 0x44, 0x30, 0x54, 0x56, 0x41, 0x20, 0x20, 0x20, 0xff, 0xfd };
+
+			feed(C_GPSM_FF, sizeof(C_GPSM_FF));
+			CHECK(G_RIG.st.dv.gps_msg_valid && strcmp(G_RIG.st.dv.gps_msg_call, "PD0TVA") == 0 && G_RIG.st.dv.gps_msg[0] == '\0');
+		}
 		feed(C_NO_GPS, sizeof(C_NO_GPS));
 		CHECK(!G_RIG.st.dv.gps_valid);
 
