@@ -264,6 +264,8 @@ struct radio_state {
 		char rx_msg[21];
 		struct radio_value rx_status;	/* RADIO_DV_RX_* bits (20 02) */
 		uint32_t rx_seq;
+		bool rx_seen;		/* 2026-12-12: the caller was received while connected (a new one, or voice / signal);
+					   false: the first read found it from before the connect, its age unknown */
 		int64_t rx_heard_ms;	/* when the caller was last read (the core's clock) */
 		uint8_t rx_raw[48];	/* the last call sign answer after 20 00, as received */
 		uint8_t rx_raw_len;

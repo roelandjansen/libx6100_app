@@ -717,6 +717,10 @@ static void update_dvrx(void)
 	}
 	if (busy) {
 		snprintf(line, sizeof(line), "%s%s%s > %s\n%s%s  %s", call, note[0] != '\0' ? " /" : "", note, ur, r1, loc, msg);
+	} else if (!G.st.dv.rx_seen) {
+		// Heard before the connect (the rig keeps its last caller): when is not known
+		snprintf(line, sizeof(line), "%s%s%s > %s  --m--s ago\n%s%s  %s", call, note[0] != '\0' ? " /" : "", note,
+			ur, r1, loc, msg);
 	} else {
 		const uint32_t s = (lv_tick_get() - G.dvrx_from) / 1000u;
 

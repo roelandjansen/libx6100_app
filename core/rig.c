@@ -1879,6 +1879,8 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 				return 0;
 			r->st.dv.rx_status.valid = true;
 			r->st.dv.rx_status.value = d[0];
+			if ((d[0] & (RADIO_DV_RX_VOICE | RADIO_DV_RX_SIGNAL)) != 0)
+				r->st.dv.rx_seen = true;	/* received while connected: its age is known */
 			if (r->trace != NULL)
 				fprintf(r->trace, "rig: DV RX status %02x%s%s%s%s%s%s%s\n", d[0],
 					(d[0] & RADIO_DV_RX_VOICE) != 0 ? " voice" : "",
@@ -2019,8 +2021,10 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 			dv_text(r->st.dv.rx_r1, sizeof(r->st.dv.rx_r1), dl >= 28 ? d + 20 : d, dl >= 28 ? 8 : 0);
 			dv_text(r->st.dv.rx_r2, sizeof(r->st.dv.rx_r2), dl >= 36 ? d + 28 : d, dl >= 36 ? 8 : 0);
 			if (call[0] != '\0' && strspn(call, " ") != strlen(call)) {
-				if (!r->st.dv.rx_valid || strcmp(call, r->st.dv.rx_call) != 0)
-					r->st.dv.rx_seq++;
+				if (!r->st.dv.rx_valid || strcmp(call, r->st.dv.rx_call) != 0) {
+					if (r->st.dv.rx_seq++ != 0)
+						r->st.dv.rx_seen = true;	/* a new caller after the first read */
+				}
 				r->st.dv.rx_heard_ms = now_ms;
 			}
 			memcpy(r->st.dv.rx_call, call, sizeof(call));

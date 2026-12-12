@@ -2962,10 +2962,25 @@ static void test_dv_rx(void)
 	CHECK(G_RIG.st.dv.rx_flags == 0 && G_RIG.st.dv.rx_seq == 1);
 	feed(C_CALL, sizeof(C_CALL));
 	CHECK(G_RIG.st.dv.rx_seq == 1);	/* the same caller */
+	CHECK(!G_RIG.st.dv.rx_seen);	/* the first read: heard before the connect, when not known */
 	feed(C_MSG, sizeof(C_MSG));
 	CHECK(G_RIG.st.dv.rx_msg_valid && strcmp(G_RIG.st.dv.rx_msg, "Hello from Amsterdam") == 0);
 	feed(C_STATUS, sizeof(C_STATUS));
 	CHECK(G_RIG.st.dv.rx_status.valid && G_RIG.st.dv.rx_status.value == 0x50);
+	CHECK(G_RIG.st.dv.rx_seen);	/* voice + signal: received now */
+
+	// A new caller after the first read is seen too (fresh state: no status read yet)
+	G_RIG.st.dv.rx_seen = false;
+	{
+		uint8_t other[sizeof(C_CALL)];
+
+		memcpy(other, C_CALL, sizeof(other));
+		other[14] = 'X';	/* PI1UTX */
+		feed(other, sizeof(other));
+		CHECK(G_RIG.st.dv.rx_seq == 2 && G_RIG.st.dv.rx_seen);
+		feed(C_CALL, sizeof(C_CALL));	/* back to PI1UTR for what follows */
+		G_RIG.st.dv.rx_seq = 1;
+	}
 
 	// FF: nothing heard since the rig was switched on (Icom's CI-V reference)
 	{

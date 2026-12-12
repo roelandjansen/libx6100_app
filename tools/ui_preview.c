@@ -253,6 +253,7 @@ static void fake_state(void)
 		// dvrx: a station heard (core addition 69), the routes not open (2026-12-11)
 		G.st.dv.rx_valid = true;
 		G.st.dv.rx_seq = 1;
+		G.st.dv.rx_seen = true;
 		snprintf(G.st.dv.rx_call, sizeof(G.st.dv.rx_call), "PA3XYZ  ");
 		snprintf(G.st.dv.rx_note, sizeof(G.st.dv.rx_note), "9700");
 		snprintf(G.st.dv.rx_ur, sizeof(G.st.dv.rx_ur), "CQCQCQ  ");
