@@ -245,6 +245,11 @@ int rig_memory_action(struct rig *r, int channel, const char *action);
 // Addition 68: a channel written as the rig answered another (radio_memory.raw), the channel
 // number put in; empty: cleared. RIG_ERR_BUSY: eight writes waiting, try again
 int rig_write_memory_raw(struct rig *r, int channel, const uint8_t *raw, size_t len);
+// WRITE: the channel made from what the rig is on (frequency, mode, filter, data, duplex,
+// offset, tones, UR / R1 / R2) over a channel read as the template, written as Memory
+// Contents (2026-12-12: MW copies the VFO, not the DR repeater); RIG_ERR_UNSUPPORTED when
+// nothing is read to lay it on (then MW)
+int rig_write_memory_current(struct rig *r, int channel);
 
 // Addition 60: the memory group down (-1) / up (+1), round, on a rig with Memory Group
 int rig_memory_group_step(struct rig *r, int dir);

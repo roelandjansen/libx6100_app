@@ -3859,3 +3859,149 @@ int rig_write_memory_raw(struct rig *r, int channel, const uint8_t *raw, size_t 
 	rig_queue_add(r, RIG_PRIO_IMMEDIATE, &it, false);
 	return rig_read_memory(r, channel);
 }
+
+//
+// 2026-12-12 (IC-9700 trace): WRITE stores what the rig is on, not the VFO. MW (09) copies
+// the VFO, and in DR the repeater the rig is on is not in its VFO: 08 ch, 07, 09 stored the
+// VFO's FM frequency. Here the channel's record is made from the current state as read
+// (frequency, mode, filter, data, duplex and offset, tone / TSQL / DTCS, UR / R1 / R2) on
+// the rig file's MemFormat, over a channel already read as the template (the target's own
+// when it holds one, so its name and other fields stay), and written as Memory Contents
+//
+
+// One value's tone and duplex fields from the receiver, then the rig-wide ones
+static const struct radio_value *rx_or(const struct radio_value *rx, const struct radio_value *all)
+{
+	return rx->valid ? rx : all;
+}
+
+int rig_write_memory_current(struct rig *r, int channel)
+{
+	const int act = r->st.rx_absolute && sub_is_selected(r) ? 1 : 0;
+	const struct radio_rx *rx = &r->st.rx[act];
+	const struct radio_memory *tpl = NULL;
+	const int idx = channel - r->def.mem_start;
+	const struct radio_value *tone_type = rx_or(&rx->tone_type, &r->st.tone_type);
+	const struct radio_value *tone_freq = rx_or(&rx->tone_freq, &r->st.tone_freq);
+	const struct radio_value *tsql_freq = rx_or(&rx->tsql_freq, &r->st.tsql_freq);
+	const struct radio_value *dtcs = rx_or(&rx->dtcs, &r->st.dtcs);
+	uint8_t d[RADIO_MEM_RAW];
+	size_t len;
+
+	if (!r->have_caps)
+		return RIG_ERR_NO_CAPS;
+	if (idx < 0 || idx >= r->def.memories || idx >= RIG_MAX_MEMORIES)
+		return RIG_ERR_RANGE;
+	if (!rx->freq_valid[0] || !rx->mode[0].valid || r->def.n_memfmt == 0)
+		return RIG_ERR_UNSUPPORTED;
+
+	// The template: this channel if it holds a record, else the longest one read
+	if (r->mem[idx].valid && !r->mem[idx].empty && r->mem[idx].raw_len > 0)
+		tpl = &r->mem[idx];
+	for (int i = 0; tpl == NULL && i < r->def.memories && i < RIG_MAX_MEMORIES; i++) {
+		const struct radio_memory *m = &r->mem[i];
+
+		if (m->valid && !m->empty && m->raw_len > 0 && (tpl == NULL || m->raw_len > tpl->raw_len))
+			tpl = m;
+	}
+	if (tpl == NULL)
+		return RIG_ERR_UNSUPPORTED;	/* nothing read to lay the record on: MW */
+	len = tpl->raw_len;
+	memcpy(d, tpl->raw, len);
+
+	for (size_t f = 0; f < r->def.n_memfmt; f++) {
+		const struct rig_memfield *mf = &r->def.memfmt[f];
+		const size_t i = (size_t)mf->pos - 1;
+		const size_t n = (size_t)mf->len;
+		uint8_t fq[6];
+
+		if (i + n > len)
+			continue;
+		switch (mf->spec) {
+		case 'f':
+			{	/* BCD, least significant first, as long as the field (IC-905: 6) */
+				uint64_t hz = rx->freq_hz[0];
+
+				for (size_t k = 0; k < n && k < sizeof(fq); k++) {
+					fq[k] = (uint8_t)(hz % 10u);
+					hz /= 10u;
+					fq[k] = (uint8_t)(fq[k] | (hz % 10u) << 4);
+					hz /= 10u;
+				}
+				if (n <= sizeof(fq))
+					memcpy(d + i, fq, n);
+			}
+			break;
+		case 'g':
+			d[i] = bcd_encode_char(rx->mode[0].reg);
+			break;
+		case 'h':
+			if (rx->mode[0].filter >= 1)
+				d[i] = bcd_encode_char(rx->mode[0].filter);
+			break;
+		case 'i':
+			d[i] = bcd_encode_char(rx->mode[0].data);
+			break;
+		case 'k':	/* HF: data high, tone mode low */
+			d[i] = (uint8_t)(((rx->mode[0].data & 0x0f) << 4) |
+				(tone_type->valid ? tone_type->value & 0x0f : d[i] & 0x0f));
+			break;
+		case 'j': {	/* VHF / UHF: duplex high (0 simplex, 1 DUP-, 2 DUP+), tone mode low */
+			int dup = (d[i] >> 4) & 0x0f;
+
+			if (r->st.tx_split.valid)
+				dup = r->st.tx_split.value == 0x11 ? 1 : r->st.tx_split.value == 0x12 ? 2 : 0;
+			d[i] = (uint8_t)((dup << 4) | (tone_type->valid ? tone_type->value & 0x0f : d[i] & 0x0f));
+			break;
+		}
+		case 'n':
+		case 'o': {	/* 0, hundreds and tens, units and tenths */
+			const struct radio_value *v = mf->spec == 'n' ? tone_freq : tsql_freq;
+
+			if (n == 3 && v->valid && v->value > 0) {
+				d[i] = 0x00;
+				d[i + 1] = bcd_encode_char(v->value / 100);
+				d[i + 2] = bcd_encode_char(v->value % 100);
+			}
+			break;
+		}
+		case 'p':	/* DTCS polarity */
+			if (dtcs->valid)
+				d[i] = bcd_encode_char(dtcs->value / 1000);
+			break;
+		case 'q':	/* DTCS code, 2 bytes BCD */
+			if (n == 2 && dtcs->valid) {
+				d[i] = bcd_encode_char(dtcs->value % 1000 / 100);
+				d[i + 1] = bcd_encode_char(dtcs->value % 100);
+			}
+			break;
+		case 's':	/* the duplex offset, as 0C: 100 Hz digit first */
+			if (n == 3 && r->st.dup_offset.valid) {
+				const int u = r->st.dup_offset.value / 100;
+
+				d[i] = bcd_encode_char(u % 100);
+				d[i + 1] = bcd_encode_char(u / 100 % 100);
+				d[i + 2] = bcd_encode_char(u / 10000 % 100);
+			}
+			break;
+		case 't':
+		case 'u':
+		case 'v':	/* UR, R1, R2 as the rig transmits with them */
+			if (n == 8 && r->st.dv.tx_valid) {
+				const char *s = mf->spec == 't' ? r->st.dv.ur : mf->spec == 'u' ? r->st.dv.r1 : r->st.dv.r2;
+				size_t k;
+
+				for (k = 0; k < 8; k++)
+					d[i + k] = s[k] != '\0' ? (uint8_t)s[k] : ' ';
+			}
+			break;
+		case 'z':	/* the name: the channel's own, else none */
+			if (tpl != &r->mem[idx])
+				memset(d + i, ' ', n);
+			break;
+		default:
+			break;
+		}
+	}
+	return rig_write_memory_raw(r, channel, d, len);
+}

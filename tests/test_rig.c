@@ -29,7 +29,7 @@ static int G_FAILS;
 static struct {
 	size_t n;
 	size_t len[C_MAX_OUT];
-	uint8_t f[C_MAX_OUT][64];
+	uint8_t f[C_MAX_OUT][160];	/* a memory record: 1A 00 and up to RADIO_MEM_RAW */
 	uint32_t groups;
 	char err[256];
 } G;
@@ -40,7 +40,7 @@ static struct rig_def G_DEF;
 static int ev_send(void *ctx, const uint8_t *civ, size_t len)
 {
 	(void)ctx;
-	if (G.n < C_MAX_OUT && len <= 64) {
+	if (G.n < C_MAX_OUT && len <= sizeof(G.f[0])) {
 		memcpy(G.f[G.n], civ, len);
 		G.len[G.n] = len;
 	}
@@ -3071,6 +3071,65 @@ static void test_memory_write_vfo(void)
 }
 
 //
+// 2026-12-12 (IC-9700 trace): in DR on PI1UTR (438.075 DV, DUP-, 7.6 MHz, R1 PI1UTR B) a
+// WRITE stores that, not the VFO: channel 47 (holding the VFO's FM 430.125 record, as the
+// trace read it) is written as a record of the current state
+//
+
+static void test_memory_write_current(void)
+{
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_FREQ[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x25, 0x00, 0x00, 0x50, 0x07, 0x38, 0x04, 0xfd };
+	static const uint8_t C_DV[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x26, 0x00, 0x17, 0x00, 0x01, 0xfd };
+	static const uint8_t C_DUP[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x0f, 0x11, 0xfd };
+	static const uint8_t C_OFS[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x0c, 0x00, 0x60, 0x07, 0xfd };
+	static const uint8_t C_CALLS[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x1f, 0x01,
+		'C', 'Q', 'C', 'Q', 'C', 'Q', ' ', ' ', 'P', 'I', '1', 'U', 'T', 'R', ' ', 'B',
+		' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', 0xfd };
+	static const uint8_t C_MEM47[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x1a, 0x00, 0x02, 0x00, 0x47,
+		0x00, 0x00, 0x50, 0x12, 0x30, 0x04, 0x05, 0x01, 0x00, 0x21, 0x00, 0x00, 0x07, 0x70,
+		0x00, 0x07, 0x70, 0x00, 0x00, 0x23, 0x00, 0x00, 0x60, 0x01,
+		'C', 'Q', 'C', 'Q', 'C', 'Q', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ',
+		' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ',
+		' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', 0xfd };
+	int64_t t = 0;
+	int at = -1;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_9700, sizeof(C_ID_9700));
+	CHECK(G_RIG.have_caps);
+	feed(C_FREQ, sizeof(C_FREQ));
+	feed(C_DV, sizeof(C_DV));
+	feed(C_DUP, sizeof(C_DUP));
+	feed(C_OFS, sizeof(C_OFS));
+	feed(C_CALLS, sizeof(C_CALLS));
+	CHECK(rig_read_memory(&G_RIG, 47) == 0);
+	tick_n(50, &t);
+	feed(C_MEM47, sizeof(C_MEM47));
+	CHECK(G_RIG.mem[47 - G_RIG.def.mem_start].valid && !G_RIG.mem[47 - G_RIG.def.mem_start].empty);
+
+	G.n = 0;
+	CHECK(rig_write_memory_current(&G_RIG, 47) == 0);
+	tick_n(100, &t);
+	for (size_t i = 0; i < G.n && i < C_MAX_OUT && at < 0; i++)
+		if (G.len[i] > 40 && G.f[i][4] == 0x1a && G.f[i][5] == 0x00 && G.f[i][6] == 0x02 && G.f[i][8] == 0x47)
+			at = (int)i;
+	CHECK(at >= 0);
+	if (at >= 0) {
+		const uint8_t *w = G.f[at] + 6;	/* from the group: MemFormat position 1 */
+
+		CHECK(w[4] == 0x00 && w[5] == 0x50 && w[6] == 0x07 && w[7] == 0x38 && w[8] == 0x04);	/* 438.075 */
+		CHECK(w[9] == 0x17);			/* DV */
+		CHECK((w[12] >> 4) == 1 && (w[12] & 0x0f) == 1);	/* DUP-, the tone mode kept */
+		CHECK(w[24] == 0x00 && w[25] == 0x60 && w[26] == 0x07);	/* 7.6 MHz */
+		CHECK(memcmp(w + 27, "CQCQCQ  PI1UTR B        ", 24) == 0);	/* UR R1 R2 */
+		CHECK(w[51] == ' ');			/* the channel's own name kept (blank) */
+	}
+}
+
+//
 // Addition 68: a memory channel written with another's bytes as read, the channel number
 // put in (IC-785x: 1A 00 cc cc ...; IC-9700: 1A 00 gg cc cc ...), read back; an empty one
 // cleared; eight writes waiting at most
@@ -3184,6 +3243,7 @@ int main(void)
 	test_dv_leaves_dr();
 	test_memory_write_raw();
 	test_memory_write_vfo();
+	test_memory_write_current();
 	test_dv_rx();
 	test_band_groups();
 	test_tx_dup_main();
