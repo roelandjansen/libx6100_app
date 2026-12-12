@@ -1073,8 +1073,13 @@ static int mem_op(struct rig *r, int channel, int op)
 		// What the rig is on, as a record (2026-12-12: in DR, MW wrote the VFO); MW when
 		// no channel is read to lay the record on, or the rig file cannot say how
 		const int rc = rig_write_memory_current(r, channel);
+		int rc2;
 
-		return rc == RIG_ERR_UNSUPPORTED ? rig_memory_action(r, channel, "Memory Write") : rc;
+		if (rc != RIG_ERR_UNSUPPORTED)
+			return rc;	/* the record write reads the channel back */
+		if ((rc2 = rig_memory_action(r, channel, "Memory Write")) != 0)
+			return rc2;
+		return rig_read_memory(r, channel);	/* MW: read back here */
 	}
 	case 3:
 		return rig_memory_action(r, channel, "Memory to VFO");
