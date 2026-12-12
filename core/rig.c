@@ -3028,6 +3028,26 @@ int rig_set_value(struct rig *r, const char *type, uint8_t receiver, int value)
 
 	if (!r->have_caps)
 		return RIG_ERR_NO_CAPS;
+
+	// Addition 72 (2026-12-12): RX-ANT (the RX ANT IN / OUT jacks) of the antenna in use,
+	// the second byte of 12 aa rr on the IC-7610, 785x and 7760: the antenna as last
+	// read goes out again with it. Only where the rig has sent that byte
+	if (strcmp(type, RIG_RX_ANT) == 0) {
+		const int ant_cmd = rig_cmd_index(r, "Antenna");
+		const int rx = rx_index(r, ant_cmd, receiver);
+		const struct radio_value *ant = rx >= 0 ? &r->st.rx[rx].antenna : &r->st.antenna;
+
+		if (ant_cmd < 0 || !r->st.antenna_rx.valid)
+			return RIG_ERR_UNSUPPORTED;
+		if (value < 0 || value > 1 || !ant->valid)
+			return RIG_ERR_RANGE;
+		r->st.antenna_rx.value = value;
+		if (rx >= 0) {
+			r->st.rx[rx].antenna_rx.valid = true;
+			r->st.rx[rx].antenna_rx.value = value;
+		}
+		return rig_set_value(r, "Antenna", receiver, ant->value);
+	}
 	if (cmd < 0)
 		return RIG_ERR_UNSUPPORTED;
 

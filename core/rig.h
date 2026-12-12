@@ -225,6 +225,12 @@ int rig_set_rx_freq(struct rig *r, uint8_t rx, uint64_t hz);	/* rx: 0 selected, 
 int rig_tune_rx(struct rig *r, uint8_t rx, int steps, uint32_t step_hz);
 int rig_set_mode(struct rig *r, uint8_t vfo, int mode_num, int data, int filter);
 int rig_set_value(struct rig *r, const char *type, uint8_t receiver, int value);
+
+// Addition 72: as a type for rig_set_value (and session_set_value), 0 / 1: RX-ANT of the
+// antenna in use (12 aa rr; IC-7610, 785x, 7760), RIG_ERR_UNSUPPORTED where the rig sends
+// no RX-ANT byte. Shown in the state as antenna_rx
+#define RIG_RX_ANT	"Antenna RX-ANT"
+
 int rig_set_span(struct rig *r, uint8_t receiver, uint32_t half_span_hz);
 
 // Addition 16: CW text (Send CW, 30 characters a frame; letters, digits and the

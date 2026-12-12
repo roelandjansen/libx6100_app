@@ -723,6 +723,7 @@ static void test_per_receiver(void)
 	static const uint8_t C_TPF_MAIN[] = { 0xfe, 0xfe, 0xe1, 0x98, 0x29, 0x00, 0x16, 0x4f, 0x01, 0xfd };
 	static const uint8_t C_SET_RIT[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x21, 0x00, 0x50, 0x12, 0x01, 0xfd };
 	static const uint8_t C_SET_ANT_SUB[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x29, 0x01, 0x12, 0x00, 0x01, 0xfd };
+	static const uint8_t C_SET_RXANT_SUB[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x29, 0x01, 0x12, 0x01, 0x00, 0xfd };
 	static const uint8_t C_SET_NOTCH_SUB[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x29, 0x01, 0x16, 0x48, 0x00, 0xfd };
 	static const uint8_t C_SET_AF_SUB[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x29, 0x01, 0x14, 0x01, 0x02, 0x00, 0xfd };
 	static const uint8_t C_GET_AF_MAIN[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x29, 0x00, 0x14, 0x01, 0xfd };
@@ -802,6 +803,19 @@ static void test_per_receiver(void)
 	CHECK(sent(C_SET_ANT_SUB, sizeof(C_SET_ANT_SUB)));
 	CHECK(sent(C_SET_NOTCH_SUB, sizeof(C_SET_NOTCH_SUB)));
 	CHECK(sent(C_SET_AF_SUB, sizeof(C_SET_AF_SUB)));
+
+	//
+	// Addition 72: RX-ANT off on SUB: its antenna as read (ANT2) with 00; MAIN has no
+	// antenna read yet
+	//
+	G.n = 0;
+	CHECK(rig_set_value(&G_RIG, RIG_RX_ANT, 1, 0) == 0);
+	CHECK(rig_set_value(&G_RIG, RIG_RX_ANT, 1, 2) == RIG_ERR_RANGE);
+	CHECK(rig_set_value(&G_RIG, RIG_RX_ANT, 0, 1) == RIG_ERR_RANGE);
+	for (ticks = 0; ticks < 100 && G.n < 1; ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_SET_RXANT_SUB, sizeof(C_SET_RXANT_SUB)));
+	CHECK(st->rx[1].antenna_rx.valid && st->rx[1].antenna_rx.value == 0);
 }
 
 //
