@@ -2617,8 +2617,18 @@ void rig_tick(struct rig *r, int64_t now_ms)
 
 	if (r->q[RIG_PRIO_IMMEDIATE].n == 0) {
 		const unsigned int c = r->counter;
+		const bool tx = r->st.transmit.valid && r->st.transmit.value != 0;
 
-		if (c % RIG_PRIO_HIGHEST == 0)
+		// Addition 73 (2026-12-12, not in wfview): of the 22 ticks a round Highest (the S
+		// meters) had every even one, Medium High, Medium and Medium Low one each. A
+		// receiver key changed on the rig (IC-785x: ANT, ATT, P.AMP, AGC, NB, NR at Medium
+		// Low, some twenty reads) showed about 11 s later. While receiving, five even
+		// ticks go to them: Medium Low and Medium three a round, Medium High two; the S
+		// meters keep six (each of two read about every 180 ms). While transmitting the
+		// TX meters keep all of Highest's
+		if (!tx && (c == 4 || c == 8 || c == 12 || c == 16 || c == 20))
+			prio = c == 4 ? RIG_PRIO_MEDIUM_HIGH : (c == 8 || c == 16) ? RIG_PRIO_MEDIUM_LOW : RIG_PRIO_MEDIUM;
+		else if (c % RIG_PRIO_HIGHEST == 0)
 			prio = RIG_PRIO_HIGHEST;
 		else if (c % RIG_PRIO_HIGH == 0)
 			prio = RIG_PRIO_HIGH;
