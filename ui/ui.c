@@ -155,6 +155,7 @@ static struct {
 	uint32_t row_seq;
 	bool have_row;
 	uint8_t volume;
+	unsigned int rx_gain;	/* %, 100-1600: the Volume popup's RX gain (2026-12-12) */
 	bool muted;		/* the VOL tap: RX silent, silence in place of the mic */
 	bool vfo_b[2];		/* VFO B selected, per receiver (main, sub: the IC-9700 has A / B on each); from the app, the rig gives no read-back */
 	lv_obj_t *l_utc;	/* UTC date and time in the status bar */
@@ -1888,10 +1889,42 @@ static void on_vol(lv_event_t *e)
 	set_mute(!G.muted);
 }
 
+// RX gain under the volume (2026-12-12): in dB, 0 to +24 (100-1600 %), live; the app keeps
+// it in the connection
+static unsigned int rx_gain_pct(int db)
+{
+	return (unsigned int)lrint(100.0 * pow(10.0, db / 20.0));
+}
+
+static int rx_gain_db(unsigned int pct)
+{
+	return (int)lrint(20.0 * log10((pct < 100u ? 100u : pct) / 100.0));
+}
+
+static void rx_gain_text(int db, char *out, size_t size)
+{
+	snprintf(out, size, "+%d dB", db);
+}
+
+static void on_rx_gain_changed(int db, void *ud)
+{
+	(void)ud;
+	G.rx_gain = rx_gain_pct(db);
+	if (G.ops.set_rx_gain != NULL)
+		G.ops.set_rx_gain(G.ops.ctx, G.rx_gain);
+}
+
+void ui_volume_open(void)
+{
+	ui_slider_open("Volume", 0, 255, G.volume, on_vol_changed, NULL);
+	if (G.ops.set_rx_gain != NULL)
+		ui_slider_add("RX gain", 0, 24, rx_gain_db(G.rx_gain), on_rx_gain_changed, NULL, rx_gain_text);
+}
+
 static void on_vol_long(lv_event_t *e)
 {
 	(void)e;
-	ui_slider_open("Volume", 0, 255, G.volume, on_vol_changed, NULL);
+	ui_volume_open();
 }
 
 static void on_lock(lv_event_t *e)
@@ -2000,6 +2033,11 @@ void ui_set_volume(uint8_t volume)
 {
 	G.volume = volume;
 	G.ops.set_volume(G.ops.ctx, volume);
+}
+
+void ui_set_rx_gain(unsigned int pct)
+{
+	G.rx_gain = pct < 100u ? 100u : pct > 1600u ? 1600u : pct;
 }
 
 //

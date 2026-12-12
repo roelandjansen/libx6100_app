@@ -96,6 +96,38 @@ public class RadioActivity extends NativeActivity {
 
 	private static native void nativeSetInsets(int top, int bottom);
 
+	private static native int nativeGetRxGain();
+
+	//
+	// RX gain moved in the Volume popup (2026-12-12): into the values in use and the saved
+	// connection with the same name, so the next connect starts with it
+	//
+	private void keepRxGain() {
+		SharedPreferences p = getSharedPreferences("profile", MODE_PRIVATE);
+		SharedPreferences store = getSharedPreferences("connections", MODE_PRIVATE);
+		int gain = nativeGetRxGain();
+
+		if (gain < 100 || gain > 1600 || gain == p.getInt("rx_gain", 100))
+			return;
+		p.edit().putInt("rx_gain", gain).apply();
+
+		String label = p.getString("label", "");
+		int n = store.getInt("count", 0);
+		SharedPreferences.Editor ed = store.edit();
+
+		for (int i = 0; i < n; i++) {
+			if (store.getString("label_" + i, "").equals(label))
+				ed.putInt("rx_gain_" + i, gain);
+		}
+		ed.apply();
+	}
+
+	@Override
+	protected void onPause() {
+		keepRxGain();
+		super.onPause();
+	}
+
 	//
 	// assets/rigs -> files/rigs, every start (small, keeps them in step with the APK)
 	//

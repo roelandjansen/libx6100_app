@@ -153,6 +153,11 @@ static bool op_get_lock(void *ctx)
 	return session_get_freq_lock(ctx);
 }
 
+static void op_set_rx_gain(void *ctx, unsigned int pct)
+{
+	session_set_rx_gain(ctx, pct);
+}
+
 static void op_set_volume(void *ctx, uint8_t volume)
 {
 	session_set_volume(ctx, volume);
@@ -271,6 +276,7 @@ void ui_ops_from_session(struct ui_ops *ops, struct session *s)
 	ops->set_lock = op_set_lock;
 	ops->get_lock = op_get_lock;
 	ops->set_volume = op_set_volume;
+	ops->set_rx_gain = op_set_rx_gain;
 	ops->ptt = op_ptt;
 	ops->ptt_heartbeat = op_ptt_heartbeat;
 	ops->atu_tune = op_atu_tune;

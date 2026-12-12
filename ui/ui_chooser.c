@@ -11,6 +11,7 @@
 #include <string.h>
 
 #define C_KEYPAD_MAX	12
+#define C_MORE_MAX	3	/* further sliders in one slider popup */
 
 static struct {
 	const lv_font_t *f_item;
@@ -23,6 +24,14 @@ static struct {
 	ui_value_cb value_cb;
 	void *ud;
 	char entry[C_KEYPAD_MAX + 1];
+	lv_obj_t *slider_panel;	/* the open slider popup, for ui_slider_add */
+	struct {
+		ui_value_cb cb;
+		void *ud;
+		ui_text_cb fmt;
+		lv_obj_t *val;
+	} more[C_MORE_MAX];
+	size_t more_n;
 } G;
 
 static int32_t U(float v)
@@ -44,6 +53,8 @@ void ui_popup_close(void)
 		lv_obj_delete_async(G.bg);
 	G.bg = NULL;
 	G.ta = NULL;
+	G.slider_panel = NULL;
+	G.more_n = 0;
 }
 
 static void on_bg(lv_event_t *e)
@@ -269,4 +280,74 @@ void ui_slider_open(const char *title, int min, int max, int value, ui_value_cb 
 	lv_slider_set_range(s, min, max);
 	lv_slider_set_value(s, value, LV_ANIM_OFF);
 	lv_obj_add_event_cb(s, on_slider, LV_EVENT_VALUE_CHANGED, NULL);
+	G.slider_panel = p;
+	G.more_n = 0;
+}
+
+//
+// A further slider in the open slider popup (2026-12-12: RX gain under Volume): its
+// label on the left, its value on the right (fmt), its own callback
+//
+
+static void on_slider_more(lv_event_t *e)
+{
+	const size_t i = (size_t)(uintptr_t)lv_event_get_user_data(e);
+	const int v = (int)lv_slider_get_value(lv_event_get_target(e));
+
+	if (i >= G.more_n)
+		return;
+	if (G.more[i].fmt != NULL && G.more[i].val != NULL) {
+		char t[32];
+
+		G.more[i].fmt(v, t, sizeof(t));
+		lv_label_set_text(G.more[i].val, t);
+	}
+	if (G.more[i].cb != NULL)
+		G.more[i].cb(v, G.more[i].ud);
+}
+
+void ui_slider_add(const char *label, int min, int max, int value, ui_value_cb cb, void *ud, ui_text_cb fmt)
+{
+	lv_obj_t *row;
+	lv_obj_t *l;
+	lv_obj_t *s;
+	size_t i;
+
+	if (G.slider_panel == NULL || G.more_n >= C_MORE_MAX)
+		return;
+	i = G.more_n++;
+	G.more[i].cb = cb;
+	G.more[i].ud = ud;
+	G.more[i].fmt = fmt;
+
+	row = lv_obj_create(G.slider_panel);
+	lv_obj_remove_style_all(row);
+	lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	l = lv_label_create(row);
+	lv_obj_set_style_text_font(l, G.f_title, 0);
+	lv_obj_set_style_text_color(l, lv_color_hex(0x4fc3f7), 0);
+	lv_label_set_text(l, label);
+	G.more[i].val = lv_label_create(row);
+	lv_obj_set_style_text_font(G.more[i].val, G.f_title, 0);
+	lv_obj_set_style_text_color(G.more[i].val, lv_color_hex(0xffffff), 0);
+	lv_obj_set_style_text_align(G.more[i].val, LV_TEXT_ALIGN_RIGHT, 0);
+	lv_label_set_text(G.more[i].val, "");
+	if (fmt != NULL) {
+		char t[32];
+
+		fmt(value, t, sizeof(t));
+		lv_label_set_text(G.more[i].val, t);
+	}
+
+	s = lv_slider_create(G.slider_panel);
+	lv_obj_set_width(s, LV_PCT(92));
+	lv_obj_set_height(s, U(14));
+	lv_obj_set_style_margin_top(s, U(18), 0);
+	lv_obj_set_style_margin_bottom(s, U(18), 0);
+	lv_obj_set_style_margin_left(s, U(10), 0);
+	lv_slider_set_range(s, min, max);
+	lv_slider_set_value(s, value, LV_ANIM_OFF);
+	lv_obj_add_event_cb(s, on_slider_more, LV_EVENT_VALUE_CHANGED, (void *)(uintptr_t)i);
 }

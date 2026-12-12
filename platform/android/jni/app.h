@@ -24,6 +24,7 @@ void app_set_profile(const struct profile *p, bool mic_allowed, bool bt_mic);
 void app_set_insets(int32_t top, int32_t bottom);
 void app_set_data_dir(const char *dir);	/* the UI keeps its steps there */
 void app_set_activity(ANativeActivity *a);	/* finished after the rig is powered off (2026-12-12) */
+unsigned int app_get_rx_gain(void);	/* %, as moved in the Volume popup; Java saves it on pause (2026-12-12) */
 
 //
 // Lifecycle (main thread). app_set_window / app_set_input return once the

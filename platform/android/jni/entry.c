@@ -75,6 +75,18 @@ JNIEXPORT void JNICALL Java_nl_pa3met_libx6100app_RadioActivity_nativeSetProfile
 }
 
 //
+// RadioActivity.nativeGetRxGain(): the RX gain in use, %, as moved in the Volume popup
+// (2026-12-12); RadioActivity keeps it in the connection when it pauses
+//
+
+JNIEXPORT jint JNICALL Java_nl_pa3met_libx6100app_RadioActivity_nativeGetRxGain(JNIEnv *env, jclass cls)
+{
+	(void)env;
+	(void)cls;
+	return (jint)app_get_rx_gain();
+}
+
+//
 // RadioActivity.nativeSetInsets(): system bar heights in pixels
 //
 

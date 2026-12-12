@@ -3,7 +3,7 @@
 // Host preview of the operating screen: renders the UI with made-up radio
 // data into memory and writes it as a binary PPM.
 //
-//	ui-preview <font.ttf> <out.ppm> [width] [height] [mode|keypad|tx|refuse1|refuse2|dv|dvrx]
+//	ui-preview <font.ttf> <out.ppm> [width] [height] [mode|keypad|vol|tx|refuse1|refuse2|dv|dvrx]
 //	(UI_PREVIEW_MONO=<mono.ttf>: the monospace font the app uses on Android)
 //
 
@@ -201,6 +201,12 @@ static void op_set_volume(void *ctx, uint8_t v)
 	(void)v;
 }
 
+static void op_set_rx_gain(void *ctx, unsigned int pct)
+{
+	(void)ctx;
+	(void)pct;
+}
+
 static int op_set_dv_tx(void *ctx, const char *ur, const char *r1, const char *r2)
 {
 	(void)ctx;
@@ -336,7 +342,7 @@ int main(int argc, char **argv)
 	int i;
 
 	if (argc < 3) {
-		fprintf(stderr, "usage: %s <font.ttf> <out.ppm> [width] [height] [mode|keypad|tx|refuse1|refuse2|dv|dvrx]\n", argv[0]);
+		fprintf(stderr, "usage: %s <font.ttf> <out.ppm> [width] [height] [mode|keypad|vol|tx|refuse1|refuse2|dv|dvrx]\n", argv[0]);
 		return EXIT_FAILURE;
 	}
 	G.w = argc > 3 ? (int32_t)strtol(argv[3], NULL, 10) : 480;
@@ -385,6 +391,7 @@ int main(int argc, char **argv)
 	ops.set_lock = op_set_lock;
 	ops.get_lock = op_get_lock;
 	ops.set_volume = op_set_volume;
+	ops.set_rx_gain = op_set_rx_gain;
 	ops.ptt = op_ptt;
 	ops.set_dv_tx = op_set_dv_tx;
 	ops.ptt_heartbeat = op_i;
@@ -409,6 +416,9 @@ int main(int argc, char **argv)
 		ui_chooser_open("Mode", names, k, 1, NULL, NULL);
 	} else if (G.dv && strcmp(what, "dv") == 0) {
 		ui_dv_routes_open();
+	} else if (strcmp(what, "vol") == 0) {
+		ui_set_rx_gain(800);
+		ui_volume_open();
 	} else if (strcmp(what, "keypad") == 0) {
 		ui_keypad_open("F-INP (MHz)", NULL, NULL);
 	}

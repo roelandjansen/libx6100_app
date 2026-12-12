@@ -55,6 +55,7 @@ struct ui_ops {
 	void (*set_lock)(void *ctx, bool locked);
 	bool (*get_lock)(void *ctx);
 	void (*set_volume)(void *ctx, uint8_t volume);
+	void (*set_rx_gain)(void *ctx, unsigned int pct);	/* RX audio after the volume, 100-1600 %; NULL: none (2026-12-12) */
 
 	//
 	// TX
@@ -140,6 +141,8 @@ void ui_dv_routes_open(void);
 //
 
 void ui_set_volume(uint8_t volume);
+void ui_set_rx_gain(unsigned int pct);	/* the RX gain in use, as the Volume popup shows it (2026-12-12) */
+void ui_volume_open(void);	/* the VOL long press: Volume, and RX gain where the ops have it */
 void ui_release_ptt(void);
 void ui_ops_from_session(struct ui_ops *ops, struct session *s);
 void ui_set_ctx(void *ctx);	/* a new session for the same screen (reconnect) */

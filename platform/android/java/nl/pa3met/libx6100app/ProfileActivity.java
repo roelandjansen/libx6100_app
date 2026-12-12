@@ -575,4 +575,20 @@ public class ProfileActivity extends Activity {
 	private void launch() {
 		startActivity(new Intent(this, RadioActivity.class));
 	}
+
+	//
+	// Back from the radio screen (2026-12-12): RX gain may have been moved there and saved
+	// (RadioActivity.keepRxGain); the list and the form take it, so a later Save or
+	// Connect does not write the old value back
+	//
+	@Override
+	protected void onResume() {
+		super.onResume();
+		if (rxGain == null)
+			return;
+		for (int i = 0; i < conns.size(); i++)
+			conns.get(i).rxGain = store.getInt("rx_gain_" + i, conns.get(i).rxGain);
+		if (label.getText().toString().trim().equals(prefs.getString("label", "")))
+			rxGain.setText(Integer.toString(prefs.getInt("rx_gain", 100)));
+	}
 }

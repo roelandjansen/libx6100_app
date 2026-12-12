@@ -82,6 +82,7 @@ static struct {
 	// (disconnect, back to the profiles) once the standby command has gone out
 	ANativeActivity *activity;
 	uint32_t finish_at;	/* tick_ms() to finish, 0 none */
+	atomic_uint rx_gain;	/* the RX gain in use, %: moved live in the Volume popup, read by Java on pause (2026-12-12) */
 
 	pthread_t thread;
 	bool running;
@@ -142,11 +143,26 @@ static int app_power(void *ctx, int on)
 	return rc;
 }
 
+// RX gain moved live (2026-12-12): kept in the profile, so a reconnect keeps it, and for
+// Java, which saves it into the connection when the activity pauses
+static void app_set_rx_gain(void *ctx, unsigned int pct)
+{
+	session_set_rx_gain(ctx, pct);
+	G.prof.rx_gain = pct;
+	atomic_store(&G.rx_gain, pct);
+}
+
+unsigned int app_get_rx_gain(void)
+{
+	return atomic_load(&G.rx_gain);
+}
+
 // The UI's ops for the session, power off leaving as above
 static void ops_for(struct session *s)
 {
 	ui_ops_from_session(&G.ops, s);
 	G.ops.power = app_power;
+	G.ops.set_rx_gain = app_set_rx_gain;
 }
 
 static void wake(void)
@@ -161,6 +177,7 @@ static void wake(void)
 void app_set_profile(const struct profile *p, bool mic_allowed, bool bt_mic)
 {
 	G.prof = *p;
+	atomic_store(&G.rx_gain, p->rx_gain);
 	G.mic_allowed = mic_allowed;
 	audio_aa_set_voice(bt_mic);
 }
@@ -307,10 +324,12 @@ static void ui_up(int32_t top, int32_t bottom)
 	lv_indev_set_read_cb(G.indev, touch_cb);
 	lv_indev_set_display(G.indev, G.disp);
 
-	if (ui_create(G.disp, &G.ops, &G.font, top, bottom) == 0)
+	if (ui_create(G.disp, &G.ops, &G.font, top, bottom) == 0) {
+		ui_set_rx_gain(G.prof.rx_gain);
 		G.ui_up = true;
-	else
+	} else {
 		__android_log_print(ANDROID_LOG_ERROR, C_TAG, "ui_create failed");
+	}
 }
 
 //

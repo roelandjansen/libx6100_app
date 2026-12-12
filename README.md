@@ -31,7 +31,7 @@ Status: working on Android and the Linux desktop against an X6100 (wfserver) and
 - WFM: a 200 kHz passband centered on the scope, the filter shown as WIDE, the filter key does nothing there (the rig has one fixed filter in WFM). `ATT N/A` where the rig has no attenuator (the IC-705 above 4 m: the rig file's `AttenuatorMaxHz`).
 - A rig refusing commands it always answers (an IC-9700 in a DV gateway mode, core addition 59): in terminal mode the rig name at the top turns amber, `IC-9700 refuses` (no scope, RF power, NB, ...; audio and tuning still work); in access point mode (every command refused, the ID query too) the overlay says `refuses all commands (DV gateway access point mode?)`, without Power on.
 - D-STAR (IC-9700, IC-705, IC-905; core additions 63-65): a long press on the mode in DV lists the routes from the local repeater the rig has in R1: Local CQ, Gateway CQ, Echo, Info, Unlink, then the reflectors (`Link REF030 C`), repeaters (`Rpt PI1ALK B`) and calls used before; the route in use is marked, a tap sets UR / R1 / R2. What the rig transmits with, from its own DR mode too, is learned into the state file (`dv_rpt`, `dv_ref`, `dv_call`, 12 each). `ui-preview ... dv` shows the list.
-- RX gain (2026-12-12): per connection, 100-1600 % (0 to +24 dB) after the volume, with a soft limiter over 0.7 of full scale (core session_set_rx_gain / profile.rx_gain). The rigs send their LAN audio at their AF output level, 50 % by default on most, so the received audio is often 20-30 dB under full scale; the app's connect page and wfba2's Connect Set have the field. 100 % leaves it as received.
+- RX gain (2026-12-12): per connection, 100-1600 % (0 to +24 dB) after the volume, with a soft limiter over 0.7 of full scale (core session_set_rx_gain / profile.rx_gain). The rigs send their LAN audio at their AF output level, 50 % by default on most, so the received audio is often 20-30 dB under full scale; the app's connect page and wfba2's Connect Set have the field. 100 % leaves it as received. Live: the app's VOL long press shows RX gain in dB under the volume (saved into the connection in use, and its saved entry, when the radio screen pauses); wfba2 has RX GAIN on its main window.
 - TX audio: Opus, PCM16, PCM8, µ-law and ADPCM (mono), from the phone or desktop microphone. Android: per connection the microphone (Phone, or Bluetooth headset: the session then runs in call mode with the headset as the call device, RX over the call link too) and a mic gain of 100-400 %; while keyed the PTT button shows the mic peak (TX -9 dB, TX CLIP). The rig's DATA OFF MOD is set to its LAN input while connected and put back at the disconnect (per connection, on by default; from the rig file's Data Off Mod Input).
 - Spectrum and waterfall from the radio's scope data:
   - tap to tune to a point, drag sideways to tune by steps
@@ -87,7 +87,7 @@ Toolchain paths come from the environment or a local `config.mk` (copy `config.m
 `make TARGET=native preview` builds `ui-preview`, which renders the operating screen with made-up data to a PPM file:
 
 ```
-./build/native/ui-preview /usr/share/fonts/truetype/DejaVuSans.ttf out.ppm 1080 2400 [mode|keypad|tx|refuse1|refuse2|dv]
+./build/native/ui-preview /usr/share/fonts/truetype/DejaVuSans.ttf out.ppm 1080 2400 [mode|keypad|vol|tx|refuse1|refuse2|dv]
 ```
 
 `dvrx` an IC-9700 in DV with a station heard; `refuse1` / `refuse2` show an IC-9700 refusing commands (DV gateway terminal / access point mode). `UI_PREVIEW_MONO=<font.ttf>` renders with a monospace font as the app on Android does.
