@@ -3127,6 +3127,29 @@ static void test_memory_write_current(void)
 		CHECK(memcmp(w + 27, "CQCQCQ  PI1UTR B        ", 24) == 0);	/* UR R1 R2 */
 		CHECK(w[51] == ' ');			/* the channel's own name kept (blank) */
 	}
+
+	// The channel's call signs decoded from its record (UR CQCQCQ, R1 / R2 blank here)
+	CHECK(strcmp(G_RIG.mem[47 - G_RIG.def.mem_start].ur, "CQCQCQ  ") == 0);
+
+	// The echo route set (UR "       E"): the channel gets CQCQCQ, R1 / R2 as they are
+	// (trace 2026-12-12: channel 48 got the echo command)
+	{
+		static const uint8_t C_ECHO[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x1f, 0x01,
+			' ', ' ', ' ', ' ', ' ', ' ', ' ', 'E', 'P', 'I', '1', 'U', 'T', 'R', ' ', 'B',
+			'P', 'I', '1', 'U', 'T', 'R', ' ', 'G', 0xfd };
+
+		feed(C_ECHO, sizeof(C_ECHO));
+		G.n = 0;
+		at = -1;
+		CHECK(rig_write_memory_current(&G_RIG, 47) == 0);
+		tick_n(100, &t);
+		for (size_t i = 0; i < G.n && i < C_MAX_OUT && at < 0; i++)
+			if (G.len[i] > 40 && G.f[i][4] == 0x1a && G.f[i][5] == 0x00 && G.f[i][6] == 0x02 && G.f[i][8] == 0x47)
+				at = (int)i;
+		CHECK(at >= 0);
+		if (at >= 0)
+			CHECK(memcmp(G.f[at] + 6 + 27, "CQCQCQ  PI1UTR BPI1UTR G", 24) == 0);
+	}
 }
 
 //

@@ -14,6 +14,7 @@
 
 #include <android/log.h>
 #include <android/looper.h>
+#include <android/native_activity.h>
 
 #include "lvgl.h"
 
@@ -77,6 +78,11 @@ static struct {
 	bool quit;
 	bool exited;
 
+	// Power off (2026-12-12): the LAN connection is left as well, the activity finished
+	// (disconnect, back to the profiles) once the standby command has gone out
+	ANativeActivity *activity;
+	uint32_t finish_at;	/* tick_ms() to finish, 0 none */
+
 	pthread_t thread;
 	bool running;
 	_Atomic(ALooper *) looper;
@@ -112,6 +118,35 @@ static uint32_t tick_ms(void)
 
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
+
+//
+// Power off (2026-12-12): after the rig is sent to standby the LAN connection goes too, as
+// when leaving: the activity is finished 1.5 s later (the 18 00 out and answered), which
+// disconnects and goes back to the profiles. Power on as before
+//
+
+#define C_POWER_OFF_LEAVE_MS	1500u
+
+void app_set_activity(ANativeActivity *a)
+{
+	G.activity = a;
+}
+
+static int app_power(void *ctx, int on)
+{
+	const int rc = session_power(ctx, on);
+
+	if (rc == 0 && on == 0)
+		G.finish_at = tick_ms() + C_POWER_OFF_LEAVE_MS;
+	return rc;
+}
+
+// The UI's ops for the session, power off leaving as above
+static void ops_for(struct session *s)
+{
+	ui_ops_from_session(&G.ops, s);
+	G.ops.power = app_power;
 }
 
 static void wake(void)
@@ -412,7 +447,7 @@ static void start_session(void)
 		return;
 	}
 	audio_aa_attach(G.s);
-	ui_ops_from_session(&G.ops, G.s);
+	ops_for(G.s);
 }
 
 //
@@ -440,7 +475,7 @@ static void reconnect_session(void)
 		session_disconnect(G.s);
 	G.s = ns;
 	audio_aa_attach(G.s);
-	ui_ops_from_session(&G.ops, G.s);
+	ops_for(G.s);
 	if (G.ui_up)
 		ui_set_ctx(G.s);
 }
@@ -550,6 +585,11 @@ static void *render_thread(void *arg)
 
 		audio_aa_service();
 		watch_link();
+		if (G.finish_at != 0 && (int32_t)(tick_ms() - G.finish_at) >= 0) {
+			G.finish_at = 0;	/* powered off: leave, as back (2026-12-12) */
+			if (G.activity != NULL)
+				ANativeActivity_finish(G.activity);
+		}
 		if (G.s != NULL && !audio_aa_capture_ok())
 			tx_capture_lost(G.s);
 

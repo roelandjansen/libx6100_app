@@ -138,6 +138,7 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *a, void *saved, size_t 
 	a->callbacks->onDestroy = on_destroy;
 
 	app_set_data_dir(a->internalDataPath);	/* before the UI is made: the steps kept */
+	app_set_activity(a);	/* finished after a power off (2026-12-12) */
 	if (app_start() != 0)
 		__android_log_print(ANDROID_LOG_ERROR, C_TAG, "render thread did not start");
 }

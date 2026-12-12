@@ -551,6 +551,7 @@ static void read_dup_offset(struct rig *r)
 }
 
 static bool sub_is_selected(const struct rig *r);	/* addition 27, below */
+static void dv_text(char *out, size_t size, const uint8_t *d, size_t n);	/* addition 63, below */
 
 // Addition 46: the TX band's duplex and offset follow the selected band's while MAIN is
 // selected (the IC-9700 transmits on MAIN with MAIN's duplex; with SUB selected 0F / 0C
@@ -1188,6 +1189,12 @@ static bool parse_memory(struct rig *r, const uint8_t *d, size_t dl)
 			break;
 		case 'k':
 			m.data = (d[i] >> 4) & 0x0f;
+			break;
+		case 't':
+		case 'u':
+		case 'v':	/* 2026-12-12: UR, R1, R2, 8 characters */
+			if (len == 8)
+				dv_text(mf->spec == 't' ? m.ur : mf->spec == 'u' ? m.r1 : m.r2, sizeof(m.ur), d + i, 8);
 			break;
 		case 'z': {
 			size_t n = len < RADIO_MEM_NAME_LEN - 1 ? len : RADIO_MEM_NAME_LEN - 1;
@@ -3989,7 +3996,17 @@ int rig_write_memory_current(struct rig *r, int channel)
 		case 'v':	/* UR, R1, R2 as the rig transmits with them */
 			if (n == 8 && r->st.dv.tx_valid) {
 				const char *s = mf->spec == 't' ? r->st.dv.ur : mf->spec == 'u' ? r->st.dv.r1 : r->st.dv.r2;
+				char target[DV_FIELD + 1];
 				size_t k;
+
+				// UR a repeater command (unlink, info, echo, a reflector link): CQCQCQ, so
+				// the channel calls CQ, not the command each time it is used (2026-12-12)
+				if (mf->spec == 't') {
+					const enum dv_route kind = dv_route_of(r->st.dv.ur, r->st.dv.r2, target);
+
+					if (kind == DV_UNLINK || kind == DV_INFO || kind == DV_ECHO || kind == DV_LINK)
+						s = "CQCQCQ  ";
+				}
 
 				for (k = 0; k < 8; k++)
 					d[i + k] = s[k] != '\0' ? (uint8_t)s[k] : ' ';

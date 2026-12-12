@@ -171,6 +171,9 @@ struct radio_memory {
 	int filter;
 	int data;
 	char name[RADIO_MEM_NAME_LEN];
+	char ur[9];		/* 2026-12-12: the D-STAR call signs held (MemFormat t u v; IC-9700 / 705 / 905) */
+	char r1[9];
+	char r2[9];
 	uint8_t raw[RADIO_MEM_RAW];	/* addition 68: the answer after 1A 00, group and channel first */
 	uint8_t raw_len;
 };
