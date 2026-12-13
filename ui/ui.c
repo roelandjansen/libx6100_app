@@ -201,6 +201,7 @@ static struct {
 	lv_obj_t *l_band;	/* the band button in the mode row */
 	lv_obj_t *l_sql;	/* SQL in the AGC row */
 	lv_obj_t *l_pwr;	/* PWR n % beside the meter: a tap, the RF power slider (2026-11-20) */
+	lv_obj_t *l_supply;	/* Vd / Id at the meter's top left, as PWR at its right (2026-12-13) */
 	bool ptt_held;
 
 	// The tuner asked often for a while after a press (ATU in / out, tune): atu_*
@@ -2188,6 +2189,9 @@ static void build_meter(lv_obj_t *scr)
 	lv_obj_set_style_text_align(G.l_pwr, LV_TEXT_ALIGN_RIGHT, 0);	/* the watts under the % (2026-11-27) */
 	lv_obj_align(G.l_pwr, LV_ALIGN_TOP_RIGHT, -U(8), U(6));
 	lv_obj_add_flag(G.l_pwr, LV_OBJ_FLAG_HIDDEN);
+	G.l_supply = label(p, G.f_med, C_DIM, "");
+	lv_obj_align(G.l_supply, LV_ALIGN_TOP_LEFT, U(8), U(6));
+	lv_obj_add_flag(G.l_supply, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void build_freq(lv_obj_t *scr)
@@ -2886,6 +2890,25 @@ static void update_lines(void)
 		lv_obj_remove_flag(G.l_pwr, LV_OBJ_FLAG_HIDDEN);
 	} else {
 		lv_obj_add_flag(G.l_pwr, LV_OBJ_FLAG_HIDDEN);
+	}
+
+	// Supply (addition 74, 2026-12-13): the rig's Vd, and Id where it has one (the
+	// X6100 has none), as its own meter reads them: an IC-705 on a battery almost empty
+	// dropped its WLAN
+	{
+		const struct radio_meter_value *vd = &G.st.meter[RADIO_METER_VD];
+		const struct radio_meter_value *id = &G.st.meter[RADIO_METER_ID];
+
+		if (vd->valid) {
+			if (id->valid)
+				snprintf(buf, sizeof(buf), "%.1f V\n%.1f A", vd->cal, id->cal);
+			else
+				snprintf(buf, sizeof(buf), "%.1f V", vd->cal);
+			set_text_if(G.l_supply, buf);
+			lv_obj_remove_flag(G.l_supply, LV_OBJ_FLAG_HIDDEN);
+		} else {
+			lv_obj_add_flag(G.l_supply, LV_OBJ_FLAG_HIDDEN);
+		}
 	}
 
 	// Dual watch: DW dim while off, amber while on; only for a rig with two receivers

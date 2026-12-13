@@ -908,6 +908,20 @@ static void have_rig_id(struct rig *r, int model)
 		}
 	}
 
+	// Addition 74 (2026-12-13): the supply voltage (Vd Meter) polled at Low, one tick in
+	// 22 (about every 0.6 s on LAN), shown by the clients: a portable on an almost empty
+	// battery (an IC-705 that no longer kept its WLAN up). It was read once in a while
+	// (addition 30: the 5 W scale on the battery). Id Meter at Low as well (the drain on
+	// receive), at Highest with the TX meters while transmitting
+	{
+		const int vd = rig_cmd_index(r, "Vd Meter");
+
+		if (vd >= 0 && r->def.cmds[vd].get && recurring_prio(r, vd, 0) == RIG_PRIO_NONE)
+			add_named(r, RIG_PRIO_LOW, "Vd Meter", true, 0, false, 0);
+		if (rig_cmd_index(r, "Id Meter") >= 0)
+			add_named(r, RIG_PRIO_LOW, "Id Meter", true, 0, false, 0);	/* the drain on RX too */
+	}
+
 	// Addition 12: the scope switched on and its data output asked for at Immediate,
 	// ahead of the start-up reads (wfview: High, the rows came some four seconds
 	// in); the recurring Scope On/Off stays until the first row, as wfview
@@ -1716,7 +1730,8 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 		// taken off at RX. The rig files poll none of them: the app showed 0 W in TX
 		if (ke->field == offsetof(struct radio_state, transmit) &&
 				(!r->st.transmit.valid || (r->st.transmit.value != 0) != (d[0] != 0))) {
-			static const char *const C_TX_METERS[] = { "Power Meter", "SWR Meter", "ALC Meter", "Comp Meter" };
+			static const char *const C_TX_METERS[] = { "Power Meter", "SWR Meter", "ALC Meter", "Comp Meter",
+				"Id Meter" };	/* addition 74: the PA current */
 			size_t m;
 
 			for (m = 0; m < sizeof(C_TX_METERS) / sizeof(C_TX_METERS[0]); m++) {
@@ -1724,6 +1739,8 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 					add_named(r, RIG_PRIO_HIGHEST, C_TX_METERS[m], true, 0, false, 0);
 				else
 					queue_del(r, rig_cmd_index(r, C_TX_METERS[m]), 0);
+				if (d[0] == 0 && strcmp(C_TX_METERS[m], "Id Meter") == 0)
+					add_named(r, RIG_PRIO_LOW, "Id Meter", true, 0, false, 0);	/* back at Low (addition 74) */
 			}
 
 			// Addition 44: TX on with duplex: the offset read again (the TX frequency

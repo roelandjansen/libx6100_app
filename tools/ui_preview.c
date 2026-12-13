@@ -278,6 +278,8 @@ static void fake_state(void)
 	rx->scope.span_hz.value = 12000;
 	G.st.meter[RADIO_METER_S].valid = true;
 	G.st.meter[RADIO_METER_S].cal = 10.0;
+	G.st.meter[RADIO_METER_VD] = (struct radio_meter_value){ true, 92, 6.8, false };	/* a low 705 battery */
+	G.st.meter[RADIO_METER_ID] = (struct radio_meter_value){ true, 40, 0.4, false };
 	G.st.agc = (struct radio_value){ true, 2 };
 	G.st.preamp = (struct radio_value){ true, 1 };
 	G.st.attenuator = (struct radio_value){ true, 0 };

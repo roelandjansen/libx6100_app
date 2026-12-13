@@ -3253,9 +3253,66 @@ static void test_memory_write_raw(void)
 	}
 }
 
+
+//
+// Addition 74: the supply voltage and the PA current polled all along (IC-9700: Vd and Id
+// Meter at Low), the current with the TX meters as well while transmitting
+//
+
+static void test_vd_id_poll(void)
+{
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_READ_VD[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x15, 0x15, 0xfd };
+	static const uint8_t C_READ_ID[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x15, 0x16, 0xfd };
+	static const uint8_t C_TX_ON[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x1c, 0x00, 0x01, 0xfd };
+	static const uint8_t C_VD_138[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x15, 0x15, 0x01, 0x85, 0xfd };
+	int64_t t = 0;
+	int rounds = 0;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_9700, sizeof(C_ID_9700));
+	CHECK(G_RIG.have_caps);
+	tick_n(600, &t);	/* the start-up reads */
+
+	// Read again and again, not once: a round of 50 ticks has one at least
+	for (int i = 0; i < 6; i++) {
+		G.n = 0;
+		tick_n(50, &t);
+		if (frame_at(C_READ_VD, sizeof(C_READ_VD)) >= 0)
+			rounds++;
+	}
+	CHECK(rounds == 6);
+	CHECK(frame_at(C_READ_ID, sizeof(C_READ_ID)) >= 0);	/* the drain on receive too */
+
+	// 13.8 V as the rig file's table has it (185)
+	feed(C_VD_138, sizeof(C_VD_138));
+	CHECK(G_RIG.st.meter[RADIO_METER_VD].valid && G_RIG.st.meter[RADIO_METER_VD].cal > 13.7 &&
+		G_RIG.st.meter[RADIO_METER_VD].cal < 13.9);
+
+	// Transmitting: Id with the TX meters
+	feed(C_TX_ON, sizeof(C_TX_ON));
+	G.n = 0;
+	tick_n(50, &t);
+	CHECK(frame_at(C_READ_ID, sizeof(C_READ_ID)) >= 0);
+
+	// Back on receive: still read, at Low again
+	{
+		static const uint8_t C_TX_OFF[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x1c, 0x00, 0x00, 0xfd };
+
+		feed(C_TX_OFF, sizeof(C_TX_OFF));
+		tick_n(50, &t);
+		G.n = 0;
+		tick_n(100, &t);
+		CHECK(frame_at(C_READ_ID, sizeof(C_READ_ID)) >= 0);
+	}
+}
+
 int main(void)
 {
 	test_rigfile();
+	test_vd_id_poll();
 	test_detect_and_poll();
 	test_decode();
 	test_meter_cal();
