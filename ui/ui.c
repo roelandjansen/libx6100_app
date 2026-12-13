@@ -689,7 +689,9 @@ static void update_dvrx(void)
 	const bool busy = G.st.dv.rx_status.valid &&
 		(G.st.dv.rx_status.value & (RADIO_DV_RX_VOICE | RADIO_DV_RX_SIGNAL)) != 0;
 
-	if (!m->valid || strcmp(m->name, "DV") != 0 || !G.st.dv.rx_valid || G.st.dv.rx_seq == 0) {
+	// A caller heard only before the connect is not shown (2026-12-13): the rig keeps its
+	// last caller, from when is not known
+	if (!m->valid || strcmp(m->name, "DV") != 0 || !G.st.dv.rx_valid || G.st.dv.rx_seq == 0 || !G.st.dv.rx_seen) {
 		lv_obj_add_flag(G.l_dvrx, LV_OBJ_FLAG_HIDDEN);
 		return;
 	}
@@ -718,10 +720,6 @@ static void update_dvrx(void)
 	}
 	if (busy) {
 		snprintf(line, sizeof(line), "%s%s%s > %s\n%s%s  %s", call, note[0] != '\0' ? " /" : "", note, ur, r1, loc, msg);
-	} else if (!G.st.dv.rx_seen) {
-		// Heard before the connect (the rig keeps its last caller): when is not known
-		snprintf(line, sizeof(line), "%s%s%s > %s  --m--s ago\n%s%s  %s", call, note[0] != '\0' ? " /" : "", note,
-			ur, r1, loc, msg);
 	} else {
 		const uint32_t s = (lv_tick_get() - G.dvrx_from) / 1000u;
 
