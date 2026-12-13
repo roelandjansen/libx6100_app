@@ -3309,9 +3309,35 @@ static void test_vd_id_poll(void)
 	}
 }
 
+
+//
+// IC-705 supply meters as its CI-V reference has them (2026-12-13): Vd 0000 = 0 V,
+// 0075 = 5 V, 0241 = 16 V; Id 0000 = 0 A, 0121 = 2 A, 0241 = 4 A. The file had the
+// IC-7300's tables (a 7 V battery read about 12 V, 1 A about 10 A)
+//
+
+static void test_705_supply_cal(void)
+{
+	static const uint8_t C_ID_705[] = { 0xfe, 0xfe, 0xe1, 0xa4, 0x19, 0x00, 0xa4, 0xfd };
+	static const uint8_t C_VD_105[] = { 0xfe, 0xfe, 0xe1, 0xa4, 0x15, 0x15, 0x01, 0x05, 0xfd };
+	static const uint8_t C_ID_121[] = { 0xfe, 0xfe, 0xe1, 0xa4, 0x15, 0x16, 0x01, 0x21, 0xfd };
+	int64_t t = 0;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_705, sizeof(C_ID_705));
+	CHECK(G_RIG.have_caps);
+	feed(C_VD_105, sizeof(C_VD_105));
+	CHECK(G_RIG.st.meter[RADIO_METER_VD].valid && fabs(G_RIG.st.meter[RADIO_METER_VD].cal - 6.99) < 0.05);
+	feed(C_ID_121, sizeof(C_ID_121));
+	CHECK(G_RIG.st.meter[RADIO_METER_ID].valid && fabs(G_RIG.st.meter[RADIO_METER_ID].cal - 2.0) < 0.01);
+}
+
 int main(void)
 {
 	test_rigfile();
+	test_705_supply_cal();
 	test_vd_id_poll();
 	test_detect_and_poll();
 	test_decode();
