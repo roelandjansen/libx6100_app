@@ -3,7 +3,7 @@
 // Host preview of the operating screen: renders the UI with made-up radio
 // data into memory and writes it as a binary PPM.
 //
-//	ui-preview <font.ttf> <out.ppm> [width] [height] [mode|keypad|text|vol|tx|refuse1|refuse2|dv|dvrx]
+//	ui-preview <font.ttf> <out.ppm> [width] [height] [mode|keypad|text|vol|tx|refuse1|refuse2|dv|dvrx|dvinfo]
 //	(UI_PREVIEW_MONO=<mono.ttf>: the monospace font the app uses on Android)
 //
 
@@ -345,7 +345,7 @@ int main(int argc, char **argv)
 	int i;
 
 	if (argc < 3) {
-		fprintf(stderr, "usage: %s <font.ttf> <out.ppm> [width] [height] [mode|keypad|text|vol|tx|refuse1|refuse2|dv|dvrx]\n", argv[0]);
+		fprintf(stderr, "usage: %s <font.ttf> <out.ppm> [width] [height] [mode|keypad|text|vol|tx|refuse1|refuse2|dv|dvrx|dvinfo]\n", argv[0]);
 		return EXIT_FAILURE;
 	}
 	G.w = argc > 3 ? (int32_t)strtol(argv[3], NULL, 10) : 480;
@@ -353,7 +353,7 @@ int main(int argc, char **argv)
 	G.step = 100;
 	G.tx = strcmp(what, "tx") == 0;
 	G.refusing = strcmp(what, "refuse1") == 0 ? 1 : strcmp(what, "refuse2") == 0 ? 2 : 0;
-	G.dv = strcmp(what, "dv") == 0 || strcmp(what, "dvrx") == 0;
+	G.dv = strcmp(what, "dv") == 0 || strcmp(what, "dvrx") == 0 || strcmp(what, "dvinfo") == 0;
 	G.rig_ok = rigfile_load(&G.rig, "rigs/X6100.rig", err, sizeof(err)) == 0;
 	fake_state();
 
@@ -419,6 +419,8 @@ int main(int argc, char **argv)
 		ui_chooser_open("Mode", names, k, 1, NULL, NULL);
 	} else if (G.dv && strcmp(what, "dv") == 0) {
 		ui_dv_routes_open();
+	} else if (G.dv && strcmp(what, "dvinfo") == 0) {
+		ui_dv_details_open();
 	} else if (strcmp(what, "text") == 0) {
 		ui_text_open("New reflector", "REF030C", 8, NULL, NULL);
 	} else if (strcmp(what, "vol") == 0) {

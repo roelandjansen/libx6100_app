@@ -196,6 +196,17 @@ enum dv_route dv_route_text(const char *ur, const char *r1, const char *r2, char
 	return kind;
 }
 
+// Addition 77 (2026-12-14): a latitude or longitude as the rig's GPS screen and wfba2 show
+// it, degrees and minutes to 0.001: "52 05.123N", "005 07.456E"
+void dv_coord(double v, bool lat, char *out, size_t size)
+{
+	const char h = lat ? (v < 0.0 ? 'S' : 'N') : (v < 0.0 ? 'W' : 'E');
+	const double a = v < 0.0 ? -v : v;
+	const int thou = (int)(a * 60000.0 + 0.5);	/* minutes in 0.001 */
+
+	snprintf(out, size, "%0*d %02d.%03d%c", lat ? 2 : 3, thou / 60000, thou / 1000 % 60, thou % 1000, h);
+}
+
 // Addition 76 (2026-12-14): text typed by hand into a book entry. A repeater or reflector
 // "REF030C", "REF030 C" or "ref030 c" -> "REF030 C" (call, module 8th); a call -> "PA3XYZ  ".
 // False when empty, or a repeater / reflector without a module letter at the end

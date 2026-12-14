@@ -105,6 +105,10 @@ bool dv_book_learn(struct dv_book *b, const char *ur, const char *r1, const char
 // reflector without a module letter at the end
 bool dv_book_entry(enum dv_list list, const char *text, char out[DV_FIELD + 1]);
 
+// Addition 77: a latitude (lat true) or longitude in degrees and minutes to 0.001, as the
+// rig shows it: "52 05.123N", "005 07.456E"
+void dv_coord(double v, bool lat, char *out, size_t size);
+
 // One list as "PI1UTR B,PI1ALK B" (into out, size bytes), and back
 void dv_book_format(const struct dv_book *b, enum dv_list list, char *out, size_t size);
 void dv_book_parse(struct dv_book *b, enum dv_list list, const char *text);

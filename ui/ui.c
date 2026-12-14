@@ -818,6 +818,85 @@ static void update_dvrx(void)
 	lv_obj_remove_flag(G.l_dvrx, LV_OBJ_FLAG_HIDDEN);
 }
 
+//
+// D-STAR details (2026-12-14): a tap on the TX row or the received lines. Everything the
+// rig has that the two lines leave out: the caller with UR / R1 / R2 and its message, its
+// GPS position with altitude, course and speed, the GPS time and message; what the rig
+// transmits with (MY call, UR / R1 / R2, TX message)
+//
+
+// A field for the text: no trailing spaces, "-" when empty
+static const char *dvd_field(const char *in, char *buf, size_t size)
+{
+	size_t n;
+
+	snprintf(buf, size, "%s", in);
+	for (n = strlen(buf); n > 0 && buf[n - 1] == ' '; n--)
+		buf[n - 1] = '\0';
+	if (buf[0] == '\0')
+		snprintf(buf, size, "-");
+	return buf;
+}
+
+static void on_dv_details(lv_event_t *e)
+{
+	(void)e;
+	ui_dv_details_open();
+}
+
+void ui_dv_details_open(void)
+{
+	char t[1024];
+	char a[DV_FIELD + 2], b[DV_FIELD + 2], c[DV_FIELD + 2], d[DV_FIELD + 2];
+	int k = 0;
+
+	if (G.st.dv.rx_valid && G.st.dv.rx_seq != 0 && G.st.dv.rx_seen) {
+		k += snprintf(t + k, sizeof(t) - (size_t)k, "Heard  %s%s%s\nTo  %s\nR1  %s    R2  %s\n",
+			dvd_field(G.st.dv.rx_call, a, sizeof(a)), G.st.dv.rx_note[0] != ' ' && G.st.dv.rx_note[0] != '\0' ? " /" : "",
+			G.st.dv.rx_note, dvd_field(G.st.dv.rx_ur, b, sizeof(b)), dvd_field(G.st.dv.rx_r1, c, sizeof(c)),
+			dvd_field(G.st.dv.rx_r2, d, sizeof(d)));
+		if (G.st.dv.rx_msg_valid && G.st.dv.rx_msg[0] != '\0')
+			k += snprintf(t + k, sizeof(t) - (size_t)k, "Message  %s\n", G.st.dv.rx_msg);
+		if (G.st.dv.gps_valid) {
+			char lat[24], lon[24];
+
+			dv_coord(G.st.dv.gps_lat, true, lat, sizeof(lat));
+			dv_coord(G.st.dv.gps_lon, false, lon, sizeof(lon));
+			k += snprintf(t + k, sizeof(t) - (size_t)k, "\nGPS  %s  %s\n%s  %s\n", G.st.dv.gps_call, G.st.dv.gps_locator,
+				lat, lon);
+			if (G.st.dv.my_pos_valid) {
+				double km = 0.0;
+				int brg = 0;
+
+				dv_distance(G.st.dv.my_lat, G.st.dv.my_lon, G.st.dv.gps_lat, G.st.dv.gps_lon, &km, &brg);
+				k += snprintf(t + k, sizeof(t) - (size_t)k, "%.1f km  %03d\xc2\xb0 from here\n", km, brg);
+			}
+			if (G.st.dv.gps_alt_valid)
+				k += snprintf(t + k, sizeof(t) - (size_t)k, "Altitude  %.0f m\n", G.st.dv.gps_alt_m);
+			if (G.st.dv.gps_course >= 0 && G.st.dv.gps_speed_tenths > 0)	/* standing still: none */
+				k += snprintf(t + k, sizeof(t) - (size_t)k, "Moving  %03d\xc2\xb0  %d.%d km/h\n", G.st.dv.gps_course,
+					G.st.dv.gps_speed_tenths / 10, G.st.dv.gps_speed_tenths % 10);
+			if (G.st.dv.gps_time[0] != '\0')
+				k += snprintf(t + k, sizeof(t) - (size_t)k, "Time  %s UTC\n", G.st.dv.gps_time);
+		}
+		if (G.st.dv.gps_msg_valid && G.st.dv.gps_msg[0] != '\0')
+			k += snprintf(t + k, sizeof(t) - (size_t)k, "GPS message  %s: %s\n", G.st.dv.gps_msg_call, G.st.dv.gps_msg);
+	} else {
+		k += snprintf(t + k, sizeof(t) - (size_t)k, "Nothing heard since the connect\n");
+	}
+	if (G.st.dv.my_valid || G.st.dv.tx_valid || G.st.dv.msg_valid)
+		k += snprintf(t + k, sizeof(t) - (size_t)k, "\n");
+	if (G.st.dv.my_valid && k >= 0 && (size_t)k < sizeof(t))
+		k += snprintf(t + k, sizeof(t) - (size_t)k, "My call  %s%s%s\n", dvd_field(G.st.dv.my, a, sizeof(a)),
+			G.st.dv.my_note[0] != ' ' && G.st.dv.my_note[0] != '\0' ? " /" : "", G.st.dv.my_note);
+	if (G.st.dv.tx_valid && k >= 0 && (size_t)k < sizeof(t))
+		k += snprintf(t + k, sizeof(t) - (size_t)k, "TX  UR %s  R1 %s  R2 %s\n", dvd_field(G.st.dv.ur, b, sizeof(b)),
+			dvd_field(G.st.dv.r1, c, sizeof(c)), dvd_field(G.st.dv.r2, d, sizeof(d)));
+	if (G.st.dv.msg_valid && G.st.dv.msg[0] != '\0' && k >= 0 && (size_t)k < sizeof(t))
+		snprintf(t + k, sizeof(t) - (size_t)k, "TX message  %s\n", G.st.dv.msg);
+	ui_info_open("D-STAR", t);
+}
+
 static void on_step_chosen(int idx, void *ud)
 {
 	const struct radio_mode *m = &G.st.rx[act_rx()].mode[0];
@@ -2453,7 +2532,7 @@ static void build_scope(lv_obj_t *scr, int32_t spec_h, int32_t wf_h)
 
 	// DV received (core addition 69): two lines over the bottom left of the spectrum, on
 	// the same strip, above the frequency scale; in DV only (2026-12-11)
-	G.l_dvrx = label(G.scope.spec, G.f_med, C_DIM, "");
+	G.l_dvrx = tap_label(G.scope.spec, G.f_med, C_DIM, "", on_dv_details);	/* a tap: the details (2026-12-14) */
 	lv_obj_set_style_bg_color(G.l_dvrx, lv_color_hex(C_BG), 0);
 	lv_obj_set_style_bg_opa(G.l_dvrx, LV_OPA_70, 0);
 	lv_obj_set_style_pad_hor(G.l_dvrx, U(4), 0);
@@ -2463,7 +2542,7 @@ static void build_scope(lv_obj_t *scr, int32_t spec_h, int32_t wf_h)
 	// The route the rig transmits with (core addition 75, 2026-12-14): one line on its own
 	// place above the two received lines, there whether a caller shows or not, so nothing
 	// moves; amber for Echo / Info / Unlink (commands to the repeater, no QSO)
-	G.l_dvtx = label(G.scope.spec, G.f_med, C_ACCENT, "");
+	G.l_dvtx = tap_label(G.scope.spec, G.f_med, C_ACCENT, "", on_dv_details);
 	lv_obj_set_style_bg_color(G.l_dvtx, lv_color_hex(C_BG), 0);
 	lv_obj_set_style_bg_opa(G.l_dvtx, LV_OPA_70, 0);
 	lv_obj_set_style_pad_hor(G.l_dvtx, U(4), 0);

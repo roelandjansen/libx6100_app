@@ -31,6 +31,9 @@ void ui_keypad_open(const char *title, ui_freq_cb cb, void *ud);
 // A letter pad (2026-12-14): A-Z, 0-9, / and space, up to max characters (<= 12), for call
 // signs, repeaters and reflectors; ENT hands the text (upper case, as typed) to cb
 void ui_text_open(const char *title, const char *hint, size_t max, ui_entry_cb cb, void *ud);
+
+// Information (2026-12-14): a titled panel with lines of text; a tap outside closes it
+void ui_info_open(const char *title, const char *text);
 void ui_slider_open(const char *title, int min, int max, int value, ui_value_cb cb, void *ud);
 void ui_slider_add(const char *label, int min, int max, int value, ui_value_cb cb, void *ud, ui_text_cb fmt);
 void ui_popup_close(void);

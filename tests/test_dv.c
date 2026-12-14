@@ -102,6 +102,20 @@ static void test_of(void)
 			CHECK(!dv_book_entry(DV_LIST_RPT, "B", e));
 			CHECK(!dv_book_entry(DV_LIST_CALL, "  ", e));
 		}
+
+		// Addition 77: positions as the rig shows them
+		{
+			char p[24];
+
+			dv_coord(52.0 + 5.123 / 60.0, true, p, sizeof(p));
+			CHECK(strcmp(p, "52 05.123N") == 0);
+			dv_coord(5.0 + 7.456 / 60.0, false, p, sizeof(p));
+			CHECK(strcmp(p, "005 07.456E") == 0);
+			dv_coord(-(33.0 + 51.5 / 60.0), true, p, sizeof(p));
+			CHECK(strcmp(p, "33 51.500S") == 0);
+			dv_coord(-(151.0 + 12.25 / 60.0), false, p, sizeof(p));
+			CHECK(strcmp(p, "151 12.250W") == 0);
+		}
 	}
 	CHECK(strcmp(dv_route_name(DV_GATEWAY), "Gateway CQ") == 0);
 }

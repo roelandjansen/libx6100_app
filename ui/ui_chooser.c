@@ -255,6 +255,23 @@ void ui_keypad_open(const char *title, ui_freq_cb cb, void *ud)
 }
 
 //
+// Information (2026-12-14): a titled panel with text, lines as given; a tap outside closes
+// it (the D-STAR caller's details)
+//
+
+void ui_info_open(const char *title, const char *text)
+{
+	lv_obj_t *p = panel(title, U(400));
+	lv_obj_t *l = lv_label_create(p);
+
+	lv_obj_set_width(l, LV_PCT(100));
+	lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+	lv_obj_set_style_text_font(l, G.f_item, 0);
+	lv_obj_set_style_text_color(l, lv_color_hex(0xe6edf3), 0);
+	lv_label_set_text(l, text != NULL ? text : "");
+}
+
+//
 // Letter pad (2026-12-14): a call sign, a repeater or a reflector for D-STAR. A-Z, 0-9,
 // / and space, as the rig's own DV fields take them; DEL beside the entry, ENT hands it on
 //

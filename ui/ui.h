@@ -135,6 +135,7 @@ void ui_poll(void);
 
 // The D-STAR routes (2026-12-10): as a long press on the mode in DV (a front panel key)
 void ui_dv_routes_open(void);
+void ui_dv_details_open(void);	/* the D-STAR details (a tap on the DV lines; 2026-12-14) */
 
 //
 // Platform events
