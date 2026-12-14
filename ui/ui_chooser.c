@@ -21,6 +21,8 @@ static struct {
 	lv_obj_t *ta;
 	ui_choice_cb choice_cb;
 	ui_freq_cb freq_cb;
+	ui_entry_cb entry_cb;	/* the letter pad (ui_text_open, 2026-12-14) */
+	size_t entry_max;
 	ui_value_cb value_cb;
 	void *ud;
 	char entry[C_KEYPAD_MAX + 1];
@@ -250,6 +252,102 @@ void ui_keypad_open(const char *title, ui_freq_cb cb, void *ud)
 	lv_obj_set_size(bm, LV_PCT(100), U(240));
 	lv_obj_set_style_text_font(bm, G.f_title, 0);
 	lv_obj_add_event_cb(bm, on_key, LV_EVENT_VALUE_CHANGED, NULL);
+}
+
+//
+// Letter pad (2026-12-14): a call sign, a repeater or a reflector for D-STAR. A-Z, 0-9,
+// / and space, as the rig's own DV fields take them; DEL beside the entry, ENT hands it on
+//
+
+static void text_key(const char *k)
+{
+	const size_t n = strlen(G.entry);
+
+	if (strcmp(k, "DEL") == 0) {
+		if (n > 0)
+			G.entry[n - 1] = '\0';
+	} else if (strcmp(k, "ENT") == 0) {
+		const ui_entry_cb cb = G.entry_cb;
+		void *ud = G.ud;
+		char t[C_KEYPAD_MAX + 1];
+
+		snprintf(t, sizeof(t), "%s", G.entry);
+		ui_popup_close();
+		if (cb != NULL && t[0] != '\0')
+			cb(t, ud);
+		return;
+	} else if (n < G.entry_max) {
+		G.entry[n] = strcmp(k, "SPACE") == 0 ? ' ' : k[0];
+		G.entry[n + 1] = '\0';
+	}
+	lv_textarea_set_text(G.ta, G.entry);
+}
+
+static void on_tkey(lv_event_t *e)
+{
+	lv_obj_t *bm = lv_event_get_target(e);
+	const char *k = lv_buttonmatrix_get_button_text(bm, lv_buttonmatrix_get_selected_button(bm));
+
+	if (k != NULL)
+		text_key(k);
+}
+
+static void on_tkey_del(lv_event_t *e)
+{
+	(void)e;
+	text_key("DEL");
+}
+
+void ui_text_open(const char *title, const char *hint, size_t max, ui_entry_cb cb, void *ud)
+{
+	static const char *map[] = {
+		"1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n",
+		"Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "\n",
+		"A", "S", "D", "F", "G", "H", "J", "K", "L", "/", "\n",
+		"Z", "X", "C", "V", "B", "N", "M", "SPACE", "ENT", ""
+	};
+	lv_obj_t *p = panel(title, U(400));
+	lv_obj_t *line;
+	lv_obj_t *del;
+	lv_obj_t *l;
+	lv_obj_t *bm;
+
+	G.entry_cb = cb;
+	G.ud = ud;
+	G.entry[0] = '\0';
+	G.entry_max = max < C_KEYPAD_MAX ? max : C_KEYPAD_MAX;
+
+	line = lv_obj_create(p);
+	lv_obj_remove_style_all(line);
+	lv_obj_set_size(line, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(line, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(line, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(line, U(6), 0);
+
+	G.ta = lv_textarea_create(line);
+	lv_obj_set_flex_grow(G.ta, 1);
+	lv_textarea_set_one_line(G.ta, true);
+	lv_obj_set_style_text_font(G.ta, G.f_title, 0);
+	lv_textarea_set_placeholder_text(G.ta, hint != NULL ? hint : "");
+	lv_obj_remove_flag(G.ta, LV_OBJ_FLAG_CLICKABLE);
+
+	del = lv_button_create(line);
+	lv_obj_set_size(del, U(64), U(40));
+	lv_obj_set_style_bg_color(del, lv_color_hex(0x263241), 0);	/* as the list rows */
+	lv_obj_set_style_shadow_width(del, 0, 0);
+	lv_obj_add_event_cb(del, on_tkey_del, LV_EVENT_CLICKED, NULL);
+	l = lv_label_create(del);
+	lv_obj_set_style_text_font(l, G.f_title, 0);
+	lv_label_set_text(l, "DEL");
+	lv_obj_center(l);
+
+	bm = lv_buttonmatrix_create(p);
+	lv_buttonmatrix_set_map(bm, map);
+	lv_buttonmatrix_set_button_width(bm, 37, 2);	/* SPACE and ENT twice as wide */
+	lv_buttonmatrix_set_button_width(bm, 38, 2);
+	lv_obj_set_size(bm, LV_PCT(100), U(240));
+	lv_obj_set_style_text_font(bm, G.f_item, 0);
+	lv_obj_add_event_cb(bm, on_tkey, LV_EVENT_VALUE_CHANGED, NULL);
 }
 
 //

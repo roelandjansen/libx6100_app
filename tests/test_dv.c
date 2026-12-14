@@ -89,6 +89,19 @@ static void test_of(void)
 			&& strcmp(l, "Local CQ") == 0);
 		CHECK(dv_route_text("        ", "PI1UTR B", "PI1UTR G", l, sizeof(l)) == DV_NONE && l[0] == '\0');
 		CHECK(!dv_route_is_command(DV_GATEWAY) && dv_route_is_command(DV_UNLINK) && dv_route_is_command(DV_INFO));
+
+		// Addition 76: typed by hand into the book's form
+		{
+			char e[DV_FIELD + 1];
+
+			CHECK(dv_book_entry(DV_LIST_REF, "REF030C", e) && strcmp(e, "REF030 C") == 0);
+			CHECK(dv_book_entry(DV_LIST_REF, "ref030 c", e) && strcmp(e, "REF030 C") == 0);
+			CHECK(dv_book_entry(DV_LIST_RPT, " PI1ALKB ", e) && strcmp(e, "PI1ALK B") == 0);
+			CHECK(dv_book_entry(DV_LIST_CALL, "pa3xyz", e) && strcmp(e, "PA3XYZ  ") == 0);
+			CHECK(!dv_book_entry(DV_LIST_REF, "REF030", e));	/* no module letter */
+			CHECK(!dv_book_entry(DV_LIST_RPT, "B", e));
+			CHECK(!dv_book_entry(DV_LIST_CALL, "  ", e));
+		}
 	}
 	CHECK(strcmp(dv_route_name(DV_GATEWAY), "Gateway CQ") == 0);
 }

@@ -14,6 +14,7 @@
 
 typedef void (*ui_choice_cb)(int idx, void *ud);
 typedef void (*ui_freq_cb)(uint64_t hz, void *ud);
+typedef void (*ui_entry_cb)(const char *text, void *ud);	/* the letter pad: what was typed */
 typedef void (*ui_value_cb)(int value, void *ud);
 typedef void (*ui_text_cb)(int value, char *out, size_t size);
 
@@ -26,6 +27,10 @@ void ui_chooser_init(const lv_font_t *f_item, const lv_font_t *f_title, float sc
 void ui_chooser_open(const char *title, const char *const *names, size_t n, int current,
 		ui_choice_cb cb, void *ud);
 void ui_keypad_open(const char *title, ui_freq_cb cb, void *ud);
+
+// A letter pad (2026-12-14): A-Z, 0-9, / and space, up to max characters (<= 12), for call
+// signs, repeaters and reflectors; ENT hands the text (upper case, as typed) to cb
+void ui_text_open(const char *title, const char *hint, size_t max, ui_entry_cb cb, void *ud);
 void ui_slider_open(const char *title, int min, int max, int value, ui_value_cb cb, void *ud);
 void ui_slider_add(const char *label, int min, int max, int value, ui_value_cb cb, void *ud, ui_text_cb fmt);
 void ui_popup_close(void);

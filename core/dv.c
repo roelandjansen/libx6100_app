@@ -196,6 +196,45 @@ enum dv_route dv_route_text(const char *ur, const char *r1, const char *r2, char
 	return kind;
 }
 
+// Addition 76 (2026-12-14): text typed by hand into a book entry. A repeater or reflector
+// "REF030C", "REF030 C" or "ref030 c" -> "REF030 C" (call, module 8th); a call -> "PA3XYZ  ".
+// False when empty, or a repeater / reflector without a module letter at the end
+bool dv_book_entry(enum dv_list list, const char *text, char out[DV_FIELD + 1])
+{
+	char t[DV_FIELD + 4];
+	size_t n;
+	size_t i;
+
+	if (text == NULL)
+		return false;
+	while (*text == ' ')
+		text++;
+	snprintf(t, sizeof(t), "%s", text);
+	for (n = strlen(t); n > 0 && t[n - 1] == ' '; n--)
+		t[n - 1] = '\0';
+	for (i = 0; i < n; i++)
+		t[i] = (char)toupper((unsigned char)t[i]);
+	if (n == 0)
+		return false;
+	if (list == DV_LIST_CALL) {
+		dv_field(out, t);
+		return true;
+	}
+	if (!isalpha((unsigned char)t[n - 1]))
+		return false;
+	{
+		const char module = t[n - 1];
+		size_t c = n - 1;
+
+		while (c > 0 && t[c - 1] == ' ')
+			c--;	/* "REF030 C": the call before the space */
+		if (c == 0 || c > DV_FIELD - 1)
+			return false;
+		snprintf(out, DV_FIELD + 1, "%-7.*s%c", (int)c, t, module);
+	}
+	return true;
+}
+
 // Addition 75: a route that is a command to the repeater, no QSO (Unlink, Info, Echo):
 // a client marks it, so a call does not go out on it by mistake
 bool dv_route_is_command(enum dv_route kind)

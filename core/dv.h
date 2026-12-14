@@ -100,6 +100,11 @@ bool dv_book_add(struct dv_book *b, enum dv_list list, const char *entry);
 // when the book changed
 bool dv_book_learn(struct dv_book *b, const char *ur, const char *r1, const char *r2);
 
+// Addition 76: text typed by hand into an entry of the list: "REF030C" / "ref030 c" ->
+// "REF030 C" (the module 8th), a call -> "PA3XYZ  "; false when empty, or a repeater /
+// reflector without a module letter at the end
+bool dv_book_entry(enum dv_list list, const char *text, char out[DV_FIELD + 1]);
+
 // One list as "PI1UTR B,PI1ALK B" (into out, size bytes), and back
 void dv_book_format(const struct dv_book *b, enum dv_list list, char *out, size_t size);
 void dv_book_parse(struct dv_book *b, enum dv_list list, const char *text);

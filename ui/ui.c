@@ -571,6 +571,7 @@ static struct {
 	char target[UI_CHOOSER_MAX][DV_FIELD + 1];
 	char text[UI_CHOOSER_MAX][32];
 	size_t n;
+	bool typed[UI_CHOOSER_MAX];	/* New reflector / repeater / call: the letter pad (2026-12-14) */
 } G_DVC;
 
 static void dvc_add(enum dv_route kind, const char *target)
@@ -580,6 +581,7 @@ static void dvc_add(enum dv_route kind, const char *target)
 	if (i >= UI_CHOOSER_MAX)
 		return;
 	G_DVC.kind[i] = kind;
+	G_DVC.typed[i] = false;
 	snprintf(G_DVC.target[i], sizeof(G_DVC.target[i]), "%s", target != NULL ? target : "");
 	if (target != NULL)
 		snprintf(G_DVC.text[i], sizeof(G_DVC.text[i]), "%s %s",
@@ -587,6 +589,36 @@ static void dvc_add(enum dv_route kind, const char *target)
 	else
 		snprintf(G_DVC.text[i], sizeof(G_DVC.text[i]), "%s", dv_route_name(kind));
 	G_DVC.n++;
+}
+
+// A reflector, repeater or call typed on the letter pad (2026-12-14): into the book's form
+// (core dv_book_entry: REF030C -> REF030 C), the route set, the entry kept in the book. Not
+// valid (a reflector or repeater without its module letter): the pad again, with a hint
+static const char *dvc_typed_hint(enum dv_route kind, bool again)
+{
+	if (kind == DV_CALL)
+		return "PA3XYZ";
+	if (again)
+		return kind == DV_LINK ? "module letter last: REF030C" : "module letter last: PI1ALKB";
+	return kind == DV_LINK ? "REF030C" : "PI1ALKB";
+}
+
+static void on_dv_typed(const char *text, void *ud)
+{
+	const enum dv_route kind = (enum dv_route)(intptr_t)ud;
+	const enum dv_list l = kind == DV_LINK ? DV_LIST_REF : kind == DV_REPEATER ? DV_LIST_RPT : DV_LIST_CALL;
+	char e[DV_FIELD + 1];
+	struct dv_calls c;
+
+	if (!dv_book_entry(l, text, e)) {
+		ui_text_open(kind == DV_LINK ? "New reflector" : kind == DV_REPEATER ? "New repeater" : "New call",
+			dvc_typed_hint(kind, true), DV_FIELD, on_dv_typed, ud);
+		return;
+	}
+	if (G.ops.set_dv_tx == NULL || dv_route_make(kind, G.st.dv.r1, e, &c) != 0)
+		return;
+	if (G.ops.set_dv_tx(G.ops.ctx, c.ur, c.r1, c.r2) == 0 && dv_book_add(&G.dv_book, l, e))
+		state_save();
 }
 
 static void on_dv_chosen(int idx, void *ud)
@@ -597,6 +629,13 @@ static void on_dv_chosen(int idx, void *ud)
 	(void)ud;
 	if (idx < 0 || (size_t)idx >= G_DVC.n || G.ops.set_dv_tx == NULL)
 		return;
+	if (G_DVC.typed[idx]) {
+		const enum dv_route kind = G_DVC.kind[idx];
+
+		ui_text_open(kind == DV_LINK ? "New reflector" : kind == DV_REPEATER ? "New repeater" : "New call",
+			dvc_typed_hint(kind, false), DV_FIELD, on_dv_typed, (void *)(intptr_t)kind);
+		return;
+	}
 	target = G_DVC.target[idx][0] != '\0' ? G_DVC.target[idx] : NULL;
 	if (dv_route_make(G_DVC.kind[idx], G.st.dv.r1, target, &c) != 0)
 		return;
@@ -648,9 +687,23 @@ void ui_dv_routes_open(void)
 	for (int i = 0; i < G.dv_book.n[DV_LIST_CALL]; i++)
 		if (G_DVC.n == 0 || G_DVC.kind[0] != DV_CALL || strcmp(G_DVC.target[0], G.dv_book.e[DV_LIST_CALL][i]) != 0)
 			dvc_add(DV_CALL, G.dv_book.e[DV_LIST_CALL][i]);	/* not the reply's call again */
+
+	// Typed on the letter pad (2026-12-14): one not in the lists yet
+	{
+		static const struct { enum dv_route kind; const char *text; } C_NEW[] = {
+			{ DV_LINK, "New reflector..." }, { DV_REPEATER, "New repeater..." }, { DV_CALL, "New call..." },
+		};
+
+		for (size_t i = 0; i < sizeof(C_NEW) / sizeof(C_NEW[0]) && G_DVC.n < UI_CHOOSER_MAX; i++) {
+			dvc_add(C_NEW[i].kind, NULL);
+			snprintf(G_DVC.text[G_DVC.n - 1], sizeof(G_DVC.text[0]), "%s", C_NEW[i].text);
+			G_DVC.typed[G_DVC.n - 1] = true;
+		}
+	}
 	for (size_t i = 0; i < G_DVC.n; i++) {
 		names[i] = G_DVC.text[i];
-		if (sel < 0 && G_DVC.kind[i] == now && (G_DVC.target[i][0] == '\0' || strcmp(G_DVC.target[i], now_target) == 0))
+		if (sel < 0 && !G_DVC.typed[i] && G_DVC.kind[i] == now
+				&& (G_DVC.target[i][0] == '\0' || strcmp(G_DVC.target[i], now_target) == 0))
 			sel = (int)i;
 	}
 	snprintf(title, sizeof(title), "D-STAR via %s", G.st.dv.r1);
