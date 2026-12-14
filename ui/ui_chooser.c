@@ -20,6 +20,7 @@ static struct {
 	lv_obj_t *bg;
 	lv_obj_t *ta;
 	ui_choice_cb choice_cb;
+	ui_choice_cb long_cb;	/* a long press on an item (2026-12-14), NULL none */
 	ui_freq_cb freq_cb;
 	ui_entry_cb entry_cb;	/* the letter pad (ui_text_open, 2026-12-14) */
 	size_t entry_max;
@@ -114,13 +115,33 @@ static void on_item(lv_event_t *e)
 		cb(idx, ud);
 }
 
+// A long press on an item (2026-12-14): its own callback; the item then reacts to a short
+// click only, so the release after the long press does not choose it too
+static void on_item_long(lv_event_t *e)
+{
+	const int idx = (int)(intptr_t)lv_event_get_user_data(e);
+	const ui_choice_cb cb = G.long_cb;
+	void *ud = G.ud;
+
+	ui_popup_close();
+	if (cb != NULL)
+		cb(idx, ud);
+}
+
 void ui_chooser_open(const char *title, const char *const *names, size_t n, int current,
 		ui_choice_cb cb, void *ud)
+{
+	ui_chooser_open_long(title, names, n, current, cb, NULL, ud);
+}
+
+void ui_chooser_open_long(const char *title, const char *const *names, size_t n, int current,
+		ui_choice_cb cb, ui_choice_cb long_cb, void *ud)
 {
 	lv_obj_t *p = panel(title, U(300));
 	size_t i;
 
 	G.choice_cb = cb;
+	G.long_cb = long_cb;
 	G.ud = ud;
 	for (i = 0; i < n && i < UI_CHOOSER_MAX; i++) {
 		lv_obj_t *b = lv_button_create(p);
@@ -133,7 +154,9 @@ void ui_chooser_open(const char *title, const char *const *names, size_t n, int 
 		lv_obj_set_style_text_font(l, G.f_item, 0);
 		lv_label_set_text(l, names[i]);
 		lv_obj_center(l);
-		lv_obj_add_event_cb(b, on_item, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+		lv_obj_add_event_cb(b, on_item, long_cb != NULL ? LV_EVENT_SHORT_CLICKED : LV_EVENT_CLICKED, (void *)(intptr_t)i);
+		if (long_cb != NULL)
+			lv_obj_add_event_cb(b, on_item_long, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)i);
 	}
 }
 

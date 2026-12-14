@@ -86,6 +86,7 @@ static struct {
 	lv_obj_t *l_freq;
 	lv_obj_t *l_mode;
 	struct dv_book dv_book;		/* D-STAR: repeaters, reflectors, calls used (2026-12-10) */
+	struct dv_book dv_pins;		/* D-STAR: pinned by a long press in the route list, shown first, never pushed out (2026-12-14) */
 	char dv_learned[3][DV_FIELD + 1];	/* UR / R1 / R2 last learned from */
 	lv_obj_t *l_filter;
 	lv_obj_t *l_step;
@@ -519,7 +520,14 @@ static void state_load(void)
 
 		if (sscanf(line, "step %u", &hz) == 1)
 			G.last_step = hz;
-		else if (strncmp(line, "dv_rpt ", 7) == 0 || strncmp(line, "dv_ref ", 7) == 0 || strncmp(line, "dv_call ", 8) == 0) {
+		else if (strncmp(line, "dv_pin_rpt ", 11) == 0 || strncmp(line, "dv_pin_ref ", 11) == 0
+				|| strncmp(line, "dv_pin_call ", 12) == 0) {	/* pinned (2026-12-14) */
+			const enum dv_list l = strncmp(line, "dv_pin_rpt", 10) == 0 ? DV_LIST_RPT
+				: strncmp(line, "dv_pin_ref", 10) == 0 ? DV_LIST_REF : DV_LIST_CALL;
+
+			line[strcspn(line, "\r\n")] = '\0';
+			dv_book_parse(&G.dv_pins, l, strchr(line, ' ') + 1);
+		} else if (strncmp(line, "dv_rpt ", 7) == 0 || strncmp(line, "dv_ref ", 7) == 0 || strncmp(line, "dv_call ", 8) == 0) {
 			const enum dv_list l = line[5] == 't' ? DV_LIST_RPT : line[5] == 'f' ? DV_LIST_REF : DV_LIST_CALL;	/* dv_rp(t), dv_re(f), dv_ca(l)l */
 
 			line[strcspn(line, "\r\n")] = '\0';
@@ -553,6 +561,9 @@ static void state_save(void)
 			dv_book_format(&G.dv_book, (enum dv_list)l, t, sizeof(t));
 			if (t[0] != '\0')
 				fprintf(f, "%s %s\n", C_KEYS[l], t);
+			dv_book_format(&G.dv_pins, (enum dv_list)l, t, sizeof(t));	/* pinned (2026-12-14) */
+			if (t[0] != '\0')
+				fprintf(f, "dv_pin_%s %s\n", C_KEYS[l] + 3, t);
 		}
 	}
 	if (fclose(f) == 0)
@@ -572,6 +583,7 @@ static struct {
 	char text[UI_CHOOSER_MAX][32];
 	size_t n;
 	bool typed[UI_CHOOSER_MAX];	/* New reflector / repeater / call: the letter pad (2026-12-14) */
+	bool pinned[UI_CHOOSER_MAX];	/* from G.dv_pins: marked, first in its group */
 } G_DVC;
 
 static void dvc_add(enum dv_route kind, const char *target)
@@ -582,6 +594,7 @@ static void dvc_add(enum dv_route kind, const char *target)
 		return;
 	G_DVC.kind[i] = kind;
 	G_DVC.typed[i] = false;
+	G_DVC.pinned[i] = false;
 	snprintf(G_DVC.target[i], sizeof(G_DVC.target[i]), "%s", target != NULL ? target : "");
 	if (target != NULL)
 		snprintf(G_DVC.text[i], sizeof(G_DVC.text[i]), "%s %s",
@@ -619,6 +632,41 @@ static void on_dv_typed(const char *text, void *ud)
 		return;
 	if (G.ops.set_dv_tx(G.ops.ctx, c.ur, c.r1, c.r2) == 0 && dv_book_add(&G.dv_book, l, e))
 		state_save();
+}
+
+// A row of that kind and target in the list already
+static bool dvc_has(enum dv_route kind, const char *target)
+{
+	for (size_t i = 0; i < G_DVC.n; i++)
+		if (!G_DVC.typed[i] && G_DVC.kind[i] == kind && strcmp(G_DVC.target[i], target) == 0)
+			return true;
+	return false;
+}
+
+// Pinned (2026-12-14): a long press on a reflector, repeater or call in the route list pins
+// it (shown first, marked *, kept in the state file, never pushed out by what is learned);
+// on a pinned one it unpins. The list opens again, showing it
+static void on_dv_long(int idx, void *ud)
+{
+	(void)ud;
+	if (idx >= 0 && (size_t)idx < G_DVC.n && !G_DVC.typed[idx] && G_DVC.target[idx][0] != '\0') {
+		const enum dv_route k = G_DVC.kind[idx];
+		const enum dv_list l = k == DV_LINK ? DV_LIST_REF : k == DV_REPEATER ? DV_LIST_RPT : DV_LIST_CALL;
+		struct dv_book *p = &G.dv_pins;
+		int at = -1;
+
+		for (int i = 0; i < p->n[l]; i++)
+			if (strcmp(p->e[l][i], G_DVC.target[idx]) == 0)
+				at = i;
+		if (at >= 0) {
+			memmove(p->e[l][at], p->e[l][at + 1], (size_t)(p->n[l] - at - 1) * sizeof(p->e[l][0]));
+			p->n[l]--;
+		} else {
+			dv_book_add(p, l, G_DVC.target[idx]);
+		}
+		state_save();
+	}
+	ui_dv_routes_open();
 }
 
 static void on_dv_chosen(int idx, void *ud)
@@ -679,14 +727,34 @@ void ui_dv_routes_open(void)
 	}
 	for (size_t i = 0; i < sizeof(C_FIXED) / sizeof(C_FIXED[0]); i++)
 		dvc_add(C_FIXED[i], NULL);
-	for (int i = 0; i < G.dv_book.n[DV_LIST_REF]; i++)
-		dvc_add(DV_LINK, G.dv_book.e[DV_LIST_REF][i]);
-	for (int i = 0; i < G.dv_book.n[DV_LIST_RPT]; i++)
-		if (strcmp(G.dv_book.e[DV_LIST_RPT][i], G.st.dv.r1) != 0)	/* not the local one */
-			dvc_add(DV_REPEATER, G.dv_book.e[DV_LIST_RPT][i]);
-	for (int i = 0; i < G.dv_book.n[DV_LIST_CALL]; i++)
-		if (G_DVC.n == 0 || G_DVC.kind[0] != DV_CALL || strcmp(G_DVC.target[0], G.dv_book.e[DV_LIST_CALL][i]) != 0)
-			dvc_add(DV_CALL, G.dv_book.e[DV_LIST_CALL][i]);	/* not the reply's call again */
+	// The books, by kind: the pinned ones first (marked *, 2026-12-14), then the learned
+	// ones; each once (not the reply's call again), not the local repeater as a route
+	{
+		static const struct { enum dv_list l; enum dv_route k; } C_LISTS[] = {
+			{ DV_LIST_REF, DV_LINK }, { DV_LIST_RPT, DV_REPEATER }, { DV_LIST_CALL, DV_CALL },
+		};
+
+		for (size_t j = 0; j < sizeof(C_LISTS) / sizeof(C_LISTS[0]); j++) {
+			for (int pass = 0; pass < 2; pass++) {
+				const struct dv_book *b = pass == 0 ? &G.dv_pins : &G.dv_book;
+
+				for (int i = 0; i < b->n[C_LISTS[j].l]; i++) {
+					const char *e = b->e[C_LISTS[j].l][i];
+
+					if ((C_LISTS[j].k == DV_REPEATER && strcmp(e, G.st.dv.r1) == 0) || dvc_has(C_LISTS[j].k, e))
+						continue;
+					dvc_add(C_LISTS[j].k, e);
+					if (pass == 0 && G_DVC.n > 0) {
+						char t[sizeof(G_DVC.text[0])];
+
+						G_DVC.pinned[G_DVC.n - 1] = true;
+						snprintf(t, sizeof(t), "* %s", G_DVC.text[G_DVC.n - 1]);
+						snprintf(G_DVC.text[G_DVC.n - 1], sizeof(G_DVC.text[0]), "%s", t);
+					}
+				}
+			}
+		}
+	}
 
 	// Typed on the letter pad (2026-12-14): one not in the lists yet
 	{
@@ -707,7 +775,7 @@ void ui_dv_routes_open(void)
 			sel = (int)i;
 	}
 	snprintf(title, sizeof(title), "D-STAR via %s", G.st.dv.r1);
-	ui_chooser_open(title, names, G_DVC.n, sel, on_dv_chosen, NULL);
+	ui_chooser_open_long(title, names, G_DVC.n, sel, on_dv_chosen, on_dv_long, NULL);	/* long: pin / unpin */
 }
 
 static void on_mode_long(lv_event_t *e)

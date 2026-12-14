@@ -26,6 +26,10 @@ void ui_chooser_init(const lv_font_t *f_item, const lv_font_t *f_title, float sc
 
 void ui_chooser_open(const char *title, const char *const *names, size_t n, int current,
 		ui_choice_cb cb, void *ud);
+// The same with a long press per item (2026-12-14): long_cb gets its index (the D-STAR
+// route list: pin / unpin)
+void ui_chooser_open_long(const char *title, const char *const *names, size_t n, int current,
+		ui_choice_cb cb, ui_choice_cb long_cb, void *ud);
 void ui_keypad_open(const char *title, ui_freq_cb cb, void *ud);
 
 // A letter pad (2026-12-14): A-Z, 0-9, / and space, up to max characters (<= 12), for call
