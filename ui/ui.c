@@ -625,6 +625,19 @@ void ui_dv_routes_open(void)
 		return;	/* no repeater in R1: the routes start from one */
 	now = dv_route_of(G.st.dv.ur, G.st.dv.r2, now_target);
 	G_DVC.n = 0;
+
+	// Reply to the last caller first (2026-12-14, as x6100_trx): UR his call, through the
+	// gateway; only a caller heard while connected (one from before is not shown either)
+	if (G.st.dv.rx_valid && G.st.dv.rx_seq != 0 && G.st.dv.rx_seen && G.st.dv.rx_call[0] != ' ') {
+		char rc[DV_FIELD + 1];
+		size_t k;
+
+		dv_field(rc, G.st.dv.rx_call);
+		dvc_add(DV_CALL, rc);
+		snprintf(G_DVC.text[G_DVC.n - 1], sizeof(G_DVC.text[0]), "Reply %s", rc);
+		for (k = strlen(G_DVC.text[G_DVC.n - 1]); k > 0 && G_DVC.text[G_DVC.n - 1][k - 1] == ' '; k--)
+			G_DVC.text[G_DVC.n - 1][k - 1] = '\0';
+	}
 	for (size_t i = 0; i < sizeof(C_FIXED) / sizeof(C_FIXED[0]); i++)
 		dvc_add(C_FIXED[i], NULL);
 	for (int i = 0; i < G.dv_book.n[DV_LIST_REF]; i++)
@@ -633,7 +646,8 @@ void ui_dv_routes_open(void)
 		if (strcmp(G.dv_book.e[DV_LIST_RPT][i], G.st.dv.r1) != 0)	/* not the local one */
 			dvc_add(DV_REPEATER, G.dv_book.e[DV_LIST_RPT][i]);
 	for (int i = 0; i < G.dv_book.n[DV_LIST_CALL]; i++)
-		dvc_add(DV_CALL, G.dv_book.e[DV_LIST_CALL][i]);
+		if (G_DVC.n == 0 || G_DVC.kind[0] != DV_CALL || strcmp(G_DVC.target[0], G.dv_book.e[DV_LIST_CALL][i]) != 0)
+			dvc_add(DV_CALL, G.dv_book.e[DV_LIST_CALL][i]);	/* not the reply's call again */
 	for (size_t i = 0; i < G_DVC.n; i++) {
 		names[i] = G_DVC.text[i];
 		if (sel < 0 && G_DVC.kind[i] == now && (G_DVC.target[i][0] == '\0' || strcmp(G_DVC.target[i], now_target) == 0))
