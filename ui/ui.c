@@ -139,6 +139,7 @@ static struct {
 	lv_obj_t *l_finp;		/* F-INP: the keypad (2026-12-11) */
 	lv_obj_t *l_txf;	/* SPLIT TX n.nnn.nnn mode on the scope, top left, with split (2026-11-20) */
 	lv_obj_t *l_dvrx;	/* DV received: caller, UR, RPT1, message, bottom left of the scope (2026-12-11) */
+	lv_obj_t *l_dvtx;	/* DV: the route the rig transmits with, above the received lines (2026-12-14) */
 	uint32_t dvrx_seq;	/* the caller shown (radio_state dv.rx_seq) */
 	uint32_t dvrx_from;	/* lv_tick_get() it was last heard */
 	uint32_t rxsel_next;	/* next ask of VFO Main/Sub Band */
@@ -688,6 +689,25 @@ static void update_dvrx(void)
 	char line[160];
 	const bool busy = G.st.dv.rx_status.valid &&
 		(G.st.dv.rx_status.value & (RADIO_DV_RX_VOICE | RADIO_DV_RX_SIGNAL)) != 0;
+
+	// The route the rig transmits with (addition 75, 2026-12-14), in DV, caller or not
+	{
+		const bool dv = m->valid && strcmp(m->name, "DV") == 0;
+		char tx[64];
+		char shown[72];
+		enum dv_route k = DV_NONE;
+
+		if (dv && G.st.dv.tx_valid)
+			k = dv_route_text(G.st.dv.ur, G.st.dv.r1, G.st.dv.r2, tx, sizeof(tx));
+		if (k == DV_NONE) {
+			lv_obj_add_flag(G.l_dvtx, LV_OBJ_FLAG_HIDDEN);
+		} else {
+			snprintf(shown, sizeof(shown), "TX %s", tx);
+			set_text_if(G.l_dvtx, shown);
+			lv_obj_set_style_text_color(G.l_dvtx, lv_color_hex(dv_route_is_command(k) ? C_AMBER : C_ACCENT), 0);
+			lv_obj_remove_flag(G.l_dvtx, LV_OBJ_FLAG_HIDDEN);
+		}
+	}
 
 	// A caller heard only before the connect is not shown (2026-12-13): the rig keeps its
 	// last caller, from when is not known
@@ -2372,6 +2392,16 @@ static void build_scope(lv_obj_t *scr, int32_t spec_h, int32_t wf_h)
 	lv_obj_set_style_pad_hor(G.l_dvrx, U(4), 0);
 	lv_obj_align(G.l_dvrx, LV_ALIGN_BOTTOM_LEFT, U(4), -U(18));
 	lv_obj_add_flag(G.l_dvrx, LV_OBJ_FLAG_HIDDEN);
+
+	// The route the rig transmits with (core addition 75, 2026-12-14): one line on its own
+	// place above the two received lines, there whether a caller shows or not, so nothing
+	// moves; amber for Echo / Info / Unlink (commands to the repeater, no QSO)
+	G.l_dvtx = label(G.scope.spec, G.f_med, C_ACCENT, "");
+	lv_obj_set_style_bg_color(G.l_dvtx, lv_color_hex(C_BG), 0);
+	lv_obj_set_style_bg_opa(G.l_dvtx, LV_OPA_70, 0);
+	lv_obj_set_style_pad_hor(G.l_dvtx, U(4), 0);
+	lv_obj_align(G.l_dvtx, LV_ALIGN_BOTTOM_LEFT, U(4), -U(18) - 2 * lv_font_get_line_height(G.f_med) - U(4));
+	lv_obj_add_flag(G.l_dvtx, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void build_bottom(lv_obj_t *scr)

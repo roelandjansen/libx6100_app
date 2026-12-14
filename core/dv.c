@@ -167,6 +167,43 @@ const char *dv_route_name(enum dv_route kind)
 }
 
 //
+// Addition 75 (2026-12-14): the route the rig transmits with as one line, for clients
+// that show it all the time (the app, x6100_trx): "Gateway CQ via PI1UTR B",
+// "Reflector REF030 C via PI1UTR B", "Call PA3XYZ via PI1UTR B", "Echo via PI1UTR B";
+// without a repeater in R1 the route alone. Returns the kind, DV_NONE when UR is empty
+//
+
+enum dv_route dv_route_text(const char *ur, const char *r1, const char *r2, char *out, size_t size)
+{
+	char target[DV_FIELD + 1] = "";
+	char rpt[DV_FIELD + 1];
+	enum dv_route kind;
+	size_t n;
+
+	if (size == 0)
+		return DV_NONE;
+	out[0] = '\0';
+	if (ur == NULL || r2 == NULL || ur[0] == '\0' || strspn(ur, " ") == strlen(ur))
+		return DV_NONE;
+	kind = dv_route_of(ur, r2, target);
+	for (n = strlen(target); n > 0 && target[n - 1] == ' '; n--)
+		target[n - 1] = '\0';
+	dv_field(rpt, r1 != NULL ? r1 : "");
+	for (n = strlen(rpt); n > 0 && rpt[n - 1] == ' '; n--)
+		rpt[n - 1] = '\0';
+	snprintf(out, size, "%s%s%s%s%s", dv_route_name(kind), target[0] != '\0' ? " " : "", target,
+		rpt[0] != '\0' ? " via " : "", rpt);
+	return kind;
+}
+
+// Addition 75: a route that is a command to the repeater, no QSO (Unlink, Info, Echo):
+// a client marks it, so a call does not go out on it by mistake
+bool dv_route_is_command(enum dv_route kind)
+{
+	return kind == DV_UNLINK || kind == DV_INFO || kind == DV_ECHO;
+}
+
+//
 // The book (addition 65): repeaters, reflectors and calls used, newest first. See dv.h
 //
 

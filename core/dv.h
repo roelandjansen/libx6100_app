@@ -65,6 +65,12 @@ enum dv_route dv_route_of(const char *ur, const char *r2, char target[DV_FIELD +
 // A route kind's name for a list ("Local CQ", "Gateway CQ", ...)
 const char *dv_route_name(enum dv_route kind);
 
+// Addition 75: the route UR / R1 / R2 make, as one line ("Gateway CQ via PI1UTR B",
+// "Reflector REF030 C via PI1UTR B"); DV_NONE and "" when UR is empty. Unlink, Info and
+// Echo are commands to the repeater (dv_route_is_command): clients mark them
+enum dv_route dv_route_text(const char *ur, const char *r1, const char *r2, char *out, size_t size);
+bool dv_route_is_command(enum dv_route kind);
+
 //
 // The book (addition 65): the repeaters, reflectors and calls used, learned from what the
 // rig transmits with (its own DR mode or a client's route), newest first, so a client

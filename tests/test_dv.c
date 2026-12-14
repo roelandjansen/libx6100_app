@@ -70,6 +70,26 @@ static void test_of(void)
 	CHECK(dv_route_of("       I", "PI1UTR G", t) == DV_INFO);
 	CHECK(dv_route_of("PA3MET  ", "PI1UTR G", t) == DV_CALL && strcmp(t, "PA3MET  ") == 0);
 	CHECK(dv_route_of("        ", "        ", t) == DV_NONE);
+
+	// Addition 75: the route as one line, for clients that show it all the time
+	{
+		char l[64];
+
+		CHECK(dv_route_text("CQCQCQ  ", "PI1UTR B", "PI1UTR G", l, sizeof(l)) == DV_GATEWAY
+			&& strcmp(l, "Gateway CQ via PI1UTR B") == 0);
+		CHECK(dv_route_text("CQCQCQ  ", "PI1UTR B", "        ", l, sizeof(l)) == DV_LOCAL
+			&& strcmp(l, "Local CQ via PI1UTR B") == 0);
+		CHECK(dv_route_text("REF030CL", "PI1UTR B", "PI1UTR G", l, sizeof(l)) == DV_LINK
+			&& strcmp(l, "Reflector REF030 C via PI1UTR B") == 0);
+		CHECK(dv_route_text("PA3MET  ", "PI1UTR B", "PI1UTR G", l, sizeof(l)) == DV_CALL
+			&& strcmp(l, "Call PA3MET via PI1UTR B") == 0);
+		CHECK(dv_route_text("       E", "PI1UTR B", "PI1UTR G", l, sizeof(l)) == DV_ECHO
+			&& strcmp(l, "Echo via PI1UTR B") == 0 && dv_route_is_command(DV_ECHO));
+		CHECK(dv_route_text("CQCQCQ  ", "        ", "        ", l, sizeof(l)) == DV_LOCAL
+			&& strcmp(l, "Local CQ") == 0);
+		CHECK(dv_route_text("        ", "PI1UTR B", "PI1UTR G", l, sizeof(l)) == DV_NONE && l[0] == '\0');
+		CHECK(!dv_route_is_command(DV_GATEWAY) && dv_route_is_command(DV_UNLINK) && dv_route_is_command(DV_INFO));
+	}
 	CHECK(strcmp(dv_route_name(DV_GATEWAY), "Gateway CQ") == 0);
 }
 
