@@ -16,6 +16,7 @@
 
 #include "core/audio_rx.h"
 #include "core/dv.h"
+#include "core/rig.h"
 #include "core/rigfile.h"
 #include "ui/ui_chooser.h"
 #include "ui/ui_meter.h"
@@ -95,6 +96,7 @@ static struct {
 	lv_obj_t *l_att;
 	lv_obj_t *l_pre;
 	lv_obj_t *l_split;
+	lv_obj_t *l_ant;
 
 	//
 	// Scope
@@ -1865,6 +1867,69 @@ static void on_pre(lv_event_t *e)
 }
 
 //
+// Antenna (2026-12-14): ANT1 ... the rig file's Max (IC-785x and 7760 ANT1-4), and on the
+// long press ANT-RX I/O OFF / A / B (16 53, IC-785x: RX Antenna settable with Max 2) or
+// else RX-ANT of the antenna in use (12 aa rr, where the rig sends that byte)
+//
+
+#define ANT_SHOWN() rx_shown("Antenna", offsetof(struct radio_rx, antenna), &G.st.antenna)
+#define ANT_RX_SHOWN() rx_shown("Antenna", offsetof(struct radio_rx, antenna_rx), &G.st.antenna_rx)
+#define RX_IO_SHOWN() rx_shown("RX Antenna", offsetof(struct radio_rx, rx_antenna), &G.st.rx_antenna)
+
+static const struct rig_cmd *ant_cmd(void)
+{
+	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
+
+	return r != NULL ? rigfile_cmd(r, "Antenna") : NULL;
+}
+
+static const struct rig_cmd *rx_io_cmd(void)
+{
+	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
+	const struct rig_cmd *c = r != NULL ? rigfile_cmd(r, "RX Antenna") : NULL;
+
+	return c != NULL && c->set && c->max >= 2 ? c : NULL;
+}
+
+// The selected receiver's where the command is per receiver, as the choosers
+static void set_shown(const char *type, int value)
+{
+	const int rx = cmd_rx(type);
+
+	if (rx >= 0)
+		G.ops.set_value_rx(G.ops.ctx, type, rx, value);
+	else
+		G.ops.set_value(G.ops.ctx, type, value);
+}
+
+static void on_ant(lv_event_t *e)
+{
+	const struct rig_cmd *c = ant_cmd();
+	const struct radio_value *v = ANT_SHOWN();
+	const int last = c != NULL && c->max > 0 ? c->max : 1;
+
+	(void)e;
+	if (c == NULL || !c->set)
+		return;
+	set_shown("Antenna", v->valid && v->value >= 0 && v->value < last ? v->value + 1 : 0);
+}
+
+static void on_ant_long(lv_event_t *e)
+{
+	const struct rig_cmd *io = rx_io_cmd();
+	const struct radio_value *v;
+
+	(void)e;
+	if (io != NULL) {	/* the 785x refuses RX-ANT (12 aa 01) with I/O A set */
+		v = RX_IO_SHOWN();
+		set_shown("RX Antenna", v->valid && v->value >= 0 && v->value < io->max ? v->value + 1 : 0);
+	} else if (ant_cmd() != NULL && ANT_RX_SHOWN()->valid) {
+		v = ANT_RX_SHOWN();
+		G.ops.set_value(G.ops.ctx, RIG_RX_ANT, v->value != 0 ? 0 : 1);
+	}
+}
+
+//
 // AGC Status names. Icom: 1 FAST, 2 MID, 3 SLOW. The X6100 (libx6100
 // x6100_trx CI-V map) puts AUTO on 2 and reads OFF as 0; OFF cannot be
 // set over CI-V (rig file range 1-3), so it is shown but not offered.
@@ -2558,6 +2623,20 @@ static void build_freq(lv_obj_t *scr)
 		lv_obj_set_style_text_align(G.l_split, LV_TEXT_ALIGN_RIGHT, 0);
 	}
 	lv_obj_add_flag(G.l_split, LV_OBJ_FLAG_HIDDEN);
+	// ANT: a tap the next antenna, a long press RX-I/O OFF / A / B (IC-785x) or RX-ANT
+	// (IC-7610, 7760), as wfba2's ANT key (2026-12-14)
+	G.l_ant = label(r, G.f_med, C_DIM, "");
+	lv_obj_add_flag(G.l_ant, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_set_ext_click_area(G.l_ant, U(8));
+	lv_obj_add_event_cb(G.l_ant, on_ant, LV_EVENT_SHORT_CLICKED, NULL);
+	lv_obj_add_event_cb(G.l_ant, on_ant_long, LV_EVENT_LONG_PRESSED, NULL);
+	{
+		static const char *const ant[] = { "ANT1", "ANT4 RX", "ANT4 IO-B" };
+
+		fix_width(G.l_ant, G.f_med, ant, sizeof(ant) / sizeof(ant[0]));
+		lv_obj_set_style_text_align(G.l_ant, LV_TEXT_ALIGN_RIGHT, 0);
+	}
+	lv_obj_add_flag(G.l_ant, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void build_scope(lv_obj_t *scr, int32_t spec_h, int32_t wf_h)
@@ -3053,6 +3132,23 @@ static void update_lines(void)
 		lv_obj_remove_flag(G.l_pre, LV_OBJ_FLAG_HIDDEN);
 	} else {
 		lv_obj_add_flag(G.l_pre, LV_OBJ_FLAG_HIDDEN);
+	}
+
+	if (ant_cmd() != NULL && ANT_SHOWN()->valid) {
+		const struct radio_value *a = ANT_SHOWN();
+		const struct radio_value *io = RX_IO_SHOWN();
+		const bool rx_ant = ANT_RX_SHOWN()->valid && ANT_RX_SHOWN()->value != 0;
+		const bool rx_io = rx_io_cmd() != NULL && io->valid && io->value > 0;
+
+		// ANT2 RX: RX-ANT on; ANT1 IO-A / IO-B: the 785x's ANT-RX I/O. Amber where the
+		// receive path leaves the antenna in use
+		snprintf(buf, sizeof(buf), "ANT%d%s%s", a->value + 1, rx_ant ? " RX" : "",
+				rx_io ? (io->value == 1 ? " IO-A" : " IO-B") : "");
+		set_text_fixed(G.l_ant, buf);
+		lv_obj_set_style_text_color(G.l_ant, lv_color_hex(rx_ant || rx_io ? C_AMBER : C_DIM), 0);
+		lv_obj_remove_flag(G.l_ant, LV_OBJ_FLAG_HIDDEN);
+	} else {
+		lv_obj_add_flag(G.l_ant, LV_OBJ_FLAG_HIDDEN);
 	}
 
 	if (r != NULL && rigfile_cmd(r, "Split/Duplex") != NULL) {

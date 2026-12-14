@@ -283,6 +283,8 @@ static void fake_state(void)
 	G.st.agc = (struct radio_value){ true, 2 };
 	G.st.preamp = (struct radio_value){ true, 1 };
 	G.st.attenuator = (struct radio_value){ true, 0 };
+	G.st.antenna = (struct radio_value){ true, 1 };	/* ANT2 IO-A where the rig has them */
+	G.st.rx_antenna = (struct radio_value){ true, 1 };
 	G.st.transmit = (struct radio_value){ true, G.tx ? 1 : 0 };
 	G.st.split = (struct radio_value){ true, 0 };
 	if (G.tx) {
@@ -354,7 +356,9 @@ int main(int argc, char **argv)
 	G.tx = strcmp(what, "tx") == 0;
 	G.refusing = strcmp(what, "refuse1") == 0 ? 1 : strcmp(what, "refuse2") == 0 ? 2 : 0;
 	G.dv = strcmp(what, "dv") == 0 || strcmp(what, "dvrx") == 0 || strcmp(what, "dvinfo") == 0;
-	G.rig_ok = rigfile_load(&G.rig, "rigs/X6100.rig", err, sizeof(err)) == 0;
+	// UI_PREVIEW_RIG=rigs/IC-785x.rig: another rig (2026-12-14: the ANT tag)
+	G.rig_ok = rigfile_load(&G.rig, getenv("UI_PREVIEW_RIG") != NULL ? getenv("UI_PREVIEW_RIG") : "rigs/X6100.rig",
+			err, sizeof(err)) == 0;
 	fake_state();
 
 	memset(&font, 0, sizeof(font));
