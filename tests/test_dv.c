@@ -358,6 +358,13 @@ static void test_access(void)
 	snprintf(st.rx[0].mode[0].name, sizeof(st.rx[0].mode[0].name), "FM");
 	CHECK(!dv_access_from(&st, &a));
 	snprintf(st.rx[0].mode[0].name, sizeof(st.rx[0].mode[0].name), "DV");
+	// IC-9700 with SUB selected: rx[0] is SUB then, not learned
+	st.receivers = 2;
+	st.rx_selected.valid = true;
+	st.rx_selected.value = 1;
+	CHECK(!dv_access_from(&st, &a));
+	st.rx_selected.value = 0;
+	CHECK(dv_access_from(&st, &a));
 
 	// The book: newest first, a repeater once, a change of frequency replaces it
 	memset(&b, 0, sizeof(b));

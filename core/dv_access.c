@@ -12,6 +12,11 @@
 
 #include "model/radio_state.h"
 
+bool dv_access_main_selected(const struct radio_state *st)
+{
+	return st->receivers < 2 || st->rx_absolute || !st->rx_selected.valid || st->rx_selected.value != 1;
+}
+
 bool dv_access_from(const struct radio_state *st, struct dv_access *out)
 {
 	const struct radio_rx *m = &st->rx[0];
@@ -19,6 +24,8 @@ bool dv_access_from(const struct radio_state *st, struct dv_access *out)
 	int dup;
 
 	memset(out, 0, sizeof(*out));
+	if (!dv_access_main_selected(st))
+		return false;
 	if (!m->mode[0].valid || strcmp(m->mode[0].name, "DV") != 0 || !m->freq_valid[0] || m->freq_hz[0] == 0)
 		return false;
 	if (!st->dv.tx_valid || !dv_gateway_of(st->dv.r1, gw))

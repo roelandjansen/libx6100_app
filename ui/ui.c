@@ -764,8 +764,9 @@ static void on_dv_chosen(int idx, void *ud)
 	(void)ud;
 	if (idx < 0 || (size_t)idx >= G_DVC.n || G.ops.set_dv_tx == NULL)
 		return;
-	if (G_DVC.acc[idx] >= 0 && G_DVC.acc[idx] < G.dv_access.n) {
-		dva_pick(&G.dv_access.e[G_DVC.acc[idx]]);
+	if (G_DVC.acc[idx] >= 0) {	/* an access repeater; the "select MAIN first" row: nothing */
+		if (G_DVC.acc[idx] < G.dv_access.n && dv_access_main_selected(&G.st))
+			dva_pick(&G.dv_access.e[G_DVC.acc[idx]]);
 		return;
 	}
 	if (G_DVC.typed[idx]) {
@@ -825,7 +826,12 @@ void ui_dv_routes_open(void)
 		dvc_add(C_FIXED[i], NULL);
 	// Access repeaters (addition 79): another one to key into, with its frequency and
 	// shift ("Use PI1ALK C  145.7375 -0.6"); not the one in R1 now
-	for (int i = 0; i < G.dv_access.n && G_DVC.n < UI_CHOOSER_MAX; i++) {
+	if (G.dv_access.n > 0 && !dv_access_main_selected(&G.st)) {	/* a pick would go to SUB */
+		dvc_add(DV_NONE, NULL);
+		snprintf(G_DVC.text[G_DVC.n - 1], sizeof(G_DVC.text[0]), "Repeaters: select MAIN first");
+		G_DVC.acc[G_DVC.n - 1] = G.dv_access.n;	/* out of range: nothing happens */
+	}
+	for (int i = 0; i < G.dv_access.n && G_DVC.n < UI_CHOOSER_MAX && dv_access_main_selected(&G.st); i++) {
 		char t[48];
 
 		if (strcmp(G.dv_access.e[i].rpt, G.st.dv.r1) == 0)
