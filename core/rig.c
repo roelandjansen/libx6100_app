@@ -1947,9 +1947,11 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 			return RADIO_CHG_FLAGS;
 		}
 		if (strcmp(type, "DV RX GPS") == 0) {
-			// Addition 70: the D-PRS position (data number 00 first); FF: none heard
+			// Addition 70: the D-PRS position, with or without the data number 00 first (the
+			// position starts with the call in ASCII, never 00); FF: none heard
 			struct dv_position pos;
-			const bool ok = dl >= 2 && d[0] == 0x00 && dv_position_parse(d + 1, dl - 1, &pos);
+			const size_t sk = dl >= 1 && d[0] == 0x00 ? 1 : 0;
+			const bool ok = dl > sk && d[0] != 0xff && dv_position_parse(d + sk, dl - sk, &pos);
 
 			if (!ok) {
 				if (!r->st.dv.gps_valid)
@@ -2610,10 +2612,8 @@ static bool dvrx_tick(struct rig *r, int64_t now_ms)
 	it.arg = true;
 	it.val[0] = 0x02;	/* read: 02 (01 writes; the IC-9700 refused 01 reads, trace 2026-12-11) */
 	it.vlen = 1;
-	if (cmd == r->dvrx_cmd[3]) {
-		it.val[1] = 0x00;	/* the position: data number 00 (D-PRS position) */
-		it.vlen = 2;
-	}
+	// DV RX GPS (20 03) as 20 04: 02 alone. The IC-9700 refused 02 00 (FA, the data number
+	// 00 asked with; trace 2026-12-16), which only fakerig took
 	r->dvrx_pending++;
 	send_item(r, &it);
 	return true;

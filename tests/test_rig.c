@@ -2995,9 +2995,10 @@ static void test_dv_rx(void)
 		CHECK(G_RIG.st.dv.rx_valid && G_RIG.st.dv.rx_seq == 2);
 	}
 
-	// Addition 70: the GPS position (20 03 02 00) and GPS message (20 04 02) read in DV and decoded
+	// Addition 70: the GPS position (20 03 02; 02 00 the IC-9700 refused, 2026-12-16) and GPS
+	// message (20 04 02) read in DV and decoded, the position with or without the data number 00
 	{
-		static const uint8_t C_READ_GPS[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x20, 0x03, 0x02, 0x00, 0xfd };
+		static const uint8_t C_READ_GPS[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x20, 0x03, 0x02, 0xfd };
 		static const uint8_t C_READ_GPSM[] = { 0xfe, 0xfe, 0xa2, 0xe1, 0x20, 0x04, 0x02, 0xfd };
 		static const uint8_t C_GPS[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x20, 0x03, 0x02, 0x00,
 			'P', 'A', '3', 'X', 'Y', 'Z', '-', '7', ' ', '/', '>',
@@ -3027,6 +3028,18 @@ static void test_dv_rx(void)
 
 			feed(C_GPSM_FF, sizeof(C_GPSM_FF));
 			CHECK(G_RIG.st.dv.gps_msg_valid && strcmp(G_RIG.st.dv.gps_msg_call, "PD0TVA") == 0 && G_RIG.st.dv.gps_msg[0] == '\0');
+		}
+		{
+			// The same position without the data number 00
+			static const uint8_t C_GPS_NO00[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x20, 0x03, 0x02,
+				'P', 'J', '4', 'N', 'X', '-', '2', ' ', ' ', '/', '>',
+				0x12, 0x09, 0x63, 0x40, 0x01, 0x00, 0x68, 0x12, 0x93, 0x40, 0x00,
+				0x00, 0x01, 0x23, 0x00, 0x00, 0x90, 0x00, 0x01, 0x05,
+				0x20, 0x26, 0x12, 0x16, 0x19, 0x20, 0x07, 0x05, 0x02, 0x03, 0x00, 0xfd };
+
+			feed(C_GPS_NO00, sizeof(C_GPS_NO00));
+			CHECK(G_RIG.st.dv.gps_valid && strcmp(G_RIG.st.dv.gps_call, "PJ4NX-2") == 0);
+			CHECK(G_RIG.st.dv.gps_lat > 12.15 && G_RIG.st.dv.gps_lat < 12.17 && G_RIG.st.dv.gps_lon < -68.2);
 		}
 		feed(C_NO_GPS, sizeof(C_NO_GPS));
 		CHECK(!G_RIG.st.dv.gps_valid);
