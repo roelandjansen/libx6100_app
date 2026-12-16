@@ -16,6 +16,7 @@
 
 #include "core/audio_rx.h"
 #include "core/dv.h"
+#include "core/dv_card.h"
 #include "core/rig.h"
 #include "core/rigfile.h"
 #include "ui/ui_chooser.h"
@@ -145,6 +146,18 @@ static struct {
 	lv_obj_t *l_dvtx;	/* DV: the route the rig transmits with, above the received lines (2026-12-14) */
 	uint32_t dvrx_seq;	/* the caller shown (radio_state dv.rx_seq) */
 	uint32_t dvrx_from;	/* lv_tick_get() it was last heard */
+
+	//
+	// The D-STAR caller card (core addition 78, 2026-12-16): over the top left of the
+	// spectrum for a while when a caller is heard, as the IC-9700's own pop-up; a tap closes it
+	//
+	lv_obj_t *dvc;
+	lv_obj_t *dvc_call;
+	lv_obj_t *dvc_st;
+	lv_obj_t *dvc_body;
+	lv_obj_t *dvc_tx;
+	lv_obj_t *dvc_rpt;
+	dv_card_timer_t dvc_timer;
 	uint32_t rxsel_next;	/* next ask of VFO Main/Sub Band */
 	int route;		/* the choice in C_ROUTES: 0 the selected receiver (follows it), else AUDIO_ROUTE_* + 1 */
 	int route_sent;		/* AUDIO_ROUTE_* as last sent to the session, the new session starts at AUTO */
@@ -886,6 +899,66 @@ static void update_dvrx(void)
 	set_text_if(G.l_dvrx, line);
 	lv_obj_set_style_text_color(G.l_dvrx, lv_color_hex(busy ? C_GREEN : C_DIM), 0);
 	lv_obj_remove_flag(G.l_dvrx, LV_OBJ_FLAG_HIDDEN);
+}
+
+
+//
+// The D-STAR caller card (core addition 78, 2026-12-16): the core's fields and timing
+// (dv_card_make / dv_card_due), as x6100_trx's and wfba2's; in DV only
+//
+
+static void on_dv_card(lv_event_t *e)
+{
+	(void)e;
+	dv_card_close(&G.dvc_timer);
+	lv_obj_add_flag(G.dvc, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void update_dvcard(void)
+{
+	const struct radio_mode *m = &G.st.rx[act_rx()].mode[0];
+	const bool dv = m->valid && strcmp(m->name, "DV") == 0;
+	const bool due = dv_card_due(&G.dvc_timer, &G.st, (int64_t)lv_tick_get(), DV_CARD_HOLD_S);
+	dv_card_t c;
+	char body[160];
+	char rpt[40];
+	int k = 0;
+
+	if (!dv || !due || !dv_card_make(&G.st, &c)) {
+		lv_obj_add_flag(G.dvc, LV_OBJ_FLAG_HIDDEN);
+		return;
+	}
+	set_text_if(G.dvc_call, c.call);
+	lv_obj_set_style_text_color(G.dvc_call, lv_color_hex(c.receiving ? C_GREEN : C_TEXT), 0);
+	set_text_if(G.dvc_st, c.receiving ? "RX" : "heard");
+	lv_obj_set_style_text_color(G.dvc_st, lv_color_hex(c.receiving ? C_GREEN : C_DIM), 0);
+
+	body[0] = '\0';
+	if (c.msg[0] != '\0')
+		k += snprintf(body + k, sizeof(body) - (size_t)k, "%s", c.msg);
+	if (c.pos_valid && k >= 0 && (size_t)k < sizeof(body))
+		k += snprintf(body + k, sizeof(body) - (size_t)k, "%s%s  %s", k > 0 ? "\n" : "", c.lat, c.lon);
+	if (c.dist_valid && k >= 0 && (size_t)k < sizeof(body))
+		k += snprintf(body + k, sizeof(body) - (size_t)k, "%s%.0f km  %03d\xc2\xb0  %s", k > 0 ? "\n" : "", c.km, c.bearing,
+			c.locator);
+	else if (c.pos_valid && k >= 0 && (size_t)k < sizeof(body))
+		snprintf(body + k, sizeof(body) - (size_t)k, "%s%s", k > 0 ? "\n" : "", c.locator);
+	set_text_if(G.dvc_body, body);
+	lv_obj_update_flag(G.dvc_body, LV_OBJ_FLAG_HIDDEN, body[0] == '\0');
+
+	if (c.tx_kind != DV_NONE) {
+		char tx[72];
+
+		snprintf(tx, sizeof(tx), "TX %s", c.tx);
+		set_text_if(G.dvc_tx, tx);
+		lv_obj_set_style_text_color(G.dvc_tx, lv_color_hex(dv_route_is_command(c.tx_kind) ? C_AMBER : C_ACCENT), 0);
+	}
+	lv_obj_update_flag(G.dvc_tx, LV_OBJ_FLAG_HIDDEN, c.tx_kind == DV_NONE);
+	snprintf(rpt, sizeof(rpt), "R1 %s  to %s", c.r1, c.ur);
+	set_text_if(G.dvc_rpt, rpt);
+	lv_obj_remove_flag(G.dvc, LV_OBJ_FLAG_HIDDEN);
+	lv_obj_add_flag(G.l_dvrx, LV_OBJ_FLAG_HIDDEN);	/* the card carries them */
+	lv_obj_add_flag(G.l_dvtx, LV_OBJ_FLAG_HIDDEN);
 }
 
 //
@@ -2695,6 +2768,44 @@ static void build_scope(lv_obj_t *scr, int32_t spec_h, int32_t wf_h)
 	lv_obj_set_style_pad_hor(G.l_dvtx, U(4), 0);
 	lv_obj_align(G.l_dvtx, LV_ALIGN_BOTTOM_LEFT, U(4), -U(18) - 2 * lv_font_get_line_height(G.f_med) - U(4));
 	lv_obj_add_flag(G.l_dvtx, LV_OBJ_FLAG_HIDDEN);
+
+	// The caller card (core addition 78, 2026-12-16): in the place of the DV lines (bottom
+	// left of the spectrum, which it hides while it shows: it carries the same),
+	// a column: the call large with RX / HEARD, the message, position,
+	// distance, the TX route, R1 / UR. A tap closes it till the next transmission
+	G.dvc = lv_obj_create(G.scope.spec);
+	lv_obj_remove_style_all(G.dvc);
+	lv_obj_set_size(G.dvc, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_color(G.dvc, lv_color_hex(C_PANEL), 0);
+	lv_obj_set_style_bg_opa(G.dvc, LV_OPA_COVER, 0);
+	lv_obj_set_style_border_color(G.dvc, lv_color_hex(C_ACCENT), 0);
+	lv_obj_set_style_border_width(G.dvc, U(3), 0);
+	lv_obj_set_style_border_side(G.dvc, LV_BORDER_SIDE_LEFT, 0);
+	lv_obj_set_style_radius(G.dvc, U(4), 0);
+	lv_obj_set_style_pad_all(G.dvc, U(6), 0);
+	lv_obj_set_style_pad_left(G.dvc, U(10), 0);
+	lv_obj_set_style_pad_row(G.dvc, U(1), 0);
+	lv_obj_set_flex_flow(G.dvc, LV_FLEX_FLOW_COLUMN);
+	lv_obj_align(G.dvc, LV_ALIGN_BOTTOM_LEFT, U(4), -U(18));	/* the DV lines' place, growing up */
+	lv_obj_add_flag(G.dvc, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_set_ext_click_area(G.dvc, U(8));
+	lv_obj_add_event_cb(G.dvc, on_dv_card, LV_EVENT_CLICKED, NULL);
+	{
+		lv_obj_t *head = lv_obj_create(G.dvc);
+
+		lv_obj_remove_style_all(head);
+		lv_obj_set_size(head, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+		lv_obj_set_flex_flow(head, LV_FLEX_FLOW_ROW);
+		lv_obj_set_flex_align(head, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+		lv_obj_set_style_pad_column(head, U(8), 0);
+		lv_obj_remove_flag(head, LV_OBJ_FLAG_CLICKABLE);
+		G.dvc_call = label(head, G.f_large, C_TEXT, "");
+		G.dvc_st = label(head, G.f_med, C_DIM, "");
+	}
+	G.dvc_body = label(G.dvc, G.f_med, C_TEXT, "");
+	G.dvc_tx = label(G.dvc, G.f_med, C_ACCENT, "");
+	G.dvc_rpt = label(G.dvc, G.f_med, C_DIM, "");
+	lv_obj_add_flag(G.dvc, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void build_bottom(lv_obj_t *scr)
@@ -3550,4 +3661,5 @@ void ui_poll(void)
 	update_overlay();
 	dv_learn();	/* D-STAR: the routes used, 2026-12-10 */
 	update_dvrx();	/* D-STAR: what is received, 2026-12-11 */
+	update_dvcard();	/* D-STAR: the caller card, 2026-12-16 */
 }

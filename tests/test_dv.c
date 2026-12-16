@@ -10,6 +10,8 @@
 #include <string.h>
 
 #include "core/dv.h"
+#include "core/dv_card.h"
+#include "model/radio_state.h"
 
 static int G_FAILS;
 
@@ -248,6 +250,77 @@ static void test_distance(void)
 	CHECK(km < 1e-6);
 }
 
+// Addition 78: the caller card's fields and timing (open on a receive start or a new caller
+// heard while connected, hold after the last receiving pass, closed by hand till the next)
+static void test_card(void)
+{
+	static struct radio_state st;
+	dv_card_timer_t t;
+	dv_card_t c;
+
+	memset(&st, 0, sizeof(st));
+	memset(&t, 0, sizeof(t));
+	CHECK(!dv_card_make(&st, &c) && !dv_card_due(&t, &st, 0, DV_CARD_HOLD_S));
+
+	// The first read after the connect: a caller from before, not shown
+	st.dv.rx_valid = true;
+	st.dv.rx_seq = 1;
+	memcpy(st.dv.rx_call, "PJ4NX   ", 9);
+	memcpy(st.dv.rx_note, "705 ", 5);
+	memcpy(st.dv.rx_ur, "CQCQCQ  ", 9);
+	memcpy(st.dv.rx_r1, "PI1UTR G", 9);
+	CHECK(!dv_card_make(&st, &c) && !dv_card_due(&t, &st, 1000, DV_CARD_HOLD_S));
+
+	// Receiving: heard now, the card opens and holds while receiving
+	st.dv.rx_seen = true;
+	st.dv.rx_status.valid = true;
+	st.dv.rx_status.value = RADIO_DV_RX_VOICE | RADIO_DV_RX_SIGNAL;
+	CHECK(dv_card_due(&t, &st, 2000, DV_CARD_HOLD_S) && dv_card_due(&t, &st, 9000, DV_CARD_HOLD_S));
+	CHECK(dv_card_make(&st, &c) && strcmp(c.call, "PJ4NX /705") == 0 && c.receiving && strcmp(c.ur, "CQCQCQ") == 0);
+	CHECK(!c.pos_valid && !c.dist_valid && c.tx_kind == DV_NONE);
+
+	// Its own position (PJ4NX-2) and the rig's: position, locator, distance
+	st.dv.gps_valid = true;
+	snprintf(st.dv.gps_call, sizeof(st.dv.gps_call), "PJ4NX-2");
+	st.dv.gps_lat = 12.0 + 9.630 / 60.0;
+	st.dv.gps_lon = -(68.0 + 12.940 / 60.0);
+	dv_locator(st.dv.gps_lat, st.dv.gps_lon, st.dv.gps_locator);
+	st.dv.my_pos_valid = true;
+	st.dv.my_lat = 52.021;
+	st.dv.my_lon = 5.072;
+	st.dv.tx_valid = true;
+	memcpy(st.dv.ur, "CQCQCQ  ", 9);
+	memcpy(st.dv.r1, "PI1UTR B", 9);
+	memcpy(st.dv.r2, "        ", 9);
+	CHECK(dv_card_make(&st, &c) && c.pos_valid && c.dist_valid && c.km > 7700.0 && c.km < 7900.0);
+	CHECK(c.bearing >= 255 && c.bearing <= 275 && strcmp(c.locator, "FK52VD") == 0 && c.tx_kind == DV_LOCAL);
+	CHECK(strstr(c.lat, "N") != NULL && strstr(c.lon, "W") != NULL);
+	snprintf(st.dv.gps_call, sizeof(st.dv.gps_call), "PA3XYZ-7");	/* another station's: not the caller's */
+	CHECK(dv_card_make(&st, &c) && !c.pos_valid && !c.dist_valid);
+
+	// The transmission ends: held 10 s after the last receiving pass (9 s), then gone
+	st.dv.rx_status.value = 0;
+	CHECK(dv_card_due(&t, &st, 18999, DV_CARD_HOLD_S) && !dv_card_due(&t, &st, 19000, DV_CARD_HOLD_S));
+
+	// Closed by hand while receiving: stays closed till the next transmission
+	st.dv.rx_status.value = RADIO_DV_RX_VOICE;
+	CHECK(dv_card_due(&t, &st, 30000, DV_CARD_HOLD_S));
+	dv_card_close(&t);
+	CHECK(!dv_card_due(&t, &st, 31000, DV_CARD_HOLD_S));
+	st.dv.rx_status.value = 0;
+	CHECK(!dv_card_due(&t, &st, 32000, DV_CARD_HOLD_S));
+	st.dv.rx_status.value = RADIO_DV_RX_SIGNAL;
+	CHECK(dv_card_due(&t, &st, 40000, DV_CARD_HOLD_S));
+
+	// A new caller read (no status seen) opens it too; hold 0: never
+	st.dv.rx_status.value = 0;
+	dv_card_close(&t);
+	st.dv.rx_seq = 2;
+	CHECK(dv_card_due(&t, &st, 50000, DV_CARD_HOLD_S) && !dv_card_due(&t, &st, 60000, DV_CARD_HOLD_S));
+	st.dv.rx_seq = 3;
+	CHECK(!dv_card_due(&t, &st, 70000, 0));
+}
+
 int main(void)
 {
 	test_make();
@@ -255,6 +328,7 @@ int main(void)
 	test_book();
 	test_position();
 	test_distance();
+	test_card();
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_dv: %d failure(s)\n", G_FAILS);
 		return EXIT_FAILURE;
