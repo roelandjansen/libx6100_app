@@ -14,7 +14,7 @@
 
 bool dv_access_main_selected(const struct radio_state *st)
 {
-	return st->receivers < 2 || st->rx_absolute || !st->rx_selected.valid || st->rx_selected.value != 1;
+	return st->receivers < 2 || !st->rx_selected.valid || st->rx_selected.value != 1;
 }
 
 bool dv_access_from(const struct radio_state *st, struct dv_access *out)

@@ -41,8 +41,8 @@ struct dv_access_book {
 bool dv_access_from(const struct radio_state *st, struct dv_access *out);
 
 //
-// MAIN is the selected receiver (or the rig has one, or its rx[0] is MAIN always): only
-// then are rx[0], the duplex read and a pick's 07 and frequency MAIN's. The IC-9700
+// MAIN is the selected receiver (or the rig has one receiver): only then are the duplex
+// read (0F / 0C) and a pick's 07 MAIN's, also where rx[0] is MAIN always (Command29). The IC-9700
 // transmits DV on MAIN; with SUB selected a pick is refused ("select MAIN first")
 //
 

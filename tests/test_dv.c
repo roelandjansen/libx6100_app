@@ -363,6 +363,10 @@ static void test_access(void)
 	st.rx_selected.valid = true;
 	st.rx_selected.value = 1;
 	CHECK(!dv_access_from(&st, &a));
+	// rx[0] MAIN always (Command29): still SUB's duplex read and 07, not learned
+	st.rx_absolute = true;
+	CHECK(!dv_access_from(&st, &a) && !dv_access_main_selected(&st));
+	st.rx_absolute = false;
 	st.rx_selected.value = 0;
 	CHECK(dv_access_from(&st, &a));
 
