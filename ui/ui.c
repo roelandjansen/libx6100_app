@@ -16,6 +16,7 @@
 
 #include "core/audio_rx.h"
 #include "core/dv.h"
+#include "core/dv_access.h"
 #include "core/dv_card.h"
 #include "core/rig.h"
 #include "core/rigfile.h"
@@ -90,6 +91,10 @@ static struct {
 	struct dv_book dv_book;		/* D-STAR: repeaters, reflectors, calls used (2026-12-10) */
 	struct dv_book dv_pins;		/* D-STAR: pinned by a long press in the route list, shown first, never pushed out (2026-12-14) */
 	char dv_learned[3][DV_FIELD + 1];	/* UR / R1 / R2 last learned from */
+	struct dv_access_book dv_access;	/* D-STAR: access repeaters with frequency and shift, learned (addition 79, 2026-12-16) */
+	struct dv_access dva_go;		/* one picked: the rest after the rig left DR */
+	uint32_t dva_go_at;		/* lv tick for that step, 0 none */
+	uint32_t dva_quiet_until;	/* lv tick: no access repeater learned till then (a pick on its way) */
 	lv_obj_t *l_filter;
 	lv_obj_t *l_step;
 	lv_obj_t *l_agc;
@@ -525,7 +530,7 @@ void ui_set_state_path(const char *path)
 static void state_load(void)
 {
 	FILE *f;
-	char line[160];	/* a D-STAR list: twelve of nine characters */
+	char line[512];	/* a D-STAR list: twelve of nine characters; dv_acc twelve of about 32 */
 
 	if (G_STATE_PATH[0] == '\0' || (f = fopen(G_STATE_PATH, "r")) == NULL)
 		return;
@@ -533,7 +538,10 @@ static void state_load(void)
 		unsigned int hz;
 		int num;
 
-		if (sscanf(line, "step %u", &hz) == 1)
+		if (strncmp(line, "dv_acc ", 7) == 0) {	/* access repeaters (addition 79) */
+			line[strcspn(line, "\r\n")] = '\0';
+			dv_access_parse(&G.dv_access, line + 7);
+		} else if (sscanf(line, "step %u", &hz) == 1)
 			G.last_step = hz;
 		else if (strncmp(line, "dv_pin_rpt ", 11) == 0 || strncmp(line, "dv_pin_ref ", 11) == 0
 				|| strncmp(line, "dv_pin_call ", 12) == 0) {	/* pinned (2026-12-14) */
@@ -581,6 +589,13 @@ static void state_save(void)
 				fprintf(f, "dv_pin_%s %s\n", C_KEYS[l] + 3, t);
 		}
 	}
+	{
+		char t[DV_ACCESS_N * 40];
+
+		dv_access_format(&G.dv_access, t, sizeof(t));	/* access repeaters (addition 79) */
+		if (t[0] != '\0')
+			fprintf(f, "dv_acc %s\n", t);
+	}
 	if (fclose(f) == 0)
 		rename(tmp, G_STATE_PATH);
 }
@@ -599,6 +614,7 @@ static struct {
 	size_t n;
 	bool typed[UI_CHOOSER_MAX];	/* New reflector / repeater / call: the letter pad (2026-12-14) */
 	bool pinned[UI_CHOOSER_MAX];	/* from G.dv_pins: marked, first in its group */
+	int acc[UI_CHOOSER_MAX];	/* an access repeater: its index in G.dv_access, -1 none (addition 79) */
 } G_DVC;
 
 static void dvc_add(enum dv_route kind, const char *target)
@@ -610,6 +626,7 @@ static void dvc_add(enum dv_route kind, const char *target)
 	G_DVC.kind[i] = kind;
 	G_DVC.typed[i] = false;
 	G_DVC.pinned[i] = false;
+	G_DVC.acc[i] = -1;
 	snprintf(G_DVC.target[i], sizeof(G_DVC.target[i]), "%s", target != NULL ? target : "");
 	if (target != NULL)
 		snprintf(G_DVC.text[i], sizeof(G_DVC.text[i]), "%s %s",
@@ -684,6 +701,61 @@ static void on_dv_long(int idx, void *ud)
 	ui_dv_routes_open();
 }
 
+//
+// An access repeater picked (addition 79, 2026-12-16): the rig to its VFO first (07: DR
+// left, as its own key; out of the rig queue, so the rest waits a moment), then the
+// repeater's frequency, DV, its duplex and offset, and R1 / R2 with the route in use kept
+// (Gateway CQ stays Gateway CQ, now via the new repeater; Local CQ when there was none).
+// Nothing is learned meanwhile: the frequency changes before R1 does
+//
+
+#define C_DVA_WAIT_MS	400
+#define C_DVA_QUIET_MS	6000
+
+static void dva_pick(const struct dv_access *a)
+{
+	G.dva_go = *a;
+	if (G.ops.send_cmd != NULL)
+		(void)G.ops.send_cmd(G.ops.ctx, "VFO Mode");	/* -1 where the rig file has none */
+	G.dva_go_at = lv_tick_get() + C_DVA_WAIT_MS;
+	if (G.dva_go_at == 0)
+		G.dva_go_at = 1;
+	G.dva_quiet_until = G.dva_go_at + C_DVA_QUIET_MS;
+}
+
+static void dva_step(void)
+{
+	const struct dv_access *a = &G.dva_go;
+	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
+	struct radio_band_stack b;
+	char target[DV_FIELD + 1] = "";
+	enum dv_route now = DV_NONE;
+	struct dv_calls c;
+
+	if (G.dva_go_at == 0 || (int32_t)(lv_tick_get() - G.dva_go_at) < 0)
+		return;
+	G.dva_go_at = 0;
+	(void)G.ops.set_freq(G.ops.ctx, a->freq_hz);
+	for (size_t i = 0; r != NULL && i < r->n_modes; i++)
+		if (strcmp(r->modes[i].name, "DV") == 0)
+			(void)G.ops.set_mode(G.ops.ctx, r->modes[i].num, 0,	/* the VFO may hold another mode */
+				G.st.rx[0].mode[0].valid && G.st.rx[0].mode[0].filter > 0 ? G.st.rx[0].mode[0].filter : 1);
+	memset(&b, 0, sizeof(b));
+	b.valid = true;
+	b.dup_valid = true;
+	b.duplex = a->duplex;
+	b.offset_hz = a->offset_hz;
+	if (G.ops.band_stack_apply != NULL)
+		(void)G.ops.band_stack_apply(G.ops.ctx, &b);	/* duplex and offset only (no tone) */
+	if (G.st.dv.tx_valid)
+		now = dv_route_of(G.st.dv.ur, G.st.dv.r2, target);
+	if (now == DV_NONE || dv_route_make(now, a->rpt, target[0] != '\0' ? target : NULL, &c) != 0)
+		if (dv_route_make(DV_LOCAL, a->rpt, NULL, &c) != 0)
+			return;
+	(void)G.ops.set_dv_tx(G.ops.ctx, c.ur, c.r1, c.r2);
+	G.dva_quiet_until = lv_tick_get() + C_DVA_QUIET_MS;
+}
+
 static void on_dv_chosen(int idx, void *ud)
 {
 	struct dv_calls c;
@@ -692,6 +764,10 @@ static void on_dv_chosen(int idx, void *ud)
 	(void)ud;
 	if (idx < 0 || (size_t)idx >= G_DVC.n || G.ops.set_dv_tx == NULL)
 		return;
+	if (G_DVC.acc[idx] >= 0 && G_DVC.acc[idx] < G.dv_access.n) {
+		dva_pick(&G.dv_access.e[G_DVC.acc[idx]]);
+		return;
+	}
 	if (G_DVC.typed[idx]) {
 		const enum dv_route kind = G_DVC.kind[idx];
 
@@ -722,15 +798,20 @@ void ui_dv_routes_open(void)
 	enum dv_route now;
 	int sel = -1;
 
-	if (!m->valid || strcmp(m->name, "DV") != 0 || G.ops.set_dv_tx == NULL || !G.st.dv.tx_valid ||
-			!dv_gateway_of(G.st.dv.r1, gw))
-		return;	/* no repeater in R1: the routes start from one */
+	bool have_rpt;
+
+	if (!m->valid || strcmp(m->name, "DV") != 0 || G.ops.set_dv_tx == NULL || !G.st.dv.tx_valid)
+		return;
+	// No repeater in R1: the routes start from one; only the learned access repeaters then
+	have_rpt = dv_gateway_of(G.st.dv.r1, gw);
+	if (!have_rpt && G.dv_access.n == 0)
+		return;
 	now = dv_route_of(G.st.dv.ur, G.st.dv.r2, now_target);
 	G_DVC.n = 0;
 
 	// Reply to the last caller first (2026-12-14, as x6100_trx): UR his call, through the
 	// gateway; only a caller heard while connected (one from before is not shown either)
-	if (G.st.dv.rx_valid && G.st.dv.rx_seq != 0 && G.st.dv.rx_seen && G.st.dv.rx_call[0] != ' ') {
+	if (have_rpt && G.st.dv.rx_valid && G.st.dv.rx_seq != 0 && G.st.dv.rx_seen && G.st.dv.rx_call[0] != ' ') {
 		char rc[DV_FIELD + 1];
 		size_t k;
 
@@ -740,11 +821,23 @@ void ui_dv_routes_open(void)
 		for (k = strlen(G_DVC.text[G_DVC.n - 1]); k > 0 && G_DVC.text[G_DVC.n - 1][k - 1] == ' '; k--)
 			G_DVC.text[G_DVC.n - 1][k - 1] = '\0';
 	}
-	for (size_t i = 0; i < sizeof(C_FIXED) / sizeof(C_FIXED[0]); i++)
+	for (size_t i = 0; have_rpt && i < sizeof(C_FIXED) / sizeof(C_FIXED[0]); i++)
 		dvc_add(C_FIXED[i], NULL);
+	// Access repeaters (addition 79): another one to key into, with its frequency and
+	// shift ("Use PI1ALK C  145.7375 -0.6"); not the one in R1 now
+	for (int i = 0; i < G.dv_access.n && G_DVC.n < UI_CHOOSER_MAX; i++) {
+		char t[48];
+
+		if (strcmp(G.dv_access.e[i].rpt, G.st.dv.r1) == 0)
+			continue;
+		dvc_add(DV_NONE, NULL);
+		dv_access_text(&G.dv_access.e[i], t, sizeof(t));
+		snprintf(G_DVC.text[G_DVC.n - 1], sizeof(G_DVC.text[0]), "Use %.27s", t);
+		G_DVC.acc[G_DVC.n - 1] = i;
+	}
 	// The books, by kind: the pinned ones first (marked *, 2026-12-14), then the learned
 	// ones; each once (not the reply's call again), not the local repeater as a route
-	{
+	if (have_rpt) {
 		static const struct { enum dv_list l; enum dv_route k; } C_LISTS[] = {
 			{ DV_LIST_REF, DV_LINK }, { DV_LIST_RPT, DV_REPEATER }, { DV_LIST_CALL, DV_CALL },
 		};
@@ -777,7 +870,7 @@ void ui_dv_routes_open(void)
 			{ DV_LINK, "New reflector..." }, { DV_REPEATER, "New repeater..." }, { DV_CALL, "New call..." },
 		};
 
-		for (size_t i = 0; i < sizeof(C_NEW) / sizeof(C_NEW[0]) && G_DVC.n < UI_CHOOSER_MAX; i++) {
+		for (size_t i = 0; have_rpt && i < sizeof(C_NEW) / sizeof(C_NEW[0]) && G_DVC.n < UI_CHOOSER_MAX; i++) {
 			dvc_add(C_NEW[i].kind, NULL);
 			snprintf(G_DVC.text[G_DVC.n - 1], sizeof(G_DVC.text[0]), "%s", C_NEW[i].text);
 			G_DVC.typed[G_DVC.n - 1] = true;
@@ -785,11 +878,14 @@ void ui_dv_routes_open(void)
 	}
 	for (size_t i = 0; i < G_DVC.n; i++) {
 		names[i] = G_DVC.text[i];
-		if (sel < 0 && !G_DVC.typed[i] && G_DVC.kind[i] == now
+		if (sel < 0 && !G_DVC.typed[i] && G_DVC.acc[i] < 0 && G_DVC.kind[i] == now
 				&& (G_DVC.target[i][0] == '\0' || strcmp(G_DVC.target[i], now_target) == 0))
 			sel = (int)i;
 	}
-	snprintf(title, sizeof(title), "D-STAR via %s", G.st.dv.r1);
+	if (have_rpt)
+		snprintf(title, sizeof(title), "D-STAR via %s", G.st.dv.r1);
+	else
+		snprintf(title, sizeof(title), "D-STAR: no repeater in R1");
 	ui_chooser_open_long(title, names, G_DVC.n, sel, on_dv_chosen, on_dv_long, NULL);	/* long: pin / unpin */
 }
 
@@ -800,7 +896,20 @@ static void on_mode_long(lv_event_t *e)
 }
 
 // The book learns what the rig transmits with (each refresh; saved when it changed)
+static void dv_learn_routes(void);
+
 static void dv_learn(void)
+{
+	struct dv_access a;
+
+	// Addition 79: the access repeater the rig sits on, with its frequency and shift
+	if ((G.dva_quiet_until == 0 || (int32_t)(lv_tick_get() - G.dva_quiet_until) >= 0) && dv_access_from(&G.st, &a)
+			&& dv_access_add(&G.dv_access, &a))
+		state_save();
+	dv_learn_routes();
+}
+
+static void dv_learn_routes(void)
 {
 	if (!G.st.dv.tx_valid || (strcmp(G.dv_learned[0], G.st.dv.ur) == 0 &&
 			strcmp(G.dv_learned[1], G.st.dv.r1) == 0 && strcmp(G.dv_learned[2], G.st.dv.r2) == 0))
@@ -3660,6 +3769,7 @@ void ui_poll(void)
 	update_meter();
 	update_overlay();
 	dv_learn();	/* D-STAR: the routes used, 2026-12-10 */
+	dva_step();	/* an access repeater picked: its frequency, shift and R1 after the rig left DR */
 	update_dvrx();	/* D-STAR: what is received, 2026-12-11 */
 	update_dvcard();	/* D-STAR: the caller card, 2026-12-16 */
 }

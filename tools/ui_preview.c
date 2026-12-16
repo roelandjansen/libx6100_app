@@ -404,6 +404,9 @@ int main(int argc, char **argv)
 	ops.ptt_heartbeat = op_i;
 	ops.atu_tune = op_i;
 
+	// UI_PREVIEW_STATE=path: the app's state file (2026-12-16: learned access repeaters)
+	if (getenv("UI_PREVIEW_STATE") != NULL)
+		ui_set_state_path(getenv("UI_PREVIEW_STATE"));
 	if (ui_create(d, &ops, &font, 0, 0) != 0) {
 		fprintf(stderr, "ui_create failed\n");
 		return EXIT_FAILURE;

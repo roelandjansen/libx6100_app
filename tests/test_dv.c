@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "core/dv.h"
+#include "core/dv_access.h"
 #include "core/dv_card.h"
 #include "model/radio_state.h"
 
@@ -321,6 +322,80 @@ static void test_card(void)
 	CHECK(!dv_card_due(&t, &st, 70000, 0));
 }
 
+// Addition 79: access repeaters learned from the rig, listed and kept
+static void test_access(void)
+{
+	static struct radio_state st;
+	struct dv_access_book b;
+	struct dv_access a;
+	char t[400];
+
+	memset(&st, 0, sizeof(st));
+	st.rx[0].mode[0].valid = true;
+	snprintf(st.rx[0].mode[0].name, sizeof(st.rx[0].mode[0].name), "DV");
+	st.rx[0].freq_valid[0] = true;
+	st.rx[0].freq_hz[0] = 430475000;
+	st.dv.tx_valid = true;
+	snprintf(st.dv.ur, sizeof(st.dv.ur), "CQCQCQ  ");
+	snprintf(st.dv.r1, sizeof(st.dv.r1), "PI1UTR B");
+	snprintf(st.dv.r2, sizeof(st.dv.r2), "PI1UTR G");
+	st.tx_split.valid = true;
+	st.tx_split.value = 0x11;
+	st.tx_dup_offset.valid = true;
+	st.tx_dup_offset.value = 7600000;
+	CHECK(dv_access_from(&st, &a));
+	CHECK(strcmp(a.rpt, "PI1UTR B") == 0 && a.freq_hz == 430475000 && a.duplex == 1 && a.offset_hz == 7600000);
+	dv_access_text(&a, t, sizeof(t));
+	CHECK(strcmp(t, "PI1UTR B  430.4750 -7.6") == 0);
+
+	// Not learned: simplex (a hotspot, or R1 left from before), no module, not DV
+	st.tx_split.value = 0x10;
+	CHECK(!dv_access_from(&st, &a));
+	st.tx_split.value = 0x11;
+	snprintf(st.dv.r1, sizeof(st.dv.r1), "PI1UTR  ");
+	CHECK(!dv_access_from(&st, &a));
+	snprintf(st.dv.r1, sizeof(st.dv.r1), "PI1UTR B");
+	snprintf(st.rx[0].mode[0].name, sizeof(st.rx[0].mode[0].name), "FM");
+	CHECK(!dv_access_from(&st, &a));
+	snprintf(st.rx[0].mode[0].name, sizeof(st.rx[0].mode[0].name), "DV");
+
+	// The book: newest first, a repeater once, a change of frequency replaces it
+	memset(&b, 0, sizeof(b));
+	CHECK(dv_access_from(&st, &a) && dv_access_add(&b, &a));
+	CHECK(!dv_access_add(&b, &a));
+	snprintf(st.dv.r1, sizeof(st.dv.r1), "PI1ALK C");
+	st.rx[0].freq_hz[0] = 145737500;
+	st.tx_dup_offset.value = 600000;
+	CHECK(dv_access_from(&st, &a) && dv_access_add(&b, &a));
+	CHECK(b.n == 2 && strcmp(b.e[0].rpt, "PI1ALK C") == 0 && strcmp(b.e[1].rpt, "PI1UTR B") == 0);
+	snprintf(st.dv.r1, sizeof(st.dv.r1), "PI1UTR B");
+	st.rx[0].freq_hz[0] = 430500000;
+	st.tx_dup_offset.value = 7600000;
+	CHECK(dv_access_from(&st, &a) && dv_access_add(&b, &a));
+	CHECK(b.n == 2 && strcmp(b.e[0].rpt, "PI1UTR B") == 0 && b.e[0].freq_hz == 430500000);
+
+	// Kept: the state file's text and back
+	dv_access_format(&b, t, sizeof(t));
+	CHECK(strcmp(t, "PI1UTR B:430500000:-:7600000,PI1ALK C:145737500:-:600000") == 0);
+	{
+		struct dv_access_book c;
+
+		dv_access_parse(&c, t);
+		CHECK(c.n == 2 && memcmp(&c.e[0], &b.e[0], sizeof(c.e[0])) == 0 && memcmp(&c.e[1], &b.e[1], sizeof(c.e[1])) == 0);
+		dv_access_parse(&c, "junk,PI1UTR B:0:-:7600000,PI2NOS A:439587500:+:9400000");
+		CHECK(c.n == 1 && strcmp(c.e[0].rpt, "PI2NOS A") == 0 && c.e[0].duplex == 2);
+	}
+
+	// Full: the oldest goes
+	memset(&b, 0, sizeof(b));
+	for (int i = 0; i < DV_ACCESS_N + 2; i++) {
+		snprintf(a.rpt, sizeof(a.rpt), "PI%dXX B", i);
+		a.freq_hz = 430000000 + (uint64_t)i * 25000;
+		CHECK(dv_access_add(&b, &a));
+	}
+	CHECK(b.n == DV_ACCESS_N && strcmp(b.e[0].rpt, "PI13XX B") == 0);
+}
+
 int main(void)
 {
 	test_make();
@@ -329,6 +404,7 @@ int main(void)
 	test_position();
 	test_distance();
 	test_card();
+	test_access();
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_dv: %d failure(s)\n", G_FAILS);
 		return EXIT_FAILURE;
