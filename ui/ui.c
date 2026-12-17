@@ -68,6 +68,9 @@ static struct {
 	lv_font_t *f_med;
 	lv_font_t *f_large;
 	lv_font_t *f_freq;
+	lv_font_t *f_tiny;	/* the AGC row when even f_small does not fit (2026-12-17) */
+	lv_font_t *f_agc_row;	/* the font the AGC row has now */
+	uint32_t agc_mask;	/* its visible tags when that was worked out */
 
 	//
 	// Status bar
@@ -372,6 +375,96 @@ static void set_text_fixed(lv_obj_t *l, const char *txt)
 		lv_label_set_text(l, txt);
 	if (w > lv_obj_get_style_width(l, 0))
 		lv_obj_set_width(l, w);
+}
+
+//
+// The AGC row's tags (AGC / TONE, ATT, PRE, DW, SQL, SPLIT, ANT): each a fixed width, the
+// widest text it shows, right-aligned. On a rig that has them all (IC-785x: ANT1 IO-A, DW,
+// SQL) they did not fit at f_med and ran into each other, cut at both ends (2026-12-17):
+// the row takes the largest of f_med / f_small / f_tiny with which the visible tags fit
+//
+
+struct agc_tag {
+	lv_obj_t **l;
+	const char *const *cands;
+	size_t n;
+};
+
+static const char *const C_AGC_AGC[] = { "AGC FAST", "AGC  MID", "AGC SLOW", "AGC AUTO", "AGC  OFF" };
+static const char *const C_AGC_TONE[] = { "TONE OFF", "TONE 254.1", "TSQL 254.1", "DTCS(T)", "T/TSQL" };
+static const char *const C_AGC_ATT[] = { "ATT OFF", "ATT -20 dB", "ATT N/A" };
+static const char *const C_AGC_PRE[] = { "PRE OFF", "PRE 2" };
+static const char *const C_AGC_DW[] = { "DW" };
+static const char *const C_AGC_SQL[] = { "SQL OFF", "SQL 100" };
+static const char *const C_AGC_SPLIT[] = { "SPLIT", "DUP+", "DUP-" };
+static const char *const C_AGC_ANT[] = { "ANT1", "ANT4 RX", "ANT4 IO-B" };
+
+#define AGC_TAG(obj, c) { &(obj), (c), sizeof(c) / sizeof((c)[0]) }
+
+static const struct agc_tag C_AGC_TAGS[] = {
+	AGC_TAG(G.l_agc, C_AGC_AGC), AGC_TAG(G.l_tone, C_AGC_TONE), AGC_TAG(G.l_att, C_AGC_ATT),
+	AGC_TAG(G.l_pre, C_AGC_PRE), AGC_TAG(G.l_dw, C_AGC_DW), AGC_TAG(G.l_sql, C_AGC_SQL),
+	AGC_TAG(G.l_split, C_AGC_SPLIT), AGC_TAG(G.l_ant, C_AGC_ANT),
+};
+
+#define AGC_N_TAGS (sizeof(C_AGC_TAGS) / sizeof(C_AGC_TAGS[0]))
+
+// Every tag in font f: its fixed width (a wider text it shows since kept), right-aligned
+static void agc_row_font(lv_font_t *f)
+{
+	for (size_t i = 0; i < AGC_N_TAGS; i++) {
+		lv_obj_t *l = *C_AGC_TAGS[i].l;
+		const int32_t now = text_w(f, lv_label_get_text(l)) + 2;
+
+		lv_obj_set_style_text_font(l, f, 0);
+		fix_width(l, f, C_AGC_TAGS[i].cands, C_AGC_TAGS[i].n);
+		if (now > lv_obj_get_style_width(l, 0))
+			lv_obj_set_width(l, now);
+		lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_RIGHT, 0);
+	}
+	G.f_agc_row = f;
+}
+
+// The width the visible tags take in font f, a small gap between them
+static int32_t agc_row_need(const lv_font_t *f)
+{
+	int32_t need = 0;
+
+	for (size_t i = 0; i < AGC_N_TAGS; i++) {
+		lv_obj_t *l = *C_AGC_TAGS[i].l;
+		int32_t w = text_w(f, lv_label_get_text(l)) + 2;
+
+		if (lv_obj_has_flag(l, LV_OBJ_FLAG_HIDDEN))
+			continue;
+		for (size_t k = 0; k < C_AGC_TAGS[i].n; k++)
+			if (text_w(f, C_AGC_TAGS[i].cands[k]) + 2 > w)
+				w = text_w(f, C_AGC_TAGS[i].cands[k]) + 2;
+		need += w + U(6);
+	}
+	return need;
+}
+
+// After the tags were shown or hidden (update_lines): the largest font that fits; worked
+// out again only when the set of visible tags changes
+static void agc_row_fit(void)
+{
+	lv_font_t *const fonts[] = { G.f_med, G.f_small, G.f_tiny };
+	lv_font_t *f = G.f_tiny;
+	uint32_t mask = 0;
+
+	for (size_t i = 0; i < AGC_N_TAGS; i++)
+		if (!lv_obj_has_flag(*C_AGC_TAGS[i].l, LV_OBJ_FLAG_HIDDEN))
+			mask |= 1u << i;
+	if (mask == G.agc_mask && G.f_agc_row != NULL)
+		return;
+	G.agc_mask = mask;
+	for (size_t i = 0; i < sizeof(fonts) / sizeof(fonts[0]); i++)
+		if (agc_row_need(fonts[i]) <= G.w) {
+			f = fonts[i];
+			break;
+		}
+	if (f != G.f_agc_row)
+		agc_row_font(f);
 }
 
 static lv_obj_t *tap_label(lv_obj_t *parent, const lv_font_t *f, uint32_t color, const char *txt,
@@ -2775,28 +2868,6 @@ static void build_freq(lv_obj_t *scr)
 	lv_obj_add_flag(G.l_dw, LV_OBJ_FLAG_HIDDEN);
 	G.l_sql = tap_label(r, G.f_med, C_DIM, "", on_sql);
 	lv_obj_add_flag(G.l_sql, LV_OBJ_FLAG_HIDDEN);
-	// Fixed widths, the widest text each shows (2026-11-22: AGC FAST / MID / SLOW moved the row)
-	{
-		static const char *const agc[] = { "AGC FAST", "AGC  MID", "AGC SLOW", "AGC AUTO", "AGC  OFF" };
-		static const char *const att[] = { "ATT OFF", "ATT -20 dB", "ATT N/A" };
-		static const char *const pre[] = { "PRE OFF", "PRE 2" };
-		static const char *const sql[] = { "SQL OFF", "SQL 100" };
-
-		fix_width(G.l_agc, G.f_med, agc, sizeof(agc) / sizeof(agc[0]));
-		fix_width(G.l_att, G.f_med, att, sizeof(att) / sizeof(att[0]));
-		fix_width(G.l_pre, G.f_med, pre, sizeof(pre) / sizeof(pre[0]));
-		fix_width(G.l_sql, G.f_med, sql, sizeof(sql) / sizeof(sql[0]));
-		// TONE in FM in AGC's place, and every tag right-aligned (2026-12-08: PRE OFF / PRE 1
-		// moved inside its width): the end of each stays put
-		{
-			static const char *const tone[] = { "TONE OFF", "TONE 254.1", "TSQL 254.1", "DTCS(T)", "T/TSQL" };
-			lv_obj_t *const tags[] = { G.l_agc, G.l_tone, G.l_att, G.l_pre, G.l_sql };
-
-			fix_width(G.l_tone, G.f_med, tone, sizeof(tone) / sizeof(tone[0]));
-			for (size_t k = 0; k < sizeof(tags) / sizeof(tags[0]); k++)
-				lv_obj_set_style_text_align(tags[k], LV_TEXT_ALIGN_RIGHT, 0);
-		}
-	}
 	// SPLIT / DUP: a tap switches (split off, or DUP- / DUP+ / off where the rig has duplex),
 	// a long press the split TX frequency or the duplex offset on the keypad (2026-12-06)
 	G.l_split = label(r, G.f_med, C_DIM, "");
@@ -2804,12 +2875,6 @@ static void build_freq(lv_obj_t *scr)
 	lv_obj_set_ext_click_area(G.l_split, U(8));
 	lv_obj_add_event_cb(G.l_split, on_split, LV_EVENT_SHORT_CLICKED, NULL);
 	lv_obj_add_event_cb(G.l_split, on_split_long, LV_EVENT_LONG_PRESSED, NULL);
-	{
-		static const char *const split[] = { "SPLIT", "DUP+", "DUP-" };
-
-		fix_width(G.l_split, G.f_med, split, sizeof(split) / sizeof(split[0]));
-		lv_obj_set_style_text_align(G.l_split, LV_TEXT_ALIGN_RIGHT, 0);
-	}
 	lv_obj_add_flag(G.l_split, LV_OBJ_FLAG_HIDDEN);
 	// ANT: a tap the next antenna, a long press RX-I/O OFF / A / B (IC-785x) or RX-ANT
 	// (IC-7610, 7760), as wfba2's ANT key (2026-12-14)
@@ -2818,13 +2883,10 @@ static void build_freq(lv_obj_t *scr)
 	lv_obj_set_ext_click_area(G.l_ant, U(8));
 	lv_obj_add_event_cb(G.l_ant, on_ant, LV_EVENT_SHORT_CLICKED, NULL);
 	lv_obj_add_event_cb(G.l_ant, on_ant_long, LV_EVENT_LONG_PRESSED, NULL);
-	{
-		static const char *const ant[] = { "ANT1", "ANT4 RX", "ANT4 IO-B" };
-
-		fix_width(G.l_ant, G.f_med, ant, sizeof(ant) / sizeof(ant[0]));
-		lv_obj_set_style_text_align(G.l_ant, LV_TEXT_ALIGN_RIGHT, 0);
-	}
 	lv_obj_add_flag(G.l_ant, LV_OBJ_FLAG_HIDDEN);
+	// Fixed widths, right-aligned (2026-11-22, 2026-12-08: the row did not shift as a text
+	// changed); f_med till agc_row_fit finds the visible tags do not fit
+	agc_row_font(G.f_med);
 }
 
 static void build_scope(lv_obj_t *scr, int32_t spec_h, int32_t wf_h)
@@ -2993,12 +3055,13 @@ int ui_create(lv_display_t *disp, const struct ui_ops *ops, const struct ui_font
 
 		G.f_small = lv_tiny_ttf_create_data(ttf, len, U(14));
 		G.f_med = lv_tiny_ttf_create_data(ttf, len, U(17));
+		G.f_tiny = lv_tiny_ttf_create_data(ttf, len, U(12));
 		G.f_large = lv_tiny_ttf_create_data(ttf, len, U(22));
 		// The frequency in the proportional font (2026-12-08): its digits are of one width
 		// already, and in the monospace one it ran too wide
 		G.f_freq = lv_tiny_ttf_create_data(font->ttf, font->len, U(64));
 	}
-	if (G.f_small == NULL || G.f_med == NULL || G.f_large == NULL || G.f_freq == NULL)
+	if (G.f_small == NULL || G.f_med == NULL || G.f_tiny == NULL || G.f_large == NULL || G.f_freq == NULL)
 		return -1;
 	ui_chooser_init(G.f_med, G.f_large, G.scale);
 
@@ -3040,6 +3103,8 @@ void ui_destroy(void)
 		lv_tiny_ttf_destroy(G.f_large);
 	if (G.f_freq != NULL)
 		lv_tiny_ttf_destroy(G.f_freq);
+	if (G.f_tiny != NULL)
+		lv_tiny_ttf_destroy(G.f_tiny);
 	memset(&G, 0, sizeof(G));
 }
 
@@ -3772,6 +3837,7 @@ void ui_poll(void)
 	band_wait_check();
 	regs_wait_check();
 	update_lines();
+	agc_row_fit();	/* the AGC row's font: its visible tags fit (2026-12-17) */
 	update_meter();
 	update_overlay();
 	dv_learn();	/* D-STAR: the routes used, 2026-12-10 */

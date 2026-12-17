@@ -285,6 +285,9 @@ static void fake_state(void)
 	G.st.attenuator = (struct radio_value){ true, 0 };
 	G.st.antenna = (struct radio_value){ true, 1 };	/* ANT2 IO-A where the rig has them */
 	G.st.rx_antenna = (struct radio_value){ true, 1 };
+	G.st.dual_watch = (struct radio_value){ true, 0 };	/* DW and SQL where the rig has them: a full AGC row */
+	G.st.squelch = (struct radio_value){ true, 60 };
+	G.st.rx[0].squelch = G.st.squelch;
 	G.st.transmit = (struct radio_value){ true, G.tx ? 1 : 0 };
 	G.st.split = (struct radio_value){ true, 0 };
 	if (G.tx) {
