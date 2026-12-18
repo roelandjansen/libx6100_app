@@ -2423,7 +2423,11 @@ static void xchg_setup(struct rig *r)
 	r->xchg_mode = m_get >= 0 ? m_get : rig_cmd_index(r, "Selected Mode");
 	r->xchg_direct = false;
 	r->xchg_band = rig_cmd_index(r, "VFO Main/Sub Band");
-	r->xchg_bstack = rig_cmd_index(r, "Band Stacking Reg");	/* addition 49 */
+	// Addition 49: SUB read from its band stacking register, without selecting it: seen on
+	// the IC-9700 only (register 01 holds SUB as it is there). Not on the IC-7110 (2026-12-18:
+	// unknown whether its register does; the fakerig gave the stored one, SUB stood still):
+	// SUB selected for the read there, as before addition 49
+	r->xchg_bstack = strcmp(r->def.model, "IC-9700") == 0 ? rig_cmd_index(r, "Band Stacking Reg") : -1;
 	r->xchg_quiet_bsr = 0;
 	r->xchg_broken = false;
 	r->xchg_capable = r->st.receivers > 1 && !r->def.has_command29 && r->xchg_sel[0] >= 0 &&
