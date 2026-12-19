@@ -60,6 +60,7 @@ static void build_palette(uint16_t *pal)
 	}
 }
 
+// Columns and frequencies as drawn: the rows' edges plus the CENTER mode shift (2026-12-19)
 static uint64_t x_to_hz(const struct ui_scope *sc, int32_t x)
 {
 	const uint64_t span = sc->high_hz - sc->low_hz;
@@ -68,7 +69,7 @@ static uint64_t x_to_hz(const struct ui_scope *sc, int32_t x)
 		x = 0;
 	if (x >= sc->cfg.w)
 		x = sc->cfg.w - 1;
-	return sc->low_hz + span * (uint64_t)x / (uint64_t)sc->cfg.w;
+	return (uint64_t)((int64_t)sc->low_hz + sc->shift_hz) + span * (uint64_t)x / (uint64_t)sc->cfg.w;
 }
 
 static int32_t hz_to_x(const struct ui_scope *sc, uint64_t hz)
@@ -77,7 +78,18 @@ static int32_t hz_to_x(const struct ui_scope *sc, uint64_t hz)
 
 	if (span <= 0)
 		return -1;
-	return (int32_t)(((int64_t)hz - (int64_t)sc->low_hz) * sc->cfg.w / span);
+	return (int32_t)(((int64_t)hz - (int64_t)sc->low_hz - sc->shift_hz) * sc->cfg.w / span);
+}
+
+// The row's level drawn at column x: the shift moves the row (0 where it has none)
+static uint8_t level_at(const struct ui_scope *sc, int32_t x)
+{
+	const int64_t span = (int64_t)(sc->high_hz - sc->low_hz);
+	int64_t i = x;
+
+	if (sc->shift_hz != 0 && span > 0)
+		i += sc->shift_hz * sc->cfg.w / span;
+	return i >= 0 && i < sc->cfg.w ? sc->level[i] : 0;
 }
 
 //
@@ -314,6 +326,8 @@ void ui_scope_set_passband(struct ui_scope *sc, uint64_t vfo_hz, const char *mod
 	}
 
 	sc->vfo_hz = vfo_hz;
+	scope_follow_vfo(&sc->follow, sc->centre, vfo_hz, lv_tick_get());
+	sc->shift_hz = scope_follow_shift(&sc->follow, lv_tick_get());
 	if (strcmp(mode, "LSB") == 0) {
 		sc->pb_lo = vfo_hz - w;
 		sc->pb_hi = vfo_hz;
@@ -324,6 +338,12 @@ void ui_scope_set_passband(struct ui_scope *sc, uint64_t vfo_hz, const char *mod
 		sc->pb_lo = vfo_hz - w / 2;
 		sc->pb_hi = vfo_hz + w / 2;
 	}
+}
+
+// CENTER mode (Scope Mode 0) or not: only there the rows follow the VFO at once
+void ui_scope_set_centre(struct ui_scope *sc, bool centre)
+{
+	sc->centre = centre;
 }
 
 static void fmt_khz(char *buf, size_t size, uint64_t hz)
@@ -378,7 +398,7 @@ static void draw_spectrum(struct ui_scope *sc)
 		mark_x[k] = sc->marks_set && sc->mark[k].on ? hz_to_x(sc, sc->mark[k].hz) : -1;
 
 	for (x = 0; x < w; x++) {
-		const int32_t top = h - 1 - (int32_t)sc->level[x] * (h - 1) / 255;
+		const int32_t top = h - 1 - (int32_t)level_at(sc, x) * (h - 1) / 255;
 		const bool in_pb = x >= pb_x0 && x <= pb_x1;
 		const bool is_vfo = !sc->marks_set && x == vfo_x;
 		uint16_t mcol[3];
@@ -425,7 +445,7 @@ static void draw_waterfall_row(struct ui_scope *sc)
 
 	memmove(sc->wf_buf + (size_t)w * (size_t)n, sc->wf_buf, (size_t)w * (size_t)(h - n) * sizeof(uint16_t));
 	for (x = 0; x < w; x++)
-		sc->wf_buf[x] = sc->palette[sc->level[x]];
+		sc->wf_buf[x] = sc->palette[level_at(sc, x)];
 	for (y = 1; y < n; y++)
 		memcpy(sc->wf_buf + (size_t)y * (size_t)w, sc->wf_buf, (size_t)w * sizeof(uint16_t));
 	lv_obj_invalidate(sc->wf);
@@ -438,14 +458,21 @@ void ui_scope_push(struct ui_scope *sc, const struct radio_scope_row *row, int a
 	if (!row->valid || row->len == 0 || row->high_hz <= row->low_hz || amp_max <= 0)
 		return;
 
-	if (!sc->have_row || row->low_hz != sc->low_hz || row->high_hz != sc->high_hz) {
+	scope_follow_row(&sc->follow, sc->centre, row->low_hz, row->high_hz, lv_tick_get());
+	sc->shift_hz = scope_follow_shift(&sc->follow, lv_tick_get());
+	if (!sc->have_row || row->low_hz != sc->low_hz || row->high_hz != sc->high_hz ||
+			sc->shift_hz != sc->label_shift) {
+		const uint64_t lo = (uint64_t)((int64_t)row->low_hz + sc->shift_hz);
+		const uint64_t hi = (uint64_t)((int64_t)row->high_hz + sc->shift_hz);
+
 		sc->low_hz = row->low_hz;
 		sc->high_hz = row->high_hz;
-		fmt_khz(buf, sizeof(buf), row->low_hz);
+		sc->label_shift = sc->shift_hz;
+		fmt_khz(buf, sizeof(buf), lo);
 		lv_label_set_text(sc->l_low, buf);
-		fmt_khz(buf, sizeof(buf), (row->low_hz + row->high_hz) / 2u);
+		fmt_khz(buf, sizeof(buf), (lo + hi) / 2u);
 		lv_label_set_text(sc->l_mid, buf);
-		fmt_khz(buf, sizeof(buf), row->high_hz);
+		fmt_khz(buf, sizeof(buf), hi);
 		lv_label_set_text(sc->l_high, buf);
 	}
 	sc->have_row = true;

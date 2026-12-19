@@ -10,6 +10,7 @@
 
 #include "lvgl.h"
 
+#include "core/scope_follow.h"
 #include "model/radio_state.h"
 
 typedef void (*ui_scope_tap_cb)(uint64_t hz, void *ud);
@@ -50,6 +51,15 @@ struct ui_scope {
 	bool have_row;
 
 	//
+	// CENTER mode: the rows drawn shifted by the frequency change until the rig's rows of
+	// the new centre come (core/scope_follow.h, 2026-12-19)
+	//
+	struct scope_follow follow;
+	bool centre;
+	int64_t shift_hz;	/* drawn with now */
+	int64_t label_shift;	/* the edge labels were set with */
+
+	//
 	// Markers as on x6100_trx (2026-11-18): the active receiver / VFO, the other one, TX;
 	// dashed lines with a lettered tag; outside the view << / >> at that edge. None set:
 	// the plain VFO line as before
@@ -79,3 +89,4 @@ void ui_scope_destroy(struct ui_scope *sc);
 void ui_scope_push(struct ui_scope *sc, const struct radio_scope_row *row, int amp_max);
 void ui_scope_set_passband(struct ui_scope *sc, uint64_t vfo_hz, const char *mode, int width_hz);
 void ui_scope_set_markers(struct ui_scope *sc, const struct ui_scope_marker mark[3]);
+void ui_scope_set_centre(struct ui_scope *sc, bool centre);
