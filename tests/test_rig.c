@@ -115,6 +115,28 @@ static void test_rigfile(void)
 	CHECK(rigfile_load(&G_DEF, "rigs/IC-7760.rig", err, sizeof(err)) == 0);
 	CHECK(G_DEF.receivers == 2);
 
+	// Addition 81: the attenuator / preamp steps per band. IC-7110: 20 dB up to 74.8 MHz,
+	// 10 dB above, P.AMP 2 on HF / 50 MHz only; IC-705: no attenuator and one preamp on
+	// V / UHF; a rig without the keys: all of them everywhere
+	{
+		struct rig_named l[RIG_MAX_SIMPLE];
+
+		CHECK(rigfile_load(&G_DEF, "rigs/IC-7110.rig", err, sizeof(err)) == 0);
+		CHECK(rigfile_attenuators_at(&G_DEF, 7100000, l) == 3 && l[2].num == 20);
+		CHECK(rigfile_attenuators_at(&G_DEF, 70200000, l) == 3);	/* 4 m: HF's */
+		CHECK(rigfile_attenuators_at(&G_DEF, 133350000, l) == 2 && l[0].num == 0 && l[1].num == 10);
+		CHECK(rigfile_attenuators_at(&G_DEF, 0, l) == 3);	/* not known: all */
+		CHECK(rigfile_preamps_at(&G_DEF, 3630000, l) == 3);
+		CHECK(rigfile_preamps_at(&G_DEF, 145500000, l) == 2 && l[1].num == 1);
+		CHECK(rigfile_load(&G_DEF, "rigs/IC-705.rig", err, sizeof(err)) == 0);
+		CHECK(rigfile_attenuators_at(&G_DEF, 145500000, l) == 0);
+		CHECK(rigfile_attenuators_at(&G_DEF, 14100000, l) >= 2);
+		CHECK(rigfile_preamps_at(&G_DEF, 433500000, l) == 2);
+		CHECK(rigfile_load(&G_DEF, "rigs/IC-7610.rig", err, sizeof(err)) == 0);
+		CHECK(rigfile_attenuators_at(&G_DEF, 50100000, l) == G_DEF.n_attenuators);
+		CHECK(rigfile_preamps_at(&G_DEF, 50100000, l) == G_DEF.n_preamps);
+	}
+
 	// IC-9700: the MAIN / SUB band exchange (07 B0) can be sent (CHANGE); no M=S, the
 	// two receivers are never on one band
 	CHECK(rigfile_load(&G_DEF, "rigs/IC-9700.rig", err, sizeof(err)) == 0);

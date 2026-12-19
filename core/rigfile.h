@@ -131,6 +131,18 @@ struct rig_def {
 	struct rig_memfield memfmt[RIG_MAX_MEMFIELDS];
 
 	//
+	// Addition 81 (2026-12-19): other attenuator and preamp steps above VUHFFromHz, as
+	// Num lists of the Attenuators / Preamps entries (VUHFAttenuators=0,10; VUHFPreamps=0,1).
+	// IC-7110: 20 dB up to 74.8 MHz, 10 dB above; P.AMP 2 on HF / 50 MHz only (IC-705
+	// too): a step the rig refuses there stuck the key (OFF never came back)
+	//
+	uint64_t vuhf_hz;
+	size_t n_vuhf_att;
+	int vuhf_att[RIG_MAX_SIMPLE];
+	size_t n_vuhf_pre;
+	int vuhf_pre[RIG_MAX_SIMPLE];
+
+	//
 	// Arrays
 	//
 	size_t n_cmds;
@@ -189,3 +201,9 @@ bool rigfile_band_span(const struct rig_def *r, uint64_t hz, uint64_t *low, uint
 //
 
 const struct rig_cmd *rigfile_cmd(const struct rig_def *r, const char *type);
+
+// Addition 81: the attenuator / preamp steps the rig takes at hz (0: not known, all of
+// them), OFF first, copied into out (RIG_MAX_SIMPLE entries); their number, 0 for none
+// there (AttenuatorMaxHz)
+size_t rigfile_attenuators_at(const struct rig_def *r, uint64_t hz, struct rig_named *out);
+size_t rigfile_preamps_at(const struct rig_def *r, uint64_t hz, struct rig_named *out);
