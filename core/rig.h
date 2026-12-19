@@ -125,6 +125,7 @@ struct rig {
 	bool xchg_direct;	// addition 35: SUB is selected, read with no band change and none back
 	int xchg_quiet_bsr;	// addition 49: step 6, SUB read from its band's stacking register (this code)
 	int xchg_bstack;	// Band Stacking Reg, -1 none
+	int xchg_ms;		// between SUB reads: C_XCHG_MS, longer on the IC-7110 (2026-12-19)
 	int swr_high;		// addition 52: SWR readings in a row at 3:1 or more while transmitting
 
 	// Addition 59: commands the rig refuses (FA) that it otherwise always answers (an IC-9700
