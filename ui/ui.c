@@ -3827,6 +3827,8 @@ void ui_poll(void)
 	if (G.st.rx[act_rx()].freq_valid[0] && G.st.rx[act_rx()].mode[0].valid) {
 		const struct radio_mode *m = &G.st.rx[act_rx()].mode[0];
 
+		// CENTER (Scope Mode 0): the rows follow a tap at once, as on the rig (2026-12-19)
+		ui_scope_set_centre(&G.scope, G.st.rx[act_rx()].scope.mode.valid && G.st.rx[act_rx()].scope.mode.value == 0);
 		ui_scope_set_passband(&G.scope, G.st.rx[act_rx()].freq_hz[0], m->name,
 				fw_shown()->valid ? fw_shown()->value : 0);
 		update_markers();
