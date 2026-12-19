@@ -1910,23 +1910,38 @@ static void choose_named(const char *title, const char *cmd, const struct rig_na
 	ui_chooser_open(title, names, i, sel, on_value_chosen, NULL);
 }
 
+// The selected receiver's frequency, 0 while not known (addition 81: the steps it takes)
+static uint64_t act_hz(void)
+{
+	const struct radio_rx *rx = &G.st.rx[act_rx()];
+
+	return rx->freq_valid[0] ? rx->freq_hz[0] : 0;
+}
 
 // No attenuator on this band (the rig file's AttenuatorMaxHz, 2026-12-08): the IC-705 has
 // none above 4 m; its picker offered -20 dB there, which the rig did not take
 static bool att_na(void)
 {
 	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
-	const struct radio_rx *rx = &G.st.rx[act_rx()];
+	struct rig_named l[RIG_MAX_SIMPLE];
 
-	return r != NULL && r->att_max_hz > 0 && rx->freq_valid[0] && rx->freq_hz[0] > r->att_max_hz;
+	return r != NULL && r->n_attenuators > 0 && rigfile_attenuators_at(r, act_hz(), l) == 0;
 }
+
+// The steps the rig takes on this band (core addition 81: the IC-7110 10 dB and one
+// preamp on V / UHF; the picker offered 20 dB and P.AMP 2 there, which the rig refused)
 static void on_att(lv_event_t *e)
 {
 	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
+	struct rig_named l[RIG_MAX_SIMPLE];
+	size_t n;
 
 	(void)e;
-	if (r != NULL && r->n_attenuators > 0 && !att_na())
-		choose_named("Attenuator", "Attenuator Status", r->attenuators, r->n_attenuators, ATT_SHOWN());
+	if (r == NULL)
+		return;
+	n = rigfile_attenuators_at(r, act_hz(), l);
+	if (n > 0)
+		choose_named("Attenuator", "Attenuator Status", l, n, ATT_SHOWN());
 }
 
 // Step 2 (2026-11-15): the line over the spectrum is the other receiver; a tap makes it
@@ -2141,10 +2156,15 @@ static void on_tone_long(lv_event_t *e)
 static void on_pre(lv_event_t *e)
 {
 	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
+	struct rig_named l[RIG_MAX_SIMPLE];
+	size_t n;
 
 	(void)e;
-	if (r != NULL && r->n_preamps > 0)
-		choose_named("Preamp", "Preamp Status", r->preamps, r->n_preamps, PRE_SHOWN());
+	if (r == NULL)
+		return;
+	n = rigfile_preamps_at(r, act_hz(), l);	/* addition 81: P.AMP 2 on HF / 50 MHz only */
+	if (n > 0)
+		choose_named("Preamp", "Preamp Status", l, n, PRE_SHOWN());
 }
 
 //
