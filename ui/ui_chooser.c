@@ -394,6 +394,62 @@ void ui_text_open(const char *title, const char *hint, size_t max, ui_entry_cb c
 // Slider
 //
 
+// − / + at the slider's ends (2026-12-19): a tap one step down / up, held it repeats; the
+// slider's own value event follows, so its callback sends it as a drag does. On the track
+// itself a tap jumps there (LVGL), so the ends are keys of their own, not track zones
+static void on_slider_step(lv_event_t *e)
+{
+	lv_obj_t *k = lv_event_get_target(e);
+	lv_obj_t *s = lv_obj_get_child(lv_obj_get_parent(k), 1);
+	const int dir = (int)(intptr_t)lv_event_get_user_data(e);
+	const int32_t v = lv_slider_get_value(s) + dir;
+
+	if (v < lv_slider_get_min_value(s) || v > lv_slider_get_max_value(s))
+		return;
+	lv_slider_set_value(s, v, LV_ANIM_OFF);
+	lv_obj_send_event(s, LV_EVENT_VALUE_CHANGED, NULL);
+}
+
+static lv_obj_t *slider_key(lv_obj_t *row, const char *txt, int dir)
+{
+	lv_obj_t *k = lv_label_create(row);
+
+	lv_obj_set_style_text_font(k, G.f_title, 0);
+	lv_obj_set_style_text_color(k, lv_color_hex(0x4fc3f7), 0);
+	lv_label_set_text(k, txt);
+	lv_obj_set_width(k, U(30));
+	lv_obj_set_style_text_align(k, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_add_flag(k, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_set_ext_click_area(k, U(10));
+	lv_obj_add_event_cb(k, on_slider_step, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)dir);
+	lv_obj_add_event_cb(k, on_slider_step, LV_EVENT_LONG_PRESSED_REPEAT, (void *)(intptr_t)dir);
+	return k;
+}
+
+// A slider in a row: − (child 0), the slider (child 1), + (child 2)
+static lv_obj_t *slider_row(lv_obj_t *parent, int min, int max, int value)
+{
+	lv_obj_t *row = lv_obj_create(parent);
+	lv_obj_t *s;
+
+	lv_obj_remove_style_all(row);
+	lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_margin_top(row, U(10), 0);
+	lv_obj_set_style_margin_bottom(row, U(10), 0);
+	lv_obj_set_style_pad_column(row, U(12), 0);
+	slider_key(row, "-", -1);
+	s = lv_slider_create(row);
+	lv_obj_set_flex_grow(s, 1);
+	lv_obj_set_height(s, U(14));
+	lv_obj_set_width(s, 1);	/* flex_grow takes the rest */
+	lv_slider_set_range(s, min, max);
+	lv_slider_set_value(s, value, LV_ANIM_OFF);
+	slider_key(row, "+", 1);
+	return s;
+}
+
 static void on_slider(lv_event_t *e)
 {
 	lv_obj_t *s = lv_event_get_target(e);
@@ -409,14 +465,7 @@ void ui_slider_open(const char *title, int min, int max, int value, ui_value_cb 
 
 	G.value_cb = cb;
 	G.ud = ud;
-	s = lv_slider_create(p);
-	lv_obj_set_width(s, LV_PCT(92));
-	lv_obj_set_height(s, U(14));
-	lv_obj_set_style_margin_top(s, U(18), 0);
-	lv_obj_set_style_margin_bottom(s, U(18), 0);
-	lv_obj_set_style_margin_left(s, U(10), 0);
-	lv_slider_set_range(s, min, max);
-	lv_slider_set_value(s, value, LV_ANIM_OFF);
+	s = slider_row(p, min, max, value);
 	lv_obj_add_event_cb(s, on_slider, LV_EVENT_VALUE_CHANGED, NULL);
 	G.slider_panel = p;
 	G.more_n = 0;
@@ -479,13 +528,6 @@ void ui_slider_add(const char *label, int min, int max, int value, ui_value_cb c
 		lv_label_set_text(G.more[i].val, t);
 	}
 
-	s = lv_slider_create(G.slider_panel);
-	lv_obj_set_width(s, LV_PCT(92));
-	lv_obj_set_height(s, U(14));
-	lv_obj_set_style_margin_top(s, U(18), 0);
-	lv_obj_set_style_margin_bottom(s, U(18), 0);
-	lv_obj_set_style_margin_left(s, U(10), 0);
-	lv_slider_set_range(s, min, max);
-	lv_slider_set_value(s, value, LV_ANIM_OFF);
+	s = slider_row(G.slider_panel, min, max, value);
 	lv_obj_add_event_cb(s, on_slider_more, LV_EVENT_VALUE_CHANGED, (void *)(uintptr_t)i);
 }
