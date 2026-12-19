@@ -2283,7 +2283,7 @@ static void xchg_advance(struct rig *r, int64_t now_ms, enum xchg_why why)
 		if (why == XCHG_NG) {
 			// NG: the rig did not change bands, nothing to undo
 			r->xchg_step = 0;
-			r->xchg_next_ms = now_ms + C_XCHG_MS;
+			r->xchg_next_ms = now_ms + r->xchg_ms;
 			return;
 		}
 		if (why == XCHG_TIMEOUT) {
@@ -2331,7 +2331,7 @@ static void xchg_advance(struct rig *r, int64_t now_ms, enum xchg_why why)
 	case 3:
 		if (r->xchg_direct) {	/* addition 35: SUB was selected, nothing to select back */
 			r->xchg_step = 0;
-			r->xchg_next_ms = now_ms + C_XCHG_MS;
+			r->xchg_next_ms = now_ms + r->xchg_ms;
 			return;
 		}
 		r->xchg_step = 4;
@@ -2339,7 +2339,7 @@ static void xchg_advance(struct rig *r, int64_t now_ms, enum xchg_why why)
 		break;
 	default:
 		r->xchg_step = 0;
-		r->xchg_next_ms = now_ms + C_XCHG_MS;
+		r->xchg_next_ms = now_ms + r->xchg_ms;
 		return;
 	}
 	r->xchg_deadline_ms = now_ms + C_XCHG_STEP_MS;
@@ -2428,6 +2428,10 @@ static void xchg_setup(struct rig *r)
 	// unknown whether its register does; the fakerig gave the stored one, SUB stood still):
 	// SUB selected for the read there, as before addition 49
 	r->xchg_bstack = strcmp(r->def.model, "IC-9700") == 0 ? rig_cmd_index(r, "Band Stacking Reg") : -1;
+	// IC-7110: each SUB read (07 D1, read, 07 D0) gave a burst of scope data and an audio
+	// dropout on its Wi-Fi, every 3 s; every 15 s still shows a SUB change made on the rig
+	// (2026-12-19)
+	r->xchg_ms = strcmp(r->def.model, "IC-7110") == 0 ? 15000 : C_XCHG_MS;
 	r->xchg_quiet_bsr = 0;
 	r->xchg_broken = false;
 	r->xchg_capable = r->st.receivers > 1 && !r->def.has_command29 && r->xchg_sel[0] >= 0 &&
