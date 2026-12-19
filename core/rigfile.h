@@ -141,6 +141,10 @@ struct rig_def {
 	int vuhf_att[RIG_MAX_SIMPLE];
 	size_t n_vuhf_pre;
 	int vuhf_pre[RIG_MAX_SIMPLE];
+	size_t n_hf_att;		/* below VUHFFromHz: HFAttenuators=0,20 (IC-7110), HFPreamps */
+	int hf_att[RIG_MAX_SIMPLE];
+	size_t n_hf_pre;
+	int hf_pre[RIG_MAX_SIMPLE];
 
 	//
 	// Arrays
