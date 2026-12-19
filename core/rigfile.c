@@ -232,6 +232,10 @@ static void rig_key(struct rig_def *r, const char *key, const char *val)
 		r->vuhf_hz = strtoull(val, NULL, 10);
 	else if (strcmp(key, "VUHFAttenuators") == 0)
 		r->n_vuhf_att = parse_nums(val, r->vuhf_att, RIG_MAX_SIMPLE);
+	else if (strcmp(key, "HFAttenuators") == 0)	/* below VUHFFromHz */
+		r->n_hf_att = parse_nums(val, r->hf_att, RIG_MAX_SIMPLE);
+	else if (strcmp(key, "HFPreamps") == 0)
+		r->n_hf_pre = parse_nums(val, r->hf_pre, RIG_MAX_SIMPLE);
 	else if (strcmp(key, "VUHFPreamps") == 0)
 		r->n_vuhf_pre = parse_nums(val, r->vuhf_pre, RIG_MAX_SIMPLE);
 	else if (strcmp(key, "MemGroups") == 0)
@@ -535,43 +539,58 @@ const struct rig_cmd *rigfile_cmd(const struct rig_def *r, const char *type)
 
 	return NULL;
 }
-
 //
-// Addition 81 (2026-12-19): the attenuator / preamp steps at a frequency. Above
-// VUHFFromHz only the entries its V/UHF list names (where the file has one); none above
-// AttenuatorMaxHz; every entry while the frequency is not known
+// Addition 81 (2026-12-19): the attenuator / preamp steps at a frequency. From VUHFFromHz
+// up only the entries its V/UHF list names, below it those its HF list names (where the
+// file has the list; IC-7110: 20 dB on HF, 10 dB on V / UHF); none above AttenuatorMaxHz;
+// every entry while the frequency is not known
 //
 
-static size_t steps_at(const struct rig_named *all, size_t n_all, const int *vuhf, size_t n_vuhf, bool above,
+static size_t steps_at(const struct rig_named *all, size_t n_all, const int *list, size_t n_list,
 		struct rig_named *out)
 {
 	size_t n = 0;
 
 	for (size_t i = 0; i < n_all && n < RIG_MAX_SIMPLE; i++) {
-		bool take = !above || n_vuhf == 0;
+		bool take = n_list == 0;
 
-		for (size_t k = 0; !take && k < n_vuhf; k++)
-			take = vuhf[k] == all[i].num;
+		for (size_t k = 0; !take && k < n_list; k++)
+			take = list[k] == all[i].num;
 		if (take)
 			out[n++] = all[i];
 	}
 	return n;
 }
 
+// 1 from VUHFFromHz up, 0 below it, -1 not known (no frequency, or no VUHFFromHz)
+static int vuhf_side(const struct rig_def *r, uint64_t hz)
+{
+	if (hz == 0 || r->vuhf_hz == 0)
+		return -1;
+	return hz >= r->vuhf_hz ? 1 : 0;
+}
+
 size_t rigfile_attenuators_at(const struct rig_def *r, uint64_t hz, struct rig_named *out)
 {
+	const int side = vuhf_side(r, hz);
+
 	if (hz > 0 && r->att_max_hz > 0 && hz > r->att_max_hz)
 		return 0;
-	return steps_at(r->attenuators, r->n_attenuators, r->vuhf_att, r->n_vuhf_att,
-			hz > 0 && r->vuhf_hz > 0 && hz >= r->vuhf_hz, out);
+	if (side < 0)
+		return steps_at(r->attenuators, r->n_attenuators, NULL, 0, out);
+	return side > 0 ? steps_at(r->attenuators, r->n_attenuators, r->vuhf_att, r->n_vuhf_att, out)
+			: steps_at(r->attenuators, r->n_attenuators, r->hf_att, r->n_hf_att, out);
 }
 
 size_t rigfile_preamps_at(const struct rig_def *r, uint64_t hz, struct rig_named *out)
 {
-	return steps_at(r->preamps, r->n_preamps, r->vuhf_pre, r->n_vuhf_pre,
-			hz > 0 && r->vuhf_hz > 0 && hz >= r->vuhf_hz, out);
-}
+	const int side = vuhf_side(r, hz);
 
+	if (side < 0)
+		return steps_at(r->preamps, r->n_preamps, NULL, 0, out);
+	return side > 0 ? steps_at(r->preamps, r->n_preamps, r->vuhf_pre, r->n_vuhf_pre, out)
+			: steps_at(r->preamps, r->n_preamps, r->hf_pre, r->n_hf_pre, out);
+}
 //
 // Scope fixed edge ranges (addition 20)
 //
