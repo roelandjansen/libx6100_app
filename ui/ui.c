@@ -2301,7 +2301,7 @@ static void on_power_chosen(int idx, void *ud)
 	if (idx == 0)
 		G.ops.power(G.ops.ctx, 1);
 	else if (idx == 1)
-		ui_chooser_open("Power off the rig?", C_SURE, 2, 0, on_power_off_sure, NULL);
+		ui_chooser_open("Power off the rig?", C_SURE, 2, 1, on_power_off_sure, NULL);	/* Yes the default (2026-12-19) */
 }
 
 // The overlay's Power on (a rig in standby answers nothing, so no state comes)
