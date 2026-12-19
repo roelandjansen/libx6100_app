@@ -1695,6 +1695,51 @@ static void test_smeter_both(void)
 }
 
 //
+// Addition 80: a band exchange rig (IC-9700, IC-7110) reads the selected band's S meter
+// only: the other receiver's is not known (no reading kept from the last SUB read), and
+// the readings during a SUB read are left out
+//
+
+static void test_smeter_xchg(void)
+{
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_S[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x15, 0x02, 0x01, 0x20, 0xfd };
+	static const uint8_t C_S2[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x15, 0x02, 0x00, 0x40, 0xfd };
+	int64_t t = 0;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_9700, sizeof(C_ID_9700));
+	CHECK(G_RIG.have_caps && G_RIG.st.receivers == 2 && G_RIG.xchg_capable);
+
+	// MAIN selected: MAIN's reading, SUB's old one dropped
+	G_RIG.xchg_step = 0;
+	G_RIG.st.rx_selected = (struct radio_value){ true, 0 };
+	G_RIG.st.rx[1].s_meter.valid = true;
+	G_RIG.st.rx[1].s_meter.raw = 99;
+	feed(C_S, sizeof(C_S));
+	CHECK(G_RIG.st.rx[0].s_meter.valid && G_RIG.st.rx[0].s_meter.raw == 120);
+	CHECK(!G_RIG.st.rx[1].s_meter.valid);
+	CHECK(G_RIG.st.meter[RADIO_METER_S].raw == 120);
+
+	// During a SUB read (SUB selected for a moment): left out, MAIN's stays
+	G_RIG.xchg_step = 2;
+	G_RIG.st.rx_selected = (struct radio_value){ true, 1 };
+	feed(C_S2, sizeof(C_S2));
+	CHECK(G_RIG.st.rx[0].s_meter.valid && G_RIG.st.rx[0].s_meter.raw == 120);
+	CHECK(!G_RIG.st.rx[1].s_meter.valid);
+	CHECK(G_RIG.st.meter[RADIO_METER_S].raw == 120);
+
+	// SUB selected by the user: SUB's reading, MAIN's not known
+	G_RIG.xchg_step = 0;
+	feed(C_S2, sizeof(C_S2));
+	CHECK(G_RIG.st.rx[1].s_meter.valid && G_RIG.st.rx[1].s_meter.raw == 40);
+	CHECK(!G_RIG.st.rx[0].s_meter.valid);
+	CHECK(G_RIG.st.meter[RADIO_METER_S].raw == 40);
+}
+
+//
 // Addition 29: Tone Squelch Type and DTCS Code/Polarity, read at start-up, set (IC-705)
 //
 
@@ -3376,6 +3421,7 @@ int main(void)
 	test_band_exchange();
 	test_band_exchange_stuck();
 	test_smeter_both();
+	test_smeter_xchg();
 	test_tone_squelch();
 	test_band_stack();
 	test_vsc();
