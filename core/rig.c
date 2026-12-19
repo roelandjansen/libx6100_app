@@ -1713,10 +1713,24 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 		// (addition 33). The rig's one S meter (meter[]) only from receiver 0, as before
 		// addition 33: SUB's readings put in it too made a client's single needle jump
 		// between the two receivers several times a second (2026-12-02)
+		// Addition 80 (2026-12-19): on a band exchange rig (IC-9700, IC-7110) 15 02 is the
+		// selected band's only, and the rig has no other. The other receiver's reading was
+		// kept from the last SUB read (selected for it every 3 / 15 s): with dual watch on
+		// the IC-7110 SUB's needle stood still while its audio came and went. Now only the
+		// selected receiver has one (not known for the other: its needle rests), and the
+		// readings during a SUB read are left out (they are SUB's, a moment, and moved
+		// MAIN's needle). No reading is guessed for the receiver that cannot be read
+		if (r->xchg_capable && ke->field == RADIO_METER_S) {
+			if ((r->xchg_step != 0 && r->xchg_step != 6) || ri < 0)	/* 6: the quiet read, MAIN stays selected */
+				return 0;
+			r->st.rx[ri].s_meter = v;
+			r->st.rx[1 - ri].s_meter.valid = false;
+			r->st.meter[ke->field] = v;
+			return RADIO_CHG_METER;
+		}
 		if (ri >= 0)
 			r->st.rx[ri].s_meter = v;
-		// (Addition 50: the IC-9700's one S meter is the selected band's, SUB's too)
-		if (ri <= 0 || r->xchg_capable)
+		if (ri <= 0)
 			r->st.meter[ke->field] = v;
 		return RADIO_CHG_METER;
 	}
