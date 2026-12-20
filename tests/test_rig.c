@@ -1762,6 +1762,56 @@ static void test_smeter_xchg(void)
 }
 
 //
+// Addition 82: the squelch status polled for each receiver (IC-785x: 15 01 with 29 00 /
+// 29 01) and kept per receiver; on a band exchange rig (IC-9700) the selected band's only
+//
+
+static void test_sql_status(void)
+{
+	static const uint8_t C_ID_785X[] = { 0xfe, 0xfe, 0xe1, 0x8e, 0x19, 0x00, 0x8e, 0xfd };
+	static const uint8_t C_GET_MAIN[] = { 0xfe, 0xfe, 0x8e, 0xe1, 0x29, 0x00, 0x15, 0x01, 0xfd };
+	static const uint8_t C_GET_SUB[] = { 0xfe, 0xfe, 0x8e, 0xe1, 0x29, 0x01, 0x15, 0x01, 0xfd };
+	static const uint8_t C_SUB_OPEN[] = { 0xfe, 0xfe, 0xe1, 0x8e, 0x29, 0x01, 0x15, 0x01, 0x01, 0xfd };
+	static const uint8_t C_MAIN_SHUT[] = { 0xfe, 0xfe, 0xe1, 0x8e, 0x29, 0x00, 0x15, 0x01, 0x00, 0xfd };
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_OPEN_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x15, 0x01, 0x01, 0xfd };
+	int64_t t = 0;
+	int ticks;
+	bool got_main = false;
+	bool got_sub = false;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_785X, sizeof(C_ID_785X));
+	CHECK(G_RIG.have_caps && G_RIG.st.receivers == 2);
+	tick_n(600, &t);	/* the start-up reads */
+	for (ticks = 0; ticks < 100 && !(got_main && got_sub); ticks++) {
+		G.n = 0;
+		tick_n(1, &t);
+		got_main = got_main || sent(C_GET_MAIN, sizeof(C_GET_MAIN));
+		got_sub = got_sub || sent(C_GET_SUB, sizeof(C_GET_SUB));
+	}
+	CHECK(got_main && got_sub && ticks <= 50);	/* its own slot: both read within about two rounds */
+	feed(C_SUB_OPEN, sizeof(C_SUB_OPEN));
+	feed(C_MAIN_SHUT, sizeof(C_MAIN_SHUT));
+	CHECK(G_RIG.st.rx[1].sql_open.valid && G_RIG.st.rx[1].sql_open.value == 1);
+	CHECK(G_RIG.st.rx[0].sql_open.valid && G_RIG.st.rx[0].sql_open.value == 0);
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_9700, sizeof(C_ID_9700));
+	CHECK(G_RIG.xchg_capable);
+	G_RIG.xchg_step = 0;
+	G_RIG.st.rx_selected = (struct radio_value){ true, 0 };
+	G_RIG.st.rx[1].sql_open = (struct radio_value){ true, 1 };	/* from before */
+	feed(C_OPEN_9700, sizeof(C_OPEN_9700));
+	CHECK(G_RIG.st.rx[0].sql_open.valid && G_RIG.st.rx[0].sql_open.value == 1);
+	CHECK(!G_RIG.st.rx[1].sql_open.valid);
+}
+
+//
 // Addition 29: Tone Squelch Type and DTCS Code/Polarity, read at start-up, set (IC-705)
 //
 
@@ -3444,6 +3494,7 @@ int main(void)
 	test_band_exchange_stuck();
 	test_smeter_both();
 	test_smeter_xchg();
+	test_sql_status();
 	test_tone_squelch();
 	test_band_stack();
 	test_vsc();
