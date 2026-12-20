@@ -233,6 +233,12 @@ int rig_set_value(struct rig *r, const char *type, uint8_t receiver, int value);
 // no RX-ANT byte. Shown in the state as antenna_rx
 #define RIG_RX_ANT	"Antenna RX-ANT"
 
+// Addition 82 (2026-12-20): a receiver busy for an RX lamp (green as RS-BA1): a squelch
+// open (sql_open, the rig's or any receiver's), or no squelch status known at all (a rig
+// file with neither 15 01 nor 15 05: busy while receiving, as before). Not transmit: the
+// caller shows TX
+bool rig_rx_busy(const struct radio_state *st);
+
 int rig_set_span(struct rig *r, uint8_t receiver, uint32_t half_span_hz);
 
 // Addition 16: CW text (Send CW, 30 characters a frame; letters, digits and the
