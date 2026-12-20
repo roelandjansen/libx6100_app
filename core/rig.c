@@ -4128,3 +4128,23 @@ int rig_write_memory_current(struct rig *r, int channel)
 	}
 	return rig_write_memory_raw(r, channel, d, len);
 }
+
+//
+// Addition 82: a receiver busy for an RX lamp (rig.h)
+//
+
+bool rig_rx_busy(const struct radio_state *st)
+{
+	bool known = st->sql_open.valid;
+	bool open = st->sql_open.valid && st->sql_open.value != 0;
+
+	const int n = st->receivers > 0 ? st->receivers : 1;	/* not reported yet: rx[0] all the same */
+
+	for (int i = 0; i < n && i < RADIO_MAX_RX; i++) {
+		const struct radio_value *v = &st->rx[i].sql_open;
+
+		known = known || v->valid;
+		open = open || (v->valid && v->value != 0);
+	}
+	return open || !known;
+}

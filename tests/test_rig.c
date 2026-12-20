@@ -1809,6 +1809,20 @@ static void test_sql_status(void)
 	feed(C_OPEN_9700, sizeof(C_OPEN_9700));
 	CHECK(G_RIG.st.rx[0].sql_open.valid && G_RIG.st.rx[0].sql_open.value == 1);
 	CHECK(!G_RIG.st.rx[1].sql_open.valid);
+
+	// rig_rx_busy: SUB open, then both shut, then nothing known (busy, as before)
+	{
+		struct radio_state bs;
+
+		memset(&bs, 0, sizeof(bs));
+		bs.receivers = 2;
+		CHECK(rig_rx_busy(&bs));
+		bs.rx[0].sql_open = (struct radio_value){ true, 0 };
+		bs.rx[1].sql_open = (struct radio_value){ true, 1 };
+		CHECK(rig_rx_busy(&bs));
+		bs.rx[1].sql_open.value = 0;
+		CHECK(!rig_rx_busy(&bs));
+	}
 }
 
 //

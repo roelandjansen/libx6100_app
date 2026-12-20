@@ -3273,7 +3273,8 @@ static void update_lines(void)
 
 	// Status bar
 	set_text_if(G.l_rxtx, tx ? "TX" : "RX");
-	lv_obj_set_style_text_color(G.l_rxtx, lv_color_hex(tx ? C_RED : C_GREEN), 0);
+	// RX as RS-BA1 and wfba2 (core addition 82, 2026-12-20): white, green while a squelch is open
+	lv_obj_set_style_text_color(G.l_rxtx, lv_color_hex(tx ? C_RED : rig_rx_busy(&G.st) ? C_GREEN : C_TEXT), 0);
 	// Addition 59 (2026-12-09): a rig refusing what it always answers (an IC-9700 in DV
 	// gateway terminal mode: no scope, RF power, NB, ...) says so after its name, in amber
 	if (G.st.rig_valid && G.st.refusing.valid && G.st.refusing.value == 1) {
