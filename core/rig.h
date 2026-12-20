@@ -36,6 +36,7 @@ enum rig_prio {
 	RIG_PRIO_IMMEDIATE = 1,
 	RIG_PRIO_HIGHEST = 2,
 	RIG_PRIO_HIGH = 3,
+	RIG_PRIO_SQUELCH = 4,	/* addition 82: the squelch status, two of Highest's ticks a round while receiving */
 	RIG_PRIO_MEDIUM_HIGH = 5,
 	RIG_PRIO_MEDIUM = 7,
 	RIG_PRIO_MEDIUM_LOW = 11,

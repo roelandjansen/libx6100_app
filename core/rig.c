@@ -161,6 +161,7 @@ static const struct kind_entry C_KINDS[] = {
 	{ "IP Plus Status", K_BCD1, F(ip_plus), R(ip_plus) },
 	{ "AF Mute Status", K_BCD1, F(af_mute), R(af_mute) },
 	{ "Various Squelch", K_BOOL, F(sql_open), R(sql_open) },
+	{ "S Meter Sql Status", K_BOOL, F(sql_open), R(sql_open) },	/* addition 82: 15 01, busy */
 	{ "Repeater Tone", K_BCD1, F(tone), R(tone) },		/* addition 22 */
 	{ "Repeater TSQL", K_BCD1, F(tsql), R(tsql) },		/* addition 22 */
 	{ "Tone Frequency", K_TONE, F(tone_freq), R(tone_freq) },	/* addition 22 */
@@ -920,6 +921,24 @@ static void have_rig_id(struct rig *r, int model)
 			add_named(r, RIG_PRIO_LOW, "Vd Meter", true, 0, false, 0);
 		if (rig_cmd_index(r, "Id Meter") >= 0)
 			add_named(r, RIG_PRIO_LOW, "Id Meter", true, 0, false, 0);	/* the drain on RX too */
+	}
+
+	// Addition 82 (2026-12-20): the squelch status polled in its own slot, for each receiver the rig
+	// addresses, so a client's RX lamp turns green while the squelch is open (RS-BA1: grey,
+	// green on an open squelch). 15 01 (noise / S meter squelch: busy) where the rig file has
+	// it, else 15 05 (Various Squelch). The rig files poll neither (wfview does not show it)
+	{
+		const char *const sql = rig_cmd_index(r, "S Meter Sql Status") >= 0 ? "S Meter Sql Status" :
+			rig_cmd_index(r, "Various Squelch") >= 0 ? "Various Squelch" : NULL;
+		const int sc = sql != NULL ? rig_cmd_index(r, sql) : -1;
+
+		if (sc >= 0 && r->def.cmds[sc].get && recurring_prio(r, sc, 0) == RIG_PRIO_NONE) {
+			const uint8_t n = r->def.has_command29 && r->def.cmds[sc].cmd29 && r->st.receivers > 1 ?
+				(uint8_t)r->st.receivers : 1;
+
+			for (uint8_t k = 0; k < n; k++)
+				add_named(r, RIG_PRIO_SQUELCH, sql, true, k, false, 0);
+		}
 	}
 
 	// Addition 12: the scope switched on and its data output asked for at Immediate,
@@ -1761,6 +1780,16 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 			// shown is the receiver's plus or minus it)
 			if (d[0] != 0 && r->st.split.valid && (r->st.split.value == 0x11 || r->st.split.value == 0x12))
 				read_named(r, "Read Freq Offset");
+		}
+		// Addition 82: the squelch status on a band exchange rig (IC-9700, IC-7110) is the
+		// selected band's only, as its S meter (addition 80): the other receiver's not known,
+		// the readings during a SUB read left out
+		if (ke->field == offsetof(struct radio_state, sql_open) && r->xchg_capable) {
+			const int ri = rx_index(r, cmd, receiver);
+
+			if ((r->xchg_step != 0 && r->xchg_step != 6) || ri < 0 || ri > 1)
+				return 0;
+			r->st.rx[1 - ri].sql_open.valid = false;
 		}
 		store(r, ke, cmd, receiver, d[0] != 0);
 		return RADIO_CHG_FLAGS;
@@ -2669,7 +2698,12 @@ void rig_tick(struct rig *r, int64_t now_ms)
 		// ticks go to them: Medium Low and Medium three a round, Medium High two; the S
 		// meters keep six (each of two read about every 180 ms). While transmitting the
 		// TX meters keep all of Highest's
-		if (!tx && (c == 4 || c == 8 || c == 12 || c == 16 || c == 20))
+		// Addition 82 (2026-12-20): two of Highest's even ticks to the squelch status while
+		// receiving (an RX lamp green on an open squelch): the S meters keep four (each of two
+		// read about every 300 ms), the squelch of each of two about every 600 ms (one: 300)
+		if (!tx && (c == 10 || c == 22) && r->q[RIG_PRIO_SQUELCH].n > 0)
+			prio = RIG_PRIO_SQUELCH;
+		else if (!tx && (c == 4 || c == 8 || c == 12 || c == 16 || c == 20))
 			prio = c == 4 ? RIG_PRIO_MEDIUM_HIGH : (c == 8 || c == 16) ? RIG_PRIO_MEDIUM_LOW : RIG_PRIO_MEDIUM;
 		else if (c % RIG_PRIO_HIGHEST == 0)
 			prio = RIG_PRIO_HIGHEST;
