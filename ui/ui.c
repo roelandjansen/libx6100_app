@@ -1359,10 +1359,28 @@ static void on_pwr_changed(int value, void *ud)
 	G.ops.set_value(G.ops.ctx, "RF Power", value);
 }
 
+static double pwr_w(int level);	/* below, with the band's power */
+
+// The slider's value (2026-12-21): "35%  69 W" as the PWR label, % alone where the band's
+// power is not known
+static void pwr_text(int value, char *out, size_t size)
+{
+	const int pct = (value * 100 + 127) / 255;
+	const double w = pwr_w(value);
+
+	if (w >= 9.95)
+		snprintf(out, size, "%d%%  %.0f W", pct, w);
+	else if (w >= 0.0)
+		snprintf(out, size, "%d%%  %.1f W", pct, w);
+	else
+		snprintf(out, size, "%d%%", pct);
+}
+
 static void on_pwr(lv_event_t *e)
 {
 	(void)e;
-	ui_slider_open("RF power", 0, 255, G.st.rf_power.valid ? G.st.rf_power.value : 0, on_pwr_changed, NULL);
+	ui_slider_open_fmt("RF power", 0, 255, G.st.rf_power.valid ? G.st.rf_power.value : 0, on_pwr_changed, NULL,
+		pwr_text);
 }
 //
 // Bands (2026-11-18): the band button in the mode row, the rig file's bands (one per
@@ -3209,6 +3227,23 @@ static double power_full_scale(void)
 	return 200.0;
 }
 
+// The watts an RF Power level (0-255) gives (2026-11-27; 2026-12-21 for the slider too):
+// this band's full power from the rig file, a quarter of it in AM (Icom's AM carrier: 25 W
+// of 100, 2.5 W of 10 on 23 cm); 0 % reads 0, a little under the rig's real minimum.
+// -1 where the rig file does not give the band's power
+static double pwr_w(int level)
+{
+	double here;
+	double strongest;
+	const struct radio_mode *tm = split_on() && other_mode() != NULL ? other_mode() : &G.st.rx[act_rx()].mode[0];
+	const bool am = tm->valid && strncmp(tm->name, "AM", 2) == 0;
+
+	band_powers(&here, &strongest);
+	if (here <= 0.0)
+		return -1.0;
+	return here * (am ? 0.25 : 1.0) * (double)level / 255.0;
+}
+
 // The Po meter's watts for the band in use
 static double po_watts(double table_w)
 {
@@ -3515,26 +3550,14 @@ static void update_lines(void)
 	// RF power: PWR and its level in %, amber when low (under 10 %; rigs with the command)
 	if (r != NULL && rigfile_cmd(r, "RF Power") != NULL && G.st.rf_power.valid) {
 		const int pct = (G.st.rf_power.value * 100 + 127) / 255;	/* rounded: 254 is 100 % (2026-11-21: 99) */
-		double here;
-		double strongest;
+		const double w = pwr_w(G.st.rf_power.value);	/* the watts on a second line */
 
-		// The watts that setting gives (2026-11-27), on a second line: this band's full
-		// power from the rig file, a quarter of it in AM (Icom's AM carrier: 25 W of 100,
-		// 2.5 W of 10 on 23 cm); 0 % reads 0, a little under the rig's real minimum
-		band_powers(&here, &strongest);
-		if (here > 0.0) {
-			const struct radio_mode *tm = split_on() && other_mode() != NULL
-				? other_mode() : &G.st.rx[act_rx()].mode[0];
-			const bool am = tm->valid && strncmp(tm->name, "AM", 2) == 0;
-			const double w = here * (am ? 0.25 : 1.0) * (double)G.st.rf_power.value / 255.0;
-
-			if (w < 9.95)
-				snprintf(buf, sizeof(buf), "PWR %d%%\n%.1f W", pct, w);
-			else
-				snprintf(buf, sizeof(buf), "PWR %d%%\n%.0f W", pct, w);
-		} else {
+		if (w >= 9.95)
+			snprintf(buf, sizeof(buf), "PWR %d%%\n%.0f W", pct, w);
+		else if (w >= 0.0)
+			snprintf(buf, sizeof(buf), "PWR %d%%\n%.1f W", pct, w);
+		else
 			snprintf(buf, sizeof(buf), "PWR %d%%", pct);
-		}
 		set_text_if(G.l_pwr, buf);
 		lv_obj_set_style_text_color(G.l_pwr, lv_color_hex(pct < 10 ? C_AMBER : C_ACCENT), 0);
 		lv_obj_remove_flag(G.l_pwr, LV_OBJ_FLAG_HIDDEN);

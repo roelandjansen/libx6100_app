@@ -28,6 +28,10 @@ static struct {
 	void *ud;
 	char entry[C_KEYPAD_MAX + 1];
 	lv_obj_t *slider_panel;	/* the open slider popup, for ui_slider_add */
+	lv_obj_t *slider_val;	/* its value on the title line (2026-12-21) */
+	ui_text_cb slider_fmt;	/* NULL: 0-100 % of min .. max */
+	int slider_min;
+	int slider_max;
 	struct {
 		ui_value_cb cb;
 		void *ud;
@@ -57,6 +61,7 @@ void ui_popup_close(void)
 	G.bg = NULL;
 	G.ta = NULL;
 	G.slider_panel = NULL;
+	G.slider_val = NULL;
 	G.more_n = 0;
 }
 
@@ -450,25 +455,60 @@ static lv_obj_t *slider_row(lv_obj_t *parent, int min, int max, int value)
 	return s;
 }
 
+// The main slider's value (2026-12-21: with − / + the value was not seen, a tap went
+// unconfirmed): fmt, else 0-100 % of min .. max, rounded as the PWR label (254 of 255: 100 %)
+static void slider_show(int v)
+{
+	char t[32];
+	const int range = G.slider_max - G.slider_min;
+
+	if (G.slider_val == NULL)
+		return;
+	if (G.slider_fmt != NULL)
+		G.slider_fmt(v, t, sizeof(t));
+	else
+		snprintf(t, sizeof(t), "%d%%", range > 0 ? ((v - G.slider_min) * 100 + range / 2) / range : 0);
+	lv_label_set_text(G.slider_val, t);
+}
+
 static void on_slider(lv_event_t *e)
 {
 	lv_obj_t *s = lv_event_get_target(e);
 
+	slider_show((int)lv_slider_get_value(s));
 	if (G.value_cb != NULL)
 		G.value_cb((int)lv_slider_get_value(s), G.ud);
 }
 
-void ui_slider_open(const char *title, int min, int max, int value, ui_value_cb cb, void *ud)
+void ui_slider_open_fmt(const char *title, int min, int max, int value, ui_value_cb cb, void *ud, ui_text_cb fmt)
 {
 	lv_obj_t *p = panel(title, U(340));
 	lv_obj_t *s;
 
 	G.value_cb = cb;
 	G.ud = ud;
+	G.slider_fmt = fmt;
+	G.slider_min = min;
+	G.slider_max = max;
+
+	// On the title line, right-aligned: the end of the number stays put
+	G.slider_val = lv_label_create(p);
+	lv_obj_add_flag(G.slider_val, LV_OBJ_FLAG_FLOATING);
+	lv_obj_set_style_text_font(G.slider_val, G.f_title, 0);
+	lv_obj_set_style_text_color(G.slider_val, lv_color_hex(0xffffff), 0);
+	lv_obj_set_style_text_align(G.slider_val, LV_TEXT_ALIGN_RIGHT, 0);
+	lv_obj_align(G.slider_val, LV_ALIGN_TOP_RIGHT, 0, 0);
+	slider_show(value);
+
 	s = slider_row(p, min, max, value);
 	lv_obj_add_event_cb(s, on_slider, LV_EVENT_VALUE_CHANGED, NULL);
 	G.slider_panel = p;
 	G.more_n = 0;
+}
+
+void ui_slider_open(const char *title, int min, int max, int value, ui_value_cb cb, void *ud)
+{
+	ui_slider_open_fmt(title, min, max, value, cb, ud, NULL);
 }
 
 //
