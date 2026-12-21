@@ -39,5 +39,7 @@ void ui_text_open(const char *title, const char *hint, size_t max, ui_entry_cb c
 // Information (2026-12-14): a titled panel with lines of text; a tap outside closes it
 void ui_info_open(const char *title, const char *text);
 void ui_slider_open(const char *title, int min, int max, int value, ui_value_cb cb, void *ud);
+// The same with its value shown by fmt (NULL: 0-100 %), on the title line (2026-12-21)
+void ui_slider_open_fmt(const char *title, int min, int max, int value, ui_value_cb cb, void *ud, ui_text_cb fmt);
 void ui_slider_add(const char *label, int min, int max, int value, ui_value_cb cb, void *ud, ui_text_cb fmt);
 void ui_popup_close(void);
