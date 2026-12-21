@@ -2501,7 +2501,7 @@ bool rig_band_exchange_active(const struct rig *r)
 static uint32_t parse_frame(struct rig *r, const uint8_t *f, size_t len, int64_t now_ms)
 {
 	// f includes FE FE .. FD
-	if (len < 4 || f[0] != 0xfe || f[1] != 0xfe)
+	if (len < 5 || f[0] != 0xfe || f[1] != 0xfe)	/* FE FE to from .. FD: 5 at least (4 wrapped len - 5 below; security review 2026-12-21) */
 		return 0;
 
 	switch (f[2]) {
