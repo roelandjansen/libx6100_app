@@ -4,6 +4,7 @@
 //
 // Test mode:
 //	radio <host> <control-port> <username> <password> [client-name] [rx-codec] [rx-rate] [latency-ms] [tx-codec] [tx-rate]
+// password "-": from RADIO_PASSWORD, else a line on stdin (not shown by ps, as an argument is)
 // connects, prints state changes and counters once a second, plus
 // the decoded radio state (rig file from rigs/ in the current directory,
 // picked by the announced model), the scope as a text line and the first
@@ -290,6 +291,34 @@ static void wait_commands(struct session *s, int ms)
 }
 
 //
+// The password (security review 2026-12-21: on the command line it shows in ps): "-" takes
+// it from RADIO_PASSWORD, else one line from stdin; anything else is the password itself
+//
+
+static int password_of(const char *arg, char *out, size_t size)
+{
+	const char *env;
+	size_t n;
+
+	if (strcmp(arg, "-") != 0) {
+		snprintf(out, size, "%s", arg);
+		return 0;
+	}
+	env = getenv("RADIO_PASSWORD");
+	if (env != NULL) {
+		snprintf(out, size, "%s", env);
+		return 0;
+	}
+	if (fgets(out, (int)size, stdin) == NULL) {
+		fprintf(stderr, "error: no password (RADIO_PASSWORD or a line on stdin)\n");
+		return -1;
+	}
+	n = strcspn(out, "\r\n");
+	out[n] = '\0';
+	return 0;
+}
+
+//
 // Connect test against a wfview server
 //
 
@@ -314,7 +343,8 @@ static int run_test(int argc, char *argv[])
 	}
 	p.port_control = (uint16_t)port;
 	snprintf(p.username, sizeof(p.username), "%s", argv[3]);
-	snprintf(p.password, sizeof(p.password), "%s", argv[4]);
+	if (password_of(argv[4], p.password, sizeof(p.password)) != 0)
+		return EXIT_FAILURE;
 	snprintf(p.client_name, sizeof(p.client_name), "%s", argc > 5 ? argv[5] : "libx6100");
 	p.rx_codec = (uint8_t)(argc > 6 ? strtol(argv[6], NULL, 0) : 0x04);
 	p.rx_sample = (uint32_t)(argc > 7 ? strtol(argv[7], NULL, 10) : 48000);
@@ -442,6 +472,7 @@ int main(int argc, char *argv[])
 	printf("test mode: %s <host> <control-port> <username> <password> [client-name] [rx-codec] [rx-rate] [latency-ms]\n", argv[0]);
 	printf("  rx-codec: 0x01 ulaw, 0x02 pcm8, 0x04 pcm16 (default), 0x40 opus, 0x80 adpcm (mono rigs)\n");
 	printf("  tx-codec: 0x01 ulaw, 0x02 pcm8, 0x04 pcm16 (default), 0x40 opus, 0x80 adpcm; mono only\n");
+	printf("  password -: from RADIO_PASSWORD, else one line on stdin (an argument shows in ps)\n");
 
 	return EXIT_SUCCESS;
 }

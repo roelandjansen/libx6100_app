@@ -145,6 +145,25 @@ wfview main is the reference for protocol, timing and behaviour. Where this clie
 41. Squelch status for an RX lamp (core addition 82, 2026-12-20): 15 01 (noise / S meter squelch, busy) where the rig file has it, else 15 05 (Various Squelch), read for each receiver the rig addresses into `sql_open` (state and `rx[]`). The rig files poll neither (wfview shows none). Its own slot in the scheduler (`RIG_PRIO_SQUELCH`): two of Highest's even ticks a round while receiving, so the S meters keep four (each of two read about every 300 ms, was 200) and the squelch of each of two receivers is read about every 600 ms (one receiver: 300). On a band exchange rig (IC-9700, IC-7110) the selected band's only, as its S meter (addition 80). wfba2's RX lamp and the app's RX in the status bar: white while receiving, green while a squelch is open, as RS-BA1 (`rig_rx_busy`, one rule for both; green as before where the rig file has no squelch status). `UI_PREVIEW_SQL=open|shut` in the preview.
 42. Slider values in the app (2026-12-21): the Volume, Squelch and RF power popups show their value on the title line, right-aligned, and it follows every − / + step and drag (only the RX gain slider under Volume had one; a + tap went unconfirmed). 0-100 % as the VOL and SQL tags round it (254 of 255: 100 %); RF power `35%  69 W`, the watts from the same `pwr_w` as the PWR label (a quarter in AM; % alone where the rig file has no power for the band). `ui_slider_open_fmt` takes a formatter; `ui_slider_open` is the % one.
 
+## Security notes
+
+- **The radio's network protocol does not protect the password.** Icom's LAN login only
+  obfuscates it, and the audio and CI-V streams are not encrypted. Across any network you
+  do not trust (the internet, a shared Wi-Fi), reach the radio through a VPN; do not
+  forward its ports (50001-50003) from a router.
+- **Stored passwords are plain text.** The Android app keeps them in its private settings
+  (app backup is off, only the launcher activity is exported); wfba2 in
+  `~/.config/wfba2/connections.conf` (mode 0600). Anyone with the device unlocked, or root,
+  can read them: use a radio account for this, not a password used elsewhere.
+- **The native test client** (`radio <host> <port> <user> <password>`) takes `-` as the
+  password: it then comes from `RADIO_PASSWORD`, else one line on stdin. A password given
+  as an argument shows in `ps` to every user on the machine.
+- **Release APKs**: set `RADIO_KEYSTORE_PASS`; the `android` default is for local test
+  builds and `tools/apk-build.sh` warns about it. The password reaches `keytool` and
+  `apksigner` through the environment, not their command lines.
+- Short or malformed CI-V frames from the radio are dropped (2026-12-21: a 4-byte frame
+  read past the buffer; found by a security review, covered by `test_short_frames`).
+
 ## To do
 
 - Clear connection errors instead of a silent `connecting`: host name not resolvable, no reply to the login within a few seconds, login refused (with the reason).

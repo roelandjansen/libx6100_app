@@ -1717,6 +1717,31 @@ static void test_smeter_both(void)
 }
 
 //
+// Security review 2026-12-21: a 4-byte frame (FE FE E0 FD) wrapped len - 5 in parse_frame
+// and read far past the buffer; 4 and 5 bytes are now dropped or parsed safely
+//
+
+static void test_short_frames(void)
+{
+	static const uint8_t C_ID_9700[] = { 0xfe, 0xfe, 0xe1, 0xa2, 0x19, 0x00, 0xa2, 0xfd };
+	static const uint8_t C_FOUR[] = { 0xfe, 0xfe, 0xe0, 0xfd };
+	static const uint8_t C_FIVE[] = { 0xfe, 0xfe, 0xe0, 0xa2, 0xfd };
+	static const uint8_t C_FOUR_E1[] = { 0xfe, 0xfe, 0xe1, 0xfd };
+	int64_t t = 0;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_FOUR, sizeof(C_FOUR));		/* before the rig is known */
+	feed(C_ID_9700, sizeof(C_ID_9700));
+	CHECK(G_RIG.have_caps);
+	feed(C_FOUR, sizeof(C_FOUR));
+	feed(C_FOUR_E1, sizeof(C_FOUR_E1));
+	feed(C_FIVE, sizeof(C_FIVE));
+	CHECK(G_RIG.have_caps);			/* still running, nothing taken from them */
+}
+
+//
 // Addition 80: a band exchange rig (IC-9700, IC-7110) reads the selected band's S meter
 // only: the other receiver's is not known (no reading kept from the last SUB read), and
 // the readings during a SUB read are left out
@@ -3507,6 +3532,7 @@ int main(void)
 	test_band_exchange();
 	test_band_exchange_stuck();
 	test_smeter_both();
+	test_short_frames();
 	test_smeter_xchg();
 	test_sql_status();
 	test_tone_squelch();

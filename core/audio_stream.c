@@ -54,10 +54,11 @@ void audio_stream_close(struct audio_stream *a)
 
 void audio_stream_receive(struct audio_stream *a, const uint8_t *buf, size_t len, int64_t now_ms)
 {
-	if (len != PROTO_CONTROL_SIZE &&
+	// The length first (security review 2026-12-21: the header was read before it; harmless
+	// with the caller's fixed-size buffer, not for any other caller)
+	if (len >= AUDIO_HEADER && len != PROTO_CONTROL_SIZE &&
 			proto_get_le16(buf + PROTO_OFF_TYPE) != 0x01 &&
-			proto_get_le32(buf + PROTO_OFF_LEN) >= 0x20 &&
-			len >= AUDIO_HEADER) {
+			proto_get_le32(buf + PROTO_OFF_LEN) >= 0x20) {
 		const uint16_t seq = proto_get_le16(buf + PROTO_OFF_SEQ);
 
 		if (seq == 0)
