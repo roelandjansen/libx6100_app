@@ -1866,6 +1866,47 @@ bool session_get_freq_lock(struct session *s)
 // TX (phase 5)
 //
 
+//
+// Addition 86: TX inhibited on WFM and the airband (session.h)
+//
+
+#define C_AIR_LO_HZ	108000000ull
+#define C_AIR_HI_HZ	137000000ull
+
+bool session_tx_inhibited(const struct radio_state *st, const char **why)
+{
+	const struct radio_rx *r = &st->rx[0];
+	const int v = st->split.valid && st->split.value == 1 && r->freq_valid[1] ? 1 : 0;	/* split: VFO B */
+	const uint64_t hz = r->freq_valid[v] ? r->freq_hz[v] : 0;
+	const struct radio_mode *m = r->mode[v].valid ? &r->mode[v] : &r->mode[0];
+
+	if (m->valid && strcmp(m->name, "WFM") == 0) {
+		if (why != NULL)
+			*why = "WFM";
+		return true;
+	}
+	if (hz >= C_AIR_LO_HZ && hz < C_AIR_HI_HZ) {
+		if (why != NULL)
+			*why = "AIRBAND";
+		return true;
+	}
+	return false;
+}
+
+// The state now, checked (tx_ptt, tx_tune)
+static bool tx_inhibited_now(struct session *s)
+{
+	struct radio_state *st = malloc(sizeof(*st));
+	bool no;
+
+	if (st == NULL)
+		return false;
+	session_get_state(s, st);
+	no = session_tx_inhibited(st, NULL);
+	free(st);
+	return no;
+}
+
 int tx_ptt(struct session *s, int on)
 {
 	struct ctl_cmd c;
@@ -1885,6 +1926,8 @@ int tx_ptt(struct session *s, int on)
 			return SESSION_ERR_NOT_CONNECTED;
 		if (!available)
 			return SESSION_ERR_NO_TX;
+		if (tx_inhibited_now(s))
+			return SESSION_ERR_TX_INHIBIT;	/* addition 86 */
 		atomic_store(&s->last_heartbeat, clock_mono_ms());
 	}
 
@@ -1913,6 +1956,8 @@ int tx_tune(struct session *s)
 	pthread_mutex_unlock(&s->lock);
 	if (!connected)
 		return SESSION_ERR_NOT_CONNECTED;
+	if (tx_inhibited_now(s))
+		return SESSION_ERR_TX_INHIBIT;	/* addition 86: the tuner keys the rig too */
 
 	memset(&c, 0, sizeof(c));
 	c.op = SESSION_CTL_ATU_TUNE;
