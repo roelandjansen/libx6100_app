@@ -1717,6 +1717,49 @@ static void test_smeter_both(void)
 }
 
 //
+// MW goes in VFO mode (2026-12-12, IC-9700 trace): 08 ch, 07, 09. The IC-7110's file lost
+// its VFO Mode (07, set) when it was rebuilt on wfview's base (2026-12-19), and MW went 08,
+// 09: the rig in memory mode on the channel, the write failed (2026-12-22). Every rig with
+// Memory Write sends the 07 between
+//
+
+static void test_mw_vfo_mode(void)
+{
+	static const struct { const char *name; uint8_t addr; } C_RIGS[] = {
+		{ "IC-705", 0xa4 }, { "IC-9700", 0xa2 }, { "IC-7110", 0xba }, { "IC-7300", 0x94 },
+	};
+
+	for (size_t k = 0; k < sizeof(C_RIGS) / sizeof(C_RIGS[0]); k++) {
+		const uint8_t id[] = { 0xfe, 0xfe, 0xe1, C_RIGS[k].addr, 0x19, 0x00, C_RIGS[k].addr, 0xfd };
+		int64_t t = 0;
+		int order = 0;	/* 1: 08 00 05 seen, 2: then 07, 3: then 09 */
+
+		memset(&G, 0, sizeof(G));
+		rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+		tick_n(3, &t);
+		feed(id, sizeof(id));
+		tick_n(600, &t);
+		G_RIG.st.rx_selected = (struct radio_value){ true, 0 };
+		G.n = 0;
+		CHECK(rig_memory_action(&G_RIG, 5, "Memory Write") == 0);
+		tick_n(60, &t);
+		for (size_t i = 0; i < G.n && i < C_MAX_OUT; i++) {
+			const uint8_t *f = G.f[i];
+
+			if (order == 0 && G.len[i] == 8 && f[4] == 0x08 && f[5] == 0x00 && f[6] == 0x05)
+				order = 1;
+			else if (order == 1 && G.len[i] == 6 && f[4] == 0x07)
+				order = 2;
+			else if (order == 2 && G.len[i] == 6 && f[4] == 0x09)
+				order = 3;
+		}
+		if (order != 3)
+			fprintf(stderr, "%s: MW not as 08 00 05, 07, 09 (step %d)\n", C_RIGS[k].name, order);
+		CHECK(order == 3);
+	}
+}
+
+//
 // Security review 2026-12-21: a 4-byte frame (FE FE E0 FD) wrapped len - 5 in parse_frame
 // and read far past the buffer; 4 and 5 bytes are now dropped or parsed safely
 //
@@ -3533,6 +3576,7 @@ int main(void)
 	test_band_exchange_stuck();
 	test_smeter_both();
 	test_short_frames();
+	test_mw_vfo_mode();
 	test_smeter_xchg();
 	test_sql_status();
 	test_tone_squelch();
