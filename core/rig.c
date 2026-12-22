@@ -3635,6 +3635,13 @@ int rig_memory_action(struct rig *r, int channel, const char *action)
 				return rc;
 			return queue_set_u(r, cmd, 0, &C_NO_DATA, 0, false, 0, false);
 		}
+		// Addition 85 (2026-12-22, IC-7110 on the radio: a channel cleared from wfba2 stayed):
+		// the IC-7110 manual has 08 alone "selects the Memory mode" and 08 ch "selects the
+		// Memory channel", 0B "clears the selected Memory channel"; the select left the rig
+		// in VFO mode, so the memory mode first, as the IC-9700 enters it with the select
+		rc = queue_set_u(r, sel, 0, &C_NO_DATA, 0, false, 0, false);
+		if (rc != 0)
+			return rc;
 		rc = queue_set_u(r, cmd, 0, &C_NO_DATA, 0, false, 0, false);
 		if (rc != 0 || !back)
 			return rc;

@@ -3483,6 +3483,8 @@ static void test_memory_write_vfo(void)
 	mc = frame_at(C_MC, sizeof(C_MC));
 	vfo = frame_at(C_VFO, sizeof(C_VFO));
 	CHECK(sel >= 0 && mc > sel && vfo > mc);
+	// Addition 85 (IC-7110 manual): the memory mode (08 alone) between the select and the clear
+	CHECK(frame_at(C_BARE08, sizeof(C_BARE08)) > sel && frame_at(C_BARE08, sizeof(C_BARE08)) < mc);
 }
 
 //
