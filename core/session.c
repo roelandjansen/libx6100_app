@@ -1198,6 +1198,13 @@ static void flush_ctl(struct session *s)
 			case SESSION_CTL_MEM_NAME:
 				rc = rig_write_memory_name(&s->rig, c->a, c->name);
 				break;
+			case SESSION_CTL_MEM_EDIT: {
+				struct radio_mem_edit e;
+
+				memcpy(&e, c->blob, sizeof(e));
+				rc = rig_write_memory_edit(&s->rig, c->a, &e);
+				break;
+			}
 			case SESSION_CTL_MEM_GROUP:
 				rc = rig_memory_group_step(&s->rig, c->a);
 				break;
@@ -2297,5 +2304,21 @@ int session_memory_name(struct session *s, int channel, const char *name)
 	c.op = SESSION_CTL_MEM_NAME;
 	c.a = channel;
 	snprintf(c.name, sizeof(c.name), "%s", name);
+	return ctl_push(s, &c);
+}
+
+// Addition 84: a channel edited in place (session.h)
+int session_memory_edit(struct session *s, int channel, const struct radio_mem_edit *e)
+{
+	struct ctl_cmd c;
+
+	_Static_assert(sizeof(struct radio_mem_edit) <= sizeof(c.blob), "the edit fits the blob");
+	if (e == NULL)
+		return -1;
+	memset(&c, 0, sizeof(c));
+	c.op = SESSION_CTL_MEM_EDIT;
+	c.a = channel;
+	memcpy(c.blob, e, sizeof(*e));
+	c.blob_n = (uint8_t)sizeof(*e);
 	return ctl_push(s, &c);
 }

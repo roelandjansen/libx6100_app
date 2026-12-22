@@ -1181,6 +1181,8 @@ static bool parse_memory(struct rig *r, const uint8_t *d, size_t dl)
 		return false;
 	memset(&m, 0, sizeof(m));
 	m.channel = bcd_uint(d[0], d[1]);
+	m.tone_type = -1;	/* addition 84: not in the record until a field says */
+	m.duplex = -1;
 	for (size_t f = 0; f < r->def.n_memfmt; f++) {
 		const struct rig_memfield *mf = &r->def.memfmt[f];
 		const size_t i = (size_t)mf->pos - 1;
@@ -1220,8 +1222,24 @@ static bool parse_memory(struct rig *r, const uint8_t *d, size_t dl)
 		case 'i':
 			m.data = bcd1(d[i]);
 			break;
+		case 'j':	/* VHF / UHF (IC-705, 7110, 9700): duplex high, tone type low (addition 84) */
+			m.duplex = (d[i] >> 4) & 0x0f;
+			m.tone_type = d[i] & 0x0f;
+			break;
+		case 'n':
+		case 'o':	/* addition 84: 00, hundreds and tens, units and tenths (88.5 Hz: 00 08 85) */
+			if (len == 3) {
+				const int v = bcd1(d[i + 1]) * 100 + bcd1(d[i + 2]);
+
+				if (mf->spec == 'n')
+					m.tone_tenths = v;
+				else
+					m.tsql_tenths = v;
+			}
+			break;
 		case 'k':
 			m.data = (d[i] >> 4) & 0x0f;
+			m.tone_type = d[i] & 0x0f;	/* addition 84: HF, data high, tone type low */
 			break;
 		case 't':
 		case 'u':
@@ -3974,50 +3992,219 @@ int rig_write_memory_raw(struct rig *r, int channel, const uint8_t *raw, size_t 
 }
 
 //
-// Addition 83 (2026-12-22): a channel's name (rig.h). The channel's own record as read, the
-// name field (MemFormat z) replaced, written as Memory Contents: tone, duplex, the second
-// frequency set and the DV call signs stay as the rig holds them. A channel could be
-// written (MW) and read, but not named (IC-7110 on the radio)
+// Addition 84 (2026-12-22): a memory channel edited in place (rig.h). The record is the
+// channel's own as read; for an empty channel the longest record read (its name blank), else
+// one of zeros as long as the rig file's layout. The fields given are put in by the rig
+// file's MemFormat (f frequency, g mode, h filter, i data, j / k tone type low, n tone,
+// o TSQL, z name) and, with split off, into the second set too (F G H I J K N O: the
+// IC-705 / 7110 manuals ask for the same data there). Written as Memory Contents, read back.
+// Before this a channel was made by tuning, MW, then naming (IC-7110 on the radio). Addition
+// 83's name write is this with the name alone
+//
+
+static bool tenths_ok(int v)
+{
+	return v >= 670 && v <= 2541;
+}
+
+static void put_field(uint8_t *d, char spec, size_t n, const struct radio_mem_edit *e)
+{
+	switch (spec) {
+	case 'f':
+	case 'F':
+		if (e->freq_hz > 0) {	/* BCD, least significant first, as long as the field */
+			uint64_t hz = e->freq_hz;
+
+			for (size_t k = 0; k < n; k++) {
+				d[k] = (uint8_t)(hz % 10u);
+				hz /= 10u;
+				d[k] = (uint8_t)(d[k] | (hz % 10u) << 4);
+				hz /= 10u;
+			}
+		}
+		break;
+	case 'g':
+	case 'G':
+		if (e->mode_reg >= 0)
+			d[0] = bcd_encode_char(e->mode_reg);
+		break;
+	case 'h':
+	case 'H':
+		if (e->filter >= 1)
+			d[0] = bcd_encode_char(e->filter);
+		break;
+	case 'i':
+	case 'I':
+		if (e->data >= 0)
+			d[0] = bcd_encode_char(e->data);
+		break;
+	case 'k':
+	case 'K':	/* HF: data high, tone type low */
+		if (e->data >= 0)
+			d[0] = (uint8_t)((d[0] & 0x0f) | (e->data & 0x0f) << 4);
+		if (e->tone_type >= 0)
+			d[0] = (uint8_t)((d[0] & 0xf0) | (e->tone_type & 0x0f));
+		break;
+	case 'j':
+	case 'J':	/* VHF / UHF: duplex high (kept), tone type low */
+		if (e->tone_type >= 0)
+			d[0] = (uint8_t)((d[0] & 0xf0) | (e->tone_type & 0x0f));
+		break;
+	case 'n':
+	case 'N':
+	case 'o':
+	case 'O': {	/* 00, hundreds and tens, units and tenths */
+		const int v = spec == 'n' || spec == 'N' ? e->tone_tenths : e->tsql_tenths;
+
+		if (n == 3 && v > 0) {
+			d[0] = 0x00;
+			d[1] = bcd_encode_char(v / 100);
+			d[2] = bcd_encode_char(v % 100);
+		}
+		break;
+	}
+	case 'z':
+		if (e->set_name) {
+			size_t k = 0;
+
+			for (; e->name[k] != '\0' && k < n; k++)
+				d[k] = (uint8_t)e->name[k];
+			for (; k < n; k++)
+				d[k] = ' ';
+		}
+		break;
+	default:
+		break;
+	}
+}
+
+int rig_write_memory_edit(struct rig *r, int channel, const struct radio_mem_edit *e)
+{
+	const int idx = channel - r->def.mem_start;
+	const struct radio_memory *tpl = NULL;
+	uint8_t d[RADIO_MEM_RAW];
+	size_t len = 0;
+	bool split = false;
+	bool fresh;
+
+	if (!r->have_caps)
+		return RIG_ERR_NO_CAPS;
+	if (e == NULL || idx < 0 || idx >= r->def.memories || idx >= RIG_MAX_MEMORIES || r->def.n_memfmt == 0)
+		return RIG_ERR_RANGE;
+
+	// What is given must be right: a mode of the rig file, a CTCSS tone, printable ASCII
+	if (e->mode_reg >= 0) {
+		bool known = false;
+
+		for (size_t k = 0; k < r->def.n_modes; k++)
+			known = known || r->def.modes[k].reg == e->mode_reg;
+		if (!known)
+			return RIG_ERR_RANGE;
+	}
+	if ((e->filter >= 0 && (e->filter < 1 || e->filter > 3)) || (e->data >= 0 && e->data > 3) ||
+			(e->tone_type >= 0 && e->tone_type > 9) ||
+			(e->tone_tenths >= 0 && !tenths_ok(e->tone_tenths)) ||
+			(e->tsql_tenths >= 0 && !tenths_ok(e->tsql_tenths)))
+		return RIG_ERR_RANGE;
+	if (e->set_name) {
+		for (size_t k = 0; e->name[k] != '\0'; k++)
+			if ((unsigned char)e->name[k] < 0x20 || (unsigned char)e->name[k] > 0x7e)
+				return RIG_ERR_RANGE;	/* never an FA-FF byte */
+	}
+
+	// The record to edit: the channel's own, else the longest read, else zeros
+	fresh = !(r->mem[idx].valid && !r->mem[idx].empty && r->mem[idx].raw_len > 0);
+	if (!fresh)
+		tpl = &r->mem[idx];
+	for (int i = 0; tpl == NULL && i < r->def.memories && i < RIG_MAX_MEMORIES; i++) {
+		const struct radio_memory *m = &r->mem[i];
+
+		if (m->valid && !m->empty && m->raw_len > 0 && (tpl == NULL || m->raw_len > tpl->raw_len))
+			tpl = m;
+	}
+	if (tpl != NULL) {
+		len = tpl->raw_len;
+		memcpy(d, tpl->raw, len);
+	} else {
+		size_t glen = 0;
+		const int g = mem_group_now(r, &glen);
+
+		for (size_t f = 0; f < r->def.n_memfmt; f++) {
+			const size_t end = (size_t)(r->def.memfmt[f].pos - 1 + r->def.memfmt[f].len);
+
+			if (end > len)
+				len = end;
+		}
+		if (len == 0 || len > sizeof(d))
+			return RIG_ERR_UNSUPPORTED;
+		memset(d, 0, len);
+		for (size_t f = 0; f < r->def.n_memfmt; f++) {	/* the group in use, names blank */
+			const struct rig_memfield *mf = &r->def.memfmt[f];
+
+			if (mf->spec == 'a' && (size_t)mf->len == glen && g >= 0) {
+				if (glen == 1) {
+					d[mf->pos - 1] = bcd_encode_char(g % 100);
+				} else if (glen == 2) {
+					d[mf->pos - 1] = bcd_encode_char(g / 100);
+					d[mf->pos] = bcd_encode_char(g % 100);
+				}
+			}
+			if (mf->spec == 't' || mf->spec == 'u' || mf->spec == 'v' || mf->spec == 'z' ||
+					mf->spec == 'T' || mf->spec == 'U' || mf->spec == 'V' || mf->spec == 'Z')
+				memset(d + mf->pos - 1, ' ', (size_t)mf->len);
+		}
+	}
+
+	for (size_t f = 0; f < r->def.n_memfmt; f++) {
+		const struct rig_memfield *mf = &r->def.memfmt[f];
+		const size_t i = (size_t)mf->pos - 1;
+
+		if (mf->spec == 'd' && i < len) {
+			if (fresh)
+				d[i] = 0x00;	/* a new channel: split off, no scan select */
+			split = (d[i] >> 4) != 0;
+		}
+	}
+	for (size_t f = 0; f < r->def.n_memfmt; f++) {
+		const struct rig_memfield *mf = &r->def.memfmt[f];
+		const size_t i = (size_t)mf->pos - 1;
+		const size_t n = (size_t)mf->len;
+
+		if (i + n > len)
+			continue;
+		if (mf->spec == 'z' && fresh && !e->set_name)
+			memset(d + i, ' ', n);	/* another channel's name: not this one's */
+		if (mf->spec >= 'A' && mf->spec <= 'Z' && split)
+			continue;		/* split on: the TX set is the user's own */
+		if (mf->spec == 'z' && e->set_name && strlen(e->name) > n)
+			return RIG_ERR_RANGE;
+		put_field(d + i, mf->spec, n, e);
+	}
+	return rig_write_memory_raw(r, channel, d, len);
+}
+
+//
+// Addition 83 (2026-12-22): a channel's name (rig.h), now addition 84's edit with the
+// name alone. The channel must hold something: a name alone makes no channel
 //
 
 int rig_write_memory_name(struct rig *r, int channel, const char *name)
 {
 	const int idx = channel - r->def.mem_start;
-	const struct radio_memory *m;
-	const struct rig_memfield *z = NULL;
-	uint8_t d[RADIO_MEM_RAW];
-	size_t pos;
-	size_t n;
-	size_t k;
+	struct radio_mem_edit e;
 
 	if (!r->have_caps)
 		return RIG_ERR_NO_CAPS;
-	if (name == NULL || idx < 0 || idx >= r->def.memories || idx >= RIG_MAX_MEMORIES)
+	if (name == NULL || idx < 0 || idx >= r->def.memories || idx >= RIG_MAX_MEMORIES ||
+			strlen(name) >= sizeof(e.name))
 		return RIG_ERR_RANGE;
-	m = &r->mem[idx];
-	if (!m->valid || m->empty || m->raw_len == 0)
+	if (!r->mem[idx].valid || r->mem[idx].empty || r->mem[idx].raw_len == 0)
 		return RIG_ERR_UNSUPPORTED;	/* write the channel first (MW), then name it */
-	for (size_t f = 0; f < r->def.n_memfmt; f++)
-		if (r->def.memfmt[f].spec == 'z')
-			z = &r->def.memfmt[f];
-	if (z == NULL || z->pos < 1 || z->len < 1)
-		return RIG_ERR_UNSUPPORTED;
-	pos = (size_t)z->pos - 1;
-	n = (size_t)z->len;
-	if (pos + n > m->raw_len || strlen(name) > n)
-		return RIG_ERR_RANGE;
-
-	memcpy(d, m->raw, m->raw_len);
-	for (k = 0; name[k] != '\0'; k++) {
-		const unsigned char ch = (unsigned char)name[k];
-
-		if (ch < 0x20 || ch > 0x7e)
-			return RIG_ERR_RANGE;	/* printable ASCII only: never an FA-FF byte */
-		d[pos + k] = ch;
-	}
-	for (; k < n; k++)
-		d[pos + k] = ' ';
-	return rig_write_memory_raw(r, channel, d, m->raw_len);
+	memset(&e, 0, sizeof(e));
+	e.mode_reg = e.filter = e.data = e.tone_type = e.tone_tenths = e.tsql_tenths = -1;
+	e.set_name = true;
+	snprintf(e.name, sizeof(e.name), "%s", name);
+	return rig_write_memory_edit(r, channel, &e);
 }
 
 //

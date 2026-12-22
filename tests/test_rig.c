@@ -1760,6 +1760,101 @@ static void test_mw_vfo_mode(void)
 }
 
 //
+// Addition 84: a channel edited in place on the IC-7110 layout (f 6, g 11, j 14, o 19, the
+// second set F 53 / G 58 / J 61 / O 66, z 100): frequency, mode, tone type and TSQL set in
+// both sets, the name kept; and a channel made from nothing when none is read (group, channel,
+// split off, blank name)
+//
+
+// The Memory Contents write in the frames sent, -1 none
+static int mem_write_frame(void)
+{
+	for (size_t i = 0; i < G.n && i < C_MAX_OUT; i++)
+		if (G.len[i] == 6 + 115 + 1 && G.f[i][4] == 0x1a && G.f[i][5] == 0x00)
+			return (int)i;
+	return -1;
+}
+
+static void test_memory_edit(void)
+{
+	static const uint8_t C_ID_7110[] = { 0xfe, 0xfe, 0xe1, 0xba, 0x19, 0x00, 0xba, 0xfd };
+	uint8_t rec[6 + 115 + 1];
+	struct radio_mem_edit e;
+	int64_t t = 0;
+	int w;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_7110, sizeof(C_ID_7110));
+	CHECK(G_RIG.have_caps);
+
+	// Nothing read: channel 0 made from zeros, 145.500.000 FM, TSQL 88.5
+	memset(&e, 0, sizeof(e));
+	e.freq_hz = 145500000;
+	e.mode_reg = 5;
+	e.filter = 1;
+	e.data = 0;
+	e.tone_type = 2;
+	e.tone_tenths = -1;
+	e.tsql_tenths = 885;
+	G.n = 0;
+	CHECK(rig_write_memory_edit(&G_RIG, 0, &e) == 0);
+	tick_n(10, &t);
+	w = mem_write_frame();
+	CHECK(w >= 0);
+	if (w >= 0) {
+		const uint8_t *f = G.f[w] + 6;	/* after FE FE to from 1A 00 */
+
+		CHECK(f[0] == 0x00 && f[1] == 0x00 && f[2] == 0x00 && f[3] == 0x00 && f[4] == 0x00);
+		CHECK(f[5] == 0x00 && f[6] == 0x00 && f[7] == 0x50 && f[8] == 0x45 && f[9] == 0x01);
+		CHECK(f[10] == 0x05 && f[11] == 0x01 && (f[13] & 0x0f) == 2);
+		CHECK(f[18] == 0x00 && f[19] == 0x08 && f[20] == 0x85);
+		CHECK(f[52] == 0x00 && f[54] == 0x50 && f[57] == 0x05 && (f[60] & 0x0f) == 2 && f[66] == 0x08 && f[67] == 0x85);
+		CHECK(f[99] == ' ' && f[114] == ' ');
+	}
+
+	// Channel 5 as read (14.074 USB, a name): its frequency and tone edited, its name kept
+	memset(rec, 0, sizeof(rec));
+	rec[0] = 0xfe; rec[1] = 0xfe; rec[2] = 0xe1; rec[3] = 0xba; rec[4] = 0x1a; rec[5] = 0x00;
+	rec[6 + 3] = 0x05;
+	rec[6 + 7] = 0x07; rec[6 + 8] = 0x14; rec[6 + 10] = 0x01; rec[6 + 11] = 0x01;
+	memcpy(rec + 6 + 99, "PI1FAK REP      ", 16);
+	rec[6 + 115] = 0xfd;
+	feed(rec, sizeof(rec));
+	{
+		struct radio_memory m;
+
+		CHECK(rig_get_memory(&G_RIG, 5, &m) && m.tone_type == 0 && m.duplex == 0 && m.tsql_tenths == 0);
+	}
+	memset(&e, 0, sizeof(e));
+	e.freq_hz = 7074000;
+	e.mode_reg = e.filter = e.data = -1;
+	e.tone_type = 1;
+	e.tone_tenths = 1000;
+	e.tsql_tenths = -1;
+	G.n = 0;
+	CHECK(rig_write_memory_edit(&G_RIG, 5, &e) == 0);
+	tick_n(10, &t);
+	w = mem_write_frame();
+	CHECK(w >= 0);
+	if (w >= 0) {
+		const uint8_t *f = G.f[w] + 6;
+
+		CHECK(f[3] == 0x05 && f[5] == 0x00 && f[6] == 0x40 && f[7] == 0x07 && f[8] == 0x07 && f[9] == 0x00 && f[10] == 0x01);	/* 7.074.000: 00 40 07 07 00 */
+		CHECK((f[13] & 0x0f) == 1 && f[15] == 0x00 && f[16] == 0x10 && f[17] == 0x00);
+		CHECK(memcmp(f + 99, "PI1FAK REP      ", 16) == 0);
+	}
+
+	// Refused: a mode the rig does not have, a tone outside CTCSS
+	e.mode_reg = 42;
+	CHECK(rig_write_memory_edit(&G_RIG, 5, &e) == RIG_ERR_RANGE);
+	e.mode_reg = -1;
+	e.tone_tenths = 500;
+	CHECK(rig_write_memory_edit(&G_RIG, 5, &e) == RIG_ERR_RANGE);
+}
+
+//
 // Addition 83: a channel's name set on the IC-7110 layout (MemFormat as the IC-705: group 2,
 // channel 2, ..., the name 16 characters at 100), the rest of the record unchanged; and the
 // name read in full (16 characters; it was cut to 10)
@@ -3632,6 +3727,7 @@ int main(void)
 	test_smeter_both();
 	test_short_frames();
 	test_memory_name();
+	test_memory_edit();
 	test_mw_vfo_mode();
 	test_smeter_xchg();
 	test_sql_status();
