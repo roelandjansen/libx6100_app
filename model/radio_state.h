@@ -174,8 +174,31 @@ struct radio_memory {
 	char ur[9];		/* 2026-12-12: the D-STAR call signs held (MemFormat t u v; IC-9700 / 705 / 905) */
 	char r1[9];
 	char r2[9];
+	int tone_type;		/* 2026-12-22 (addition 84): 0 off, 1 TONE, 2 TSQL, 3 DTCS, ... (MemFormat j / k low); -1 not in the record */
+	int tone_tenths;	/* repeater tone (n), 0.1 Hz: 885 = 88.5 Hz; 0 not in the record */
+	int tsql_tenths;	/* tone squelch (o), 0.1 Hz */
+	int duplex;		/* 0 simplex, 1 DUP-, 2 DUP+ (j high); -1 not in the record */
 	uint8_t raw[RADIO_MEM_RAW];	/* addition 68: the answer after 1A 00, group and channel first */
 	uint8_t raw_len;
+};
+
+//
+// Addition 84 (2026-12-22): a memory channel edited in place (rig_write_memory_edit): the
+// fields given are set, the rest of the channel stays as the rig holds it. An empty
+// channel is made from scratch. A field left unchanged: freq_hz 0, the ints -1, set_name
+// false. Plain data, so it can be copied as is (the session's command queue)
+//
+
+struct radio_mem_edit {
+	uint64_t freq_hz;	/* Hz */
+	int mode_reg;		/* the rig file's mode register (Modes Reg) */
+	int filter;		/* 1-3 */
+	int data;		/* 0 off, 1-3 data mode */
+	int tone_type;		/* 0 off, 1 TONE, 2 TSQL, 3 DTCS, ... as the rig's record */
+	int tone_tenths;	/* repeater tone, 0.1 Hz (670-2541) */
+	int tsql_tenths;	/* tone squelch, 0.1 Hz */
+	bool set_name;
+	char name[RADIO_MEM_NAME_LEN];
 };
 
 //

@@ -265,6 +265,11 @@ int rig_write_memory_raw(struct rig *r, int channel, const uint8_t *raw, size_t 
 // the IC-7610 / 785x). Printable ASCII, padded with spaces; RIG_ERR_RANGE when it does not
 // fit, RIG_ERR_UNSUPPORTED when the channel is empty or not read yet. Read back after
 int rig_write_memory_name(struct rig *r, int channel, const char *name);
+
+// Addition 84 (2026-12-22): a channel edited in place: the fields of e that are given
+// (radio_state.h struct radio_mem_edit) set, the rest as the rig holds it; an empty channel
+// made from scratch. RIG_ERR_RANGE for a value the rig cannot take. Read back after
+int rig_write_memory_edit(struct rig *r, int channel, const struct radio_mem_edit *e);
 // WRITE: the channel made from what the rig is on (frequency, mode, filter, data, duplex,
 // offset, tones, UR / R1 / R2) over a channel read as the template, written as Memory
 // Contents (2026-12-12: MW copies the VFO, not the DR repeater); RIG_ERR_UNSUPPORTED when
