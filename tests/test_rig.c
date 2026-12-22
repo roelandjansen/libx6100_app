@@ -1846,7 +1846,31 @@ static void test_memory_edit(void)
 		CHECK(memcmp(f + 99, "PI1FAK REP      ", 16) == 0);
 	}
 
+	// Empty channel 6 with channel 5 read: made new, nothing of channel 5 in it (its name, the
+	// D-STAR calls blank, the tones the 88.5 Hz default, DTCS 023)
+	memset(&e, 0, sizeof(e));
+	e.freq_hz = 433500000;
+	e.mode_reg = 5;
+	e.filter = 1;
+	e.data = 0;
+	e.tone_type = e.tone_tenths = e.tsql_tenths = -1;
+	G.n = 0;
+	CHECK(rig_write_memory_edit(&G_RIG, 6, &e) == 0);
+	tick_n(10, &t);
+	w = mem_write_frame();
+	CHECK(w >= 0);
+	if (w >= 0) {
+		const uint8_t *f = G.f[w] + 6;
+
+		CHECK(f[3] == 0x06 && f[8] == 0x33 && f[9] == 0x04 && f[10] == 0x05);
+		CHECK(f[15] == 0x00 && f[16] == 0x08 && f[17] == 0x85 && f[23] == 0x23);
+		CHECK(f[28] == ' ' && f[35] == ' ' && f[99] == ' ' && f[114] == ' ');
+	}
+
 	// Refused: a mode the rig does not have, a tone outside CTCSS
+	memset(&e, 0, sizeof(e));
+	e.filter = e.data = e.tone_type = e.tsql_tenths = -1;
+	e.tone_tenths = 1000;
 	e.mode_reg = 42;
 	CHECK(rig_write_memory_edit(&G_RIG, 5, &e) == RIG_ERR_RANGE);
 	e.mode_reg = -1;
