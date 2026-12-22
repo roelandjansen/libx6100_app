@@ -1195,6 +1195,9 @@ static void flush_ctl(struct session *s)
 			case SESSION_CTL_MEM_RAW:
 				rc = rig_write_memory_raw(&s->rig, c->a, c->blob, c->blob_n);
 				break;
+			case SESSION_CTL_MEM_NAME:
+				rc = rig_write_memory_name(&s->rig, c->a, c->name);
+				break;
 			case SESSION_CTL_MEM_GROUP:
 				rc = rig_memory_group_step(&s->rig, c->a);
 				break;
@@ -2280,5 +2283,19 @@ int session_memory_write_raw(struct session *s, int channel, const uint8_t *raw,
 	c.a = channel;
 	memcpy(c.blob, raw, len);
 	c.blob_n = (uint8_t)len;
+	return ctl_push(s, &c);
+}
+
+// Addition 83: a channel's name (session.h)
+int session_memory_name(struct session *s, int channel, const char *name)
+{
+	struct ctl_cmd c;
+
+	if (name == NULL || strlen(name) >= sizeof(c.name))
+		return -1;
+	memset(&c, 0, sizeof(c));
+	c.op = SESSION_CTL_MEM_NAME;
+	c.a = channel;
+	snprintf(c.name, sizeof(c.name), "%s", name);
 	return ctl_push(s, &c);
 }

@@ -1760,6 +1760,61 @@ static void test_mw_vfo_mode(void)
 }
 
 //
+// Addition 83: a channel's name set on the IC-7110 layout (MemFormat as the IC-705: group 2,
+// channel 2, ..., the name 16 characters at 100), the rest of the record unchanged; and the
+// name read in full (16 characters; it was cut to 10)
+//
+
+static void test_memory_name(void)
+{
+	static const uint8_t C_ID_7110[] = { 0xfe, 0xfe, 0xe1, 0xba, 0x19, 0x00, 0xba, 0xfd };
+	uint8_t rec[8 + 115];
+	struct radio_memory m;
+	int64_t t = 0;
+	int found = -1;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	tick_n(3, &t);
+	feed(C_ID_7110, sizeof(C_ID_7110));
+	CHECK(G_RIG.have_caps);
+
+	// Channel 5 of group 00: 14.074.000 USB, a 16-character name
+	memset(rec, 0, sizeof(rec));
+	rec[0] = 0xfe; rec[1] = 0xfe; rec[2] = 0xe1; rec[3] = 0xba; rec[4] = 0x1a; rec[5] = 0x00;
+	rec[6 + 0] = 0x00; rec[6 + 1] = 0x00;	/* group 00 00 */
+	rec[6 + 2] = 0x00; rec[6 + 3] = 0x05;	/* channel 00 05 */
+	rec[6 + 5] = 0x00; rec[6 + 6] = 0x40; rec[6 + 7] = 0x07; rec[6 + 8] = 0x14; rec[6 + 9] = 0x00;
+	rec[6 + 10] = 0x01;			/* USB */
+	memcpy(rec + 6 + 99, "SIXTEEN CHAR NAM", 16);
+	rec[6 + 115] = 0xfd;
+	feed(rec, 6 + 115 + 1);
+	CHECK(rig_get_memory(&G_RIG, 5, &m) && !m.empty && m.freq_hz == 14074000);
+	CHECK(strcmp(m.name, "SIXTEEN CHAR NAM") == 0);
+
+	// Renamed: 1A 00 with the same record, the new name space padded
+	G.n = 0;
+	CHECK(rig_write_memory_name(&G_RIG, 5, "PI1FAK REP") == 0);
+	tick_n(10, &t);
+	for (size_t i = 0; i < G.n && i < C_MAX_OUT && found < 0; i++)
+		if (G.len[i] == 6 + 115 + 1 && G.f[i][4] == 0x1a && G.f[i][5] == 0x00)
+			found = (int)i;
+	CHECK(found >= 0);
+	if (found >= 0) {
+		const uint8_t *f = G.f[found];
+
+		CHECK(f[2] == 0xba && f[3] == 0xe1);
+		CHECK(f[6 + 3] == 0x05 && f[6 + 7] == 0x07 && f[6 + 8] == 0x14 && f[6 + 10] == 0x01);
+		CHECK(memcmp(f + 6 + 99, "PI1FAK REP      ", 16) == 0);
+	}
+
+	// Refused: too long, a control character, an empty or unread channel
+	CHECK(rig_write_memory_name(&G_RIG, 5, "SEVENTEEN CHARS!!") == RIG_ERR_RANGE);
+	CHECK(rig_write_memory_name(&G_RIG, 5, "TAB\tNAME") == RIG_ERR_RANGE);
+	CHECK(rig_write_memory_name(&G_RIG, 6, "UNREAD") == RIG_ERR_UNSUPPORTED);
+}
+
+//
 // Security review 2026-12-21: a 4-byte frame (FE FE E0 FD) wrapped len - 5 in parse_frame
 // and read far past the buffer; 4 and 5 bytes are now dropped or parsed safely
 //
@@ -3576,6 +3631,7 @@ int main(void)
 	test_band_exchange_stuck();
 	test_smeter_both();
 	test_short_frames();
+	test_memory_name();
 	test_mw_vfo_mode();
 	test_smeter_xchg();
 	test_sql_status();
