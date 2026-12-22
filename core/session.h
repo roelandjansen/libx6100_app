@@ -268,7 +268,8 @@ enum session_ctl_op {
 	SESSION_CTL_MEM_GROUP,	/* addition 60: a = -1 / +1, the memory group down / up */
 	SESSION_CTL_BSTACK_APPLY,	/* addition 61: vfo = receiver, a = flags and modes, b / c = tone / TSQL, u = offset */
 	SESSION_CTL_DV_TX,	/* addition 64: name = UR, R1, R2, 8 characters each */
-	SESSION_CTL_MEM_RAW	/* addition 68: a = channel, blob = its bytes as read for another */
+	SESSION_CTL_MEM_RAW,	/* addition 68: a = channel, blob = its bytes as read for another */
+	SESSION_CTL_MEM_NAME	/* addition 83: a = channel, name = its new name */
 };
 
 int session_set_freq(struct session *s, uint8_t vfo, uint64_t hz);
@@ -343,6 +344,9 @@ int session_set_dv_tx(struct session *s, const char *ur, const char *r1, const c
 // Addition 68: a memory channel written with another's bytes as read (radio_memory.raw), the
 // channel number put in by the core; empty: cleared. Then read back
 int session_memory_write_raw(struct session *s, int channel, const uint8_t *raw, size_t len);
+// Addition 83: a channel's name set (rig_write_memory_name; the channel read and not
+// empty), the rest of it unchanged. Then read back
+int session_memory_name(struct session *s, int channel, const char *name);
 
 // Scope fixed edges (addition 20): the rig file's edge ranges (rig def n_edge_ranges,
 // rigfile_edge_range_hz), four edges each; read one from the rig, set one (low and high

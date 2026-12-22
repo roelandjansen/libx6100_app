@@ -16,7 +16,7 @@
 #define RIG_NAME_LEN		48
 #define RIG_CMD_BYTES		8
 #define RIG_MAX_CMDS		256
-#define RIG_MAX_MEMFIELDS	32
+#define RIG_MAX_MEMFIELDS	48	/* 2026-12-22: 32 dropped the IC-705 / 7110 name (their 34th field) */
 #define RIG_MAX_EDGE_RANGES	16
 #define RIG_MAX_PERIODIC	96
 #define RIG_MAX_MODES		32

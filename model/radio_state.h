@@ -159,7 +159,7 @@ struct radio_rx {
 // with the rig file's MemFormat
 //
 
-#define RADIO_MEM_NAME_LEN	11	/* 10 characters */
+#define RADIO_MEM_NAME_LEN	17	/* 16 characters (IC-705 / 7110 / 9700; 2026-12-22: was 10, the rest cut off) */
 #define RADIO_MEM_RAW		128	/* addition 68: a channel as the rig answered it (IC-705: 115 bytes) */
 
 struct radio_memory {

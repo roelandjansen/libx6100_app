@@ -3974,6 +3974,53 @@ int rig_write_memory_raw(struct rig *r, int channel, const uint8_t *raw, size_t 
 }
 
 //
+// Addition 83 (2026-12-22): a channel's name (rig.h). The channel's own record as read, the
+// name field (MemFormat z) replaced, written as Memory Contents: tone, duplex, the second
+// frequency set and the DV call signs stay as the rig holds them. A channel could be
+// written (MW) and read, but not named (IC-7110 on the radio)
+//
+
+int rig_write_memory_name(struct rig *r, int channel, const char *name)
+{
+	const int idx = channel - r->def.mem_start;
+	const struct radio_memory *m;
+	const struct rig_memfield *z = NULL;
+	uint8_t d[RADIO_MEM_RAW];
+	size_t pos;
+	size_t n;
+	size_t k;
+
+	if (!r->have_caps)
+		return RIG_ERR_NO_CAPS;
+	if (name == NULL || idx < 0 || idx >= r->def.memories || idx >= RIG_MAX_MEMORIES)
+		return RIG_ERR_RANGE;
+	m = &r->mem[idx];
+	if (!m->valid || m->empty || m->raw_len == 0)
+		return RIG_ERR_UNSUPPORTED;	/* write the channel first (MW), then name it */
+	for (size_t f = 0; f < r->def.n_memfmt; f++)
+		if (r->def.memfmt[f].spec == 'z')
+			z = &r->def.memfmt[f];
+	if (z == NULL || z->pos < 1 || z->len < 1)
+		return RIG_ERR_UNSUPPORTED;
+	pos = (size_t)z->pos - 1;
+	n = (size_t)z->len;
+	if (pos + n > m->raw_len || strlen(name) > n)
+		return RIG_ERR_RANGE;
+
+	memcpy(d, m->raw, m->raw_len);
+	for (k = 0; name[k] != '\0'; k++) {
+		const unsigned char ch = (unsigned char)name[k];
+
+		if (ch < 0x20 || ch > 0x7e)
+			return RIG_ERR_RANGE;	/* printable ASCII only: never an FA-FF byte */
+		d[pos + k] = ch;
+	}
+	for (; k < n; k++)
+		d[pos + k] = ' ';
+	return rig_write_memory_raw(r, channel, d, m->raw_len);
+}
+
+//
 // 2026-12-12 (IC-9700 trace): WRITE stores what the rig is on, not the VFO. MW (09) copies
 // the VFO, and in DR the repeater the rig is on is not in its VFO: 08 ch, 07, 09 stored the
 // VFO's FM frequency. Here the channel's record is made from the current state as read
