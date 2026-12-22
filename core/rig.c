@@ -3993,8 +3993,8 @@ int rig_write_memory_raw(struct rig *r, int channel, const uint8_t *raw, size_t 
 
 //
 // Addition 84 (2026-12-22): a memory channel edited in place (rig.h). The record is the
-// channel's own as read; for an empty channel the longest record read (its name blank), else
-// one of zeros as long as the rig file's layout. The fields given are put in by the rig
+// channel's own as read; an empty channel gets a new one from the rig file's layout (blank
+// calls and name, 88.5 Hz tones, DTCS 023). The fields given are put in by the rig
 // file's MemFormat (f frequency, g mode, h filter, i data, j / k tone type low, n tone,
 // o TSQL, z name) and, with split off, into the second set too (F G H I J K N O: the
 // IC-705 / 7110 manuals ask for the same data there). Written as Memory Contents, read back.
@@ -4112,16 +4112,12 @@ int rig_write_memory_edit(struct rig *r, int channel, const struct radio_mem_edi
 				return RIG_ERR_RANGE;	/* never an FA-FF byte */
 	}
 
-	// The record to edit: the channel's own, else the longest read, else zeros
+	// The record to edit: the channel's own, else a new one from the rig file's layout. Not
+	// another channel's (2026-12-22, the fakerig run): its duplex offset, DTCS code and UR / R1
+	// / R2 came along into the new channel
 	fresh = !(r->mem[idx].valid && !r->mem[idx].empty && r->mem[idx].raw_len > 0);
 	if (!fresh)
 		tpl = &r->mem[idx];
-	for (int i = 0; tpl == NULL && i < r->def.memories && i < RIG_MAX_MEMORIES; i++) {
-		const struct radio_memory *m = &r->mem[i];
-
-		if (m->valid && !m->empty && m->raw_len > 0 && (tpl == NULL || m->raw_len > tpl->raw_len))
-			tpl = m;
-	}
 	if (tpl != NULL) {
 		len = tpl->raw_len;
 		memcpy(d, tpl->raw, len);
@@ -4152,6 +4148,14 @@ int rig_write_memory_edit(struct rig *r, int channel, const struct radio_mem_edi
 			if (mf->spec == 't' || mf->spec == 'u' || mf->spec == 'v' || mf->spec == 'z' ||
 					mf->spec == 'T' || mf->spec == 'U' || mf->spec == 'V' || mf->spec == 'Z')
 				memset(d + mf->pos - 1, ' ', (size_t)mf->len);
+			// Valid values where zero is none: tones 88.5 Hz, DTCS code 023 (the rigs' own
+			// defaults); offset, duplex and digital squelch stay zero (none)
+			if ((mf->spec == 'n' || mf->spec == 'o' || mf->spec == 'N' || mf->spec == 'O') && mf->len == 3) {
+				d[mf->pos] = 0x08;
+				d[mf->pos + 1] = 0x85;
+			}
+			if ((mf->spec == 'q' || mf->spec == 'Q') && mf->len == 2)
+				d[mf->pos] = 0x23;
 		}
 	}
 
