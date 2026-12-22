@@ -248,6 +248,7 @@ bool session_get_scope_row(struct session *s, int receiver, struct radio_scope_r
 #define SESSION_ERR_NO_TX	(-12)
 #define SESSION_ERR_PTT_DISABLED	(-13)
 #define SESSION_ERR_NOT_CONNECTED	(-14)
+#define SESSION_ERR_TX_INHIBIT	(-15)	/* addition 86: WFM or airband, the rig cannot transmit there */
 
 enum session_ctl_op {
 	SESSION_CTL_FREQ,
@@ -311,6 +312,13 @@ void session_set_trace(struct session *s, bool on);
 int tx_ptt(struct session *s, int on);
 int tx_ptt_heartbeat(struct session *s);
 int tx_tune(struct session *s);
+
+// Addition 86 (2026-12-22): no TX request where the rig cannot transmit: WFM (receive only)
+// and the airband, 108-137 MHz (any mode). Other frequencies go to the rig, out of the
+// amateur bands too; the rig refuses what it must. The TX frequency is MAIN's VFO A, VFO B
+// with split. True with why ("WFM", "AIRBAND") when inhibited; tx_ptt / tx_tune then return
+// SESSION_ERR_TX_INHIBIT. A pure check on a state, for clients to grey PTT / TUNE too
+bool session_tx_inhibited(const struct radio_state *st, const char **why);
 void tx_set_mic_gain(struct session *s, int percent);
 void tx_set_test_tone(struct session *s, int on);	/* 1 kHz at -6 dBFS in place of the mic */
 void tx_set_mic_mute(struct session *s, int on);	/* silence in place of the mic */

@@ -12,6 +12,7 @@
 #include "core/audio_decode.h"
 #include "core/audio_stream.h"
 #include "core/proto.h"
+#include "core/session.h"
 #include "core/tx_audio.h"
 
 static int G_FAILS;
@@ -352,6 +353,52 @@ static void test_tap(void)
 	tx_audio_stop(&G_TX);
 }
 
+//
+// Addition 86: no TX request on WFM or the airband; the rest (out of band too) passes
+//
+
+static void tx_state(struct radio_state *st, uint64_t a_hz, const char *a_mode, uint64_t b_hz, int split)
+{
+	memset(st, 0, sizeof(*st));
+	st->rx[0].freq_valid[0] = true;
+	st->rx[0].freq_hz[0] = a_hz;
+	st->rx[0].mode[0].valid = true;
+	snprintf(st->rx[0].mode[0].name, sizeof(st->rx[0].mode[0].name), "%s", a_mode);
+	st->rx[0].freq_valid[1] = true;
+	st->rx[0].freq_hz[1] = b_hz;
+	st->split.valid = true;
+	st->split.value = split;
+}
+
+static void test_tx_inhibit(void)
+{
+	static struct radio_state st;
+	const char *why = NULL;
+
+	tx_state(&st, 98500000, "WFM", 0, 0);
+	CHECK(session_tx_inhibited(&st, &why) && strcmp(why, "WFM") == 0);
+	tx_state(&st, 124500000, "AM", 0, 0);
+	CHECK(session_tx_inhibited(&st, &why) && strcmp(why, "AIRBAND") == 0);
+	tx_state(&st, 108000000, "AM", 0, 0);
+	CHECK(session_tx_inhibited(&st, NULL));		/* the edges */
+	tx_state(&st, 136999999, "FM", 0, 0);
+	CHECK(session_tx_inhibited(&st, NULL));
+	tx_state(&st, 137000000, "FM", 0, 0);
+	CHECK(!session_tx_inhibited(&st, NULL));
+	tx_state(&st, 107999999, "FM", 0, 0);
+	CHECK(!session_tx_inhibited(&st, NULL));
+	tx_state(&st, 145500000, "FM", 0, 0);
+	CHECK(!session_tx_inhibited(&st, NULL));
+	tx_state(&st, 27185000, "AM", 0, 0);		/* out of band: the rig decides */
+	CHECK(!session_tx_inhibited(&st, NULL));
+	tx_state(&st, 145500000, "FM", 124500000, 1);	/* split: TX on VFO B, the airband */
+	CHECK(session_tx_inhibited(&st, NULL));
+	tx_state(&st, 145500000, "FM", 124500000, 0);	/* VFO B not used */
+	CHECK(!session_tx_inhibited(&st, NULL));
+	memset(&st, 0, sizeof(st));			/* nothing known: no reason to refuse */
+	CHECK(!session_tx_inhibited(&st, NULL));
+}
+
 int main(void)
 {
 	test_codecs();
@@ -362,6 +409,7 @@ int main(void)
 	test_packets();
 	test_late_reset();
 	test_tap();
+	test_tx_inhibit();
 
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_tx: %d failure(s)\n", G_FAILS);

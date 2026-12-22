@@ -2617,7 +2617,7 @@ static void on_atu(lv_event_t *e)
 static void on_tune(lv_event_t *e)
 {
 	(void)e;
-	if (!G.info.tx_available)
+	if (!G.info.tx_available || session_tx_inhibited(&G.st, NULL))	/* addition 86 */
 		return;
 	G.ops.atu_tune(G.ops.ctx);
 	G.tune_asked = true;
@@ -3303,6 +3303,7 @@ static void update_lines(void)
 	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
 	const bool tx = G.st.transmit.valid && G.st.transmit.value != 0;
 	const bool lock = G.ops.get_lock(G.ops.ctx);
+	const char *why = NULL;	/* addition 86: why PTT is inhibited */
 	char buf[64];
 	size_t i;
 
@@ -3673,7 +3674,9 @@ static void update_lines(void)
 	set_text_if(G.l_vol, buf);
 	// PTT needs TX; the ATU button stays usable (in / out sends nothing on the air; its
 	// tune checks TX itself)
-	if (!G.info.tx_available)
+	// Addition 86: not on WFM or the airband either (the rig cannot transmit there); a PTT
+	// already held stays releasable
+	if (!G.info.tx_available || (session_tx_inhibited(&G.st, NULL) && !G.info.ptt))
 		lv_obj_add_state(G.b_ptt, LV_STATE_DISABLED);
 	else
 		lv_obj_remove_state(G.b_ptt, LV_STATE_DISABLED);
@@ -3711,6 +3714,8 @@ static void update_lines(void)
 		// The server gave TX to another client (wfserver: the first to connect; wfview
 		// still connected, 2026-11-20): say so, not just a grey PTT
 		snprintf(buf, sizeof(buf), "%s", "TX IN USE");
+	} else if (session_tx_inhibited(&G.st, &why)) {
+		snprintf(buf, sizeof(buf), "NO TX %s", why);	/* addition 86: WFM / AIRBAND */
 	} else {
 		snprintf(buf, sizeof(buf), "%s", "PTT");
 	}
