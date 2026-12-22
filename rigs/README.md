@@ -10,7 +10,7 @@ wfview `.rig` files, used unchanged. The client picks the file whose
 |---|---|---|
 | all except `X6100.rig` and `IC-7110.rig` | wfview, branch `main`, `rigs/` (https://github.com/wf-group/wfview) | `ae0e493` |
 | `X6100.rig` | libx6100, `contrib/wfview/X6100.rig` (https://github.com/roelandjansen/libx6100) | `9b75edb` |
-| `IC-7110.rig` | libx6100_app: a **draft**, made here from `IC-705.rig` and the facts in RS-BA1's IC-7110 definition (`docs/ic7110_rig_draft_20261127.md`); untested, until wfview has one | - |
+| `IC-7110.rig` | wfview's IC-7110 file (rebuilt on it 2026-12-19) plus the local changes below: `VFO Mode` (07, set) and the `HFAttenuators` / `VUHF...` keys; nothing else differs (checked against an installed wfview, 2026-12-22). Tested on the radio: MAIN / SUB, dual watch, ATT / P.AMP per band, MW on channel 0. Started as a draft from `IC-705.rig` (`docs/ic7110_rig_draft_20261127.md`) | - |
 
 Licence: GPL-3.0, as the projects they come from.
 
@@ -29,7 +29,7 @@ all. The ones the core relies on:
   `VUHFPreamps`, `HFAttenuators`, `HFPreamps` (IC-705, IC-7110; addition 81).
 - IC-705: Vd / Id tables, a 4 m band. IC-785x: VSC Status, RX Antenna polled with Max 2.
   IC-7760: Antenna Max 3. IC-9700: Break-In Status up to 2, VFO Swap M/S settable.
-- IC-7110: the whole file (a draft; see its row above).
+- IC-7110: `VFO Mode` and the attenuator / preamp keys above (the rest is wfview's).
 
 So update a file by comparing it with the new wfview one and taking over what changed
 there, not by copying it over.
