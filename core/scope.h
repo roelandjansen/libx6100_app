@@ -32,6 +32,7 @@ struct scope_asm {
 	size_t prev_len;
 	uint64_t prev_low_hz;
 	uint64_t prev_high_hz;
+	bool keyed;		// set by the caller: the rig transmits (addition 90)
 };
 
 //

@@ -87,6 +87,38 @@ static void sweep_fill(struct scope_asm *a)
 	}
 }
 
+//
+// Addition 90 (2026-12-24, IC-7110 trace): while transmitting the IC-7110 sends rows that are
+// zero but for its own signal, so addition 87 filled only the zeros right of the signal and
+// the left part of the scope went black. A row that is mostly zero while keyed has every zero
+// bin filled from the last received row at its frequency, the TX signal on top; it is not
+// kept as the last row. Rigs that show a real scope during TX send few zero bins: untouched
+//
+
+static bool keyed_fill(struct scope_asm *a)
+{
+	const uint64_t span = a->end_hz - a->start_hz;
+	size_t zero = 0;
+	int64_t off;
+
+	if (!a->keyed || a->len == 0)
+		return false;
+	for (size_t i = 0; i < a->len; i++)
+		zero += a->data[i] == 0;
+	if (zero * 4 < a->len * 3)
+		return false;	/* a real scope during TX */
+	if (a->prev_len != a->len || span == 0 || a->prev_high_hz - a->prev_low_hz != span)
+		return true;	/* nothing to fill from: as sent, and not kept */
+	off = (int64_t)(a->start_hz - a->prev_low_hz) * (int64_t)a->len / (int64_t)span;
+	for (size_t i = 0; i < a->len; i++) {
+		const int64_t j = (int64_t)i + off;
+
+		if (a->data[i] == 0 && j >= 0 && j < (int64_t)a->prev_len)
+			a->data[i] = a->prev[j];
+	}
+	return true;
+}
+
 static void sweep_keep(struct scope_asm *a)
 {
 	memcpy(a->prev, a->data, a->len);
@@ -184,8 +216,10 @@ bool scope_asm_parse(struct scope_asm *a, const uint8_t *payload, size_t len, in
 	}
 
 	if (ret) {
-		sweep_fill(a);	/* addition 87: a tail not swept yet from the last row */
-		sweep_keep(a);
+		if (!keyed_fill(a)) {	/* addition 90: a mostly zero row while transmitting */
+			sweep_fill(a);	/* addition 87: a tail not swept yet from the last row */
+			sweep_keep(a);
+		}
 		out->valid = true;
 		out->oor = false;
 		out->low_hz = a->start_hz;
