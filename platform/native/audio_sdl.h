@@ -39,3 +39,12 @@ void audio_sdl_capture_close(void);
 void audio_sdl_set_device(bool capture, const char *name);
 const char *audio_sdl_device_opened(bool capture);
 size_t audio_sdl_list(bool capture, char names[][AUDIO_SDL_NAME_MAX], size_t max);
+
+//
+// Addition 88 (2026-12-24): a client's own sound added to the playback, after the
+// session's: fn gets the device's buffer (stereo float, frames at rate) in the audio
+// callback, where it must not block, allocate or log. NULL removes it
+//
+
+typedef void (*audio_sdl_mix_fn)(float *stereo, size_t frames, uint32_t rate, void *ud);
+void audio_sdl_set_mix(audio_sdl_mix_fn fn, void *ud);

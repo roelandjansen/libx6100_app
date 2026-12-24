@@ -74,12 +74,31 @@ static SDL_AudioDeviceID open_device(bool capture, const SDL_AudioSpec *want, SD
 static SDL_AudioDeviceID G_DEV;
 static _Atomic(struct session *) G_SESSION;
 
+// Addition 88 (2026-12-24): a client's own sound mixed in after the session's (wfba2's
+// FreeDV speech); set before the device opens or while it is paused
+static audio_sdl_mix_fn G_MIX;
+static void *G_MIX_UD;
+static uint32_t G_RATE;
+
 static void callback(void *ud, Uint8 *stream, int len)
 {
 	struct session *s = atomic_load_explicit(&G_SESSION, memory_order_acquire);
+	const size_t frames = (size_t)len / (2 * sizeof(float));
 
 	(void)ud;
-	session_audio_read(s, (float *)(void *)stream, (size_t)len / (2 * sizeof(float)));
+	session_audio_read(s, (float *)(void *)stream, frames);
+	if (G_MIX != NULL)
+		G_MIX((float *)(void *)stream, frames, G_RATE, G_MIX_UD);
+}
+
+void audio_sdl_set_mix(audio_sdl_mix_fn fn, void *ud)
+{
+	if (G_DEV != 0)
+		SDL_LockAudioDevice(G_DEV);
+	G_MIX = fn;
+	G_MIX_UD = ud;
+	if (G_DEV != 0)
+		SDL_UnlockAudioDevice(G_DEV);
 }
 
 //
@@ -112,6 +131,7 @@ int audio_sdl_open(uint32_t want_rate, uint32_t *got_rate)
 	}
 
 	*got_rate = (uint32_t)have.freq;
+	G_RATE = *got_rate;
 	return 0;
 }
 
