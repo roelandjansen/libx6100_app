@@ -25,6 +25,38 @@ SRC_PLATFORM := $(wildcard platform/android/jni/*.c)
 OBJS := $(call objs,$(SRC_COMMON) $(SRC_UI) $(SRC_PLATFORM))
 DEPS := $(OBJS:.o=.d)
 
+#
+# FreeDV RADE (core additions 91 / 92, 2026-12-24): rade_c and FreeDV's reliable text
+# cross-built once by tools/rade-build.sh under $(BUILD)/rade, linked into libradio.so.
+# Their Opus (1.6.1, with the vocoders) serves the LAN audio too: the core's copy (1.5.2,
+# the same API) is left out. The text is C++: the NDK's static libc++ goes in with it, so
+# no libc++_shared.so to ship. make RADE=0: without (the FreeDV menu entry is not shown)
+#
+RADE ?= 1
+
+ifeq ($(RADE),1)
+RADE_DIR := $(BUILD)/rade
+RADE_LIBS := $(RADE_DIR)/install/lib/librade_text.a $(RADE_DIR)/install/lib/librade_internal.a \
+	$(RADE_DIR)/install/lib/libopus.a
+C_NDK_LIBDIR := $(NDK)/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android
+C_CXX_RT := $(C_NDK_LIBDIR)/libc++_static.a $(C_NDK_LIBDIR)/libc++abi.a
+OBJS := $(filter-out $(call objs,$(SRC_OPUS)),$(OBJS))
+
+$(RADE_LIBS) &:
+	NDK=$(NDK) ANDROID_API=$(ANDROID_API) tools/rade-build.sh $(RADE_DIR) android-arm64 >/dev/null
+
+$(OBJDIR)/core/fdv.o: core/fdv.c $(RADE_LIBS)
+	@mkdir -p -- $(dir $@)
+	$(CC) $(CFLAGS_COMMON) $(CFLAGS_TARGET) -DFDV_RADE -isystem $(RADE_DIR)/install/include -c -o $@ $<
+else
+RADE_LIBS :=
+C_CXX_RT :=
+endif
+
+# The app's version for FreeDV Reporter's station list
+$(OBJDIR)/platform/android/jni/fdv_app.o: CFLAGS_TARGET += \
+	'-DAPP_VERSION="$(shell git describe --always --dirty 2>/dev/null || printf unknown)"'
+
 # The platform glue uses LVGL and the operating screen
 $(OBJDIR)/platform/android/jni/%.o: platform/android/jni/%.c
 	@mkdir -p -- $(dir $@)
@@ -32,9 +64,9 @@ $(OBJDIR)/platform/android/jni/%.o: platform/android/jni/%.c
 
 OUT := $(BUILD)/lib/arm64-v8a/libradio.so
 
-$(OUT): $(OBJS)
+$(OUT): $(OBJS) $(RADE_LIBS)
 	@mkdir -p -- $(dir $@)
-	$(CC) $(LDFLAGS_TARGET) -o $@ $^ $(LDLIBS_TARGET)
+	$(CC) $(LDFLAGS_TARGET) -o $@ $(OBJS) $(RADE_LIBS) $(C_CXX_RT) $(LDLIBS_TARGET)
 
 export ANDROID_SDK ANDROID_PLATFORM ANDROID_BUILD_TOOLS RADIO_KEYSTORE RADIO_KEYSTORE_PASS
 

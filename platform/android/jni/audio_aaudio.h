@@ -32,3 +32,7 @@ void audio_aa_close(void);
 
 void audio_aa_service(void);
 bool audio_aa_capture_ok(void);
+
+// FreeDV RADE (core addition 91, 2026-12-24): fdv_audio_mix / fdv_audio_capture called
+// from the callbacks while on
+void audio_aa_set_fdv(bool on);

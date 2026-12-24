@@ -20,6 +20,7 @@
 #include <aaudio/AAudio.h>
 #include <android/log.h>
 
+#include "core/fdv.h"
 #include "core/session.h"
 
 #define C_TAG		"libx6100_app"
@@ -34,6 +35,7 @@ static atomic_bool G_OUT_ERR;
 static atomic_bool G_IN_ERR;
 static atomic_bool G_IN_LOST;
 static _Atomic(struct session *) G_SESSION;
+static atomic_bool G_FDV;	/* FreeDV RADE (core addition 91): its speech mixed in, its modem in place of the mic */
 
 // Callbacks running now: a detach (a reconnect, 2026-11-18) waits until none uses the
 // session it takes away. Counted before the session is looked at
@@ -47,10 +49,13 @@ static aaudio_data_callback_result_t out_cb(AAudioStream *st, void *ud, void *da
 	(void)ud;
 	atomic_fetch_add(&G_BUSY, 1);
 	s = atomic_load_explicit(&G_SESSION, memory_order_acquire);
-	if (s != NULL)
+	if (s != NULL) {
 		session_audio_read(s, data, (size_t)frames);
-	else
+		if (atomic_load_explicit(&G_FDV, memory_order_acquire))
+			fdv_audio_mix(data, (size_t)frames, AUDIO_AA_RATE);	/* the RADE speech */
+	} else {
 		memset(data, 0, (size_t)frames * 2 * sizeof(float));	/* no session: silence */
+	}
 	atomic_fetch_add_explicit(&G_OUT_CALLS, 1u, memory_order_relaxed);
 	atomic_fetch_sub(&G_BUSY, 1);
 	return AAUDIO_CALLBACK_RESULT_CONTINUE;
@@ -64,8 +69,11 @@ static aaudio_data_callback_result_t in_cb(AAudioStream *st, void *ud, void *dat
 	(void)ud;
 	atomic_fetch_add(&G_BUSY, 1);
 	s = atomic_load_explicit(&G_SESSION, memory_order_acquire);
-	if (s != NULL)
+	if (s != NULL) {
+		if (atomic_load_explicit(&G_FDV, memory_order_acquire))
+			fdv_audio_capture(data, (size_t)frames, AUDIO_AA_RATE);	/* the RADE modem in place of the mic */
 		tx_capture_write(s, data, (size_t)frames, 1);
+	}
 	atomic_fetch_sub(&G_BUSY, 1);
 	return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
@@ -278,4 +286,11 @@ void audio_aa_service(void)
 bool audio_aa_capture_ok(void)
 {
 	return !atomic_exchange(&G_IN_LOST, false);
+}
+
+// FreeDV RADE (core addition 91): its speech into the playback and its modem in place of
+// the mic while on (2026-12-24)
+void audio_aa_set_fdv(bool on)
+{
+	atomic_store_explicit(&G_FDV, on, memory_order_release);
 }

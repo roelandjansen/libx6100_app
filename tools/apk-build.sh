@@ -68,14 +68,28 @@ ensure_keystore() {
 }
 
 #
-# Rig files into assets/rigs
+# Rig files into assets/rigs; the licences of what libradio.so holds into assets/licences
+# (2026-12-24): the program's own, LVGL's, Opus's, adpcm-xq's, and with RADE built in
+# rade_c's and freedv-backend's (BSD 2-clause: their notices go with the binary)
 #
 
 stage_assets() {
 	local L_DIR="${G_TMP}/assets/rigs"
+	local L_LIC="${G_TMP}/assets/licences"
+	local L_RADE="${G_OUT}/rade/install"
 
-	mkdir -p -- "${L_DIR}"
+	mkdir -p -- "${L_DIR}" "${L_LIC}"
 	cp -- rigs/*.rig "${L_DIR}/"
+	cp -- LICENSE "${L_LIC}/libx6100_app-LICENSE.txt"
+	cp -- third_party/lvgl/LICENCE.txt "${L_LIC}/lvgl-LICENCE.txt"
+	cp -- third_party/opus/COPYING "${L_LIC}/opus-COPYING.txt"
+	cp -- third_party/adpcm/license.txt "${L_LIC}/adpcm-xq-license.txt"
+	if [[ -f "${L_RADE}/LICENSE-rade_c.txt" ]]; then
+		cp -- "${L_RADE}/LICENSE-rade_c.txt" "${L_LIC}/rade_c-LICENSE.txt"
+	fi
+	if [[ -f "${L_RADE}/LICENSE-freedv-backend.txt" ]]; then
+		cp -- "${L_RADE}/LICENSE-freedv-backend.txt" "${L_LIC}/freedv-backend-LICENSE.txt"
+	fi
 }
 
 #
