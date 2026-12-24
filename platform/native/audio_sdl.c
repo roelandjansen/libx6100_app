@@ -168,12 +168,31 @@ void audio_sdl_close(void)
 static SDL_AudioDeviceID G_CAP;
 static _Atomic(struct session *) G_CAP_SESSION;
 
+// Addition 89 (2026-12-24): a client's filter over the captured audio before the session
+// takes it (wfba2's FreeDV RADE transmit puts its modem audio in place of the mic)
+static audio_sdl_capture_fn G_CAP_FILTER;
+static void *G_CAP_FILTER_UD;
+static uint32_t G_CAP_RATE;
+
 static void capture_callback(void *ud, Uint8 *stream, int len)
 {
 	struct session *s = atomic_load_explicit(&G_CAP_SESSION, memory_order_acquire);
+	const size_t n = (size_t)len / sizeof(float);
 
 	(void)ud;
-	tx_capture_write(s, (const float *)(const void *)stream, (size_t)len / sizeof(float), 1);
+	if (G_CAP_FILTER != NULL)
+		G_CAP_FILTER((float *)(void *)stream, n, G_CAP_RATE, G_CAP_FILTER_UD);
+	tx_capture_write(s, (const float *)(const void *)stream, n, 1);
+}
+
+void audio_sdl_set_capture_filter(audio_sdl_capture_fn fn, void *ud)
+{
+	if (G_CAP != 0)
+		SDL_LockAudioDevice(G_CAP);
+	G_CAP_FILTER = fn;
+	G_CAP_FILTER_UD = ud;
+	if (G_CAP != 0)
+		SDL_UnlockAudioDevice(G_CAP);
 }
 
 //
@@ -206,6 +225,7 @@ int audio_sdl_capture_open(uint32_t want_rate, uint32_t *got_rate)
 	}
 
 	*got_rate = (uint32_t)have.freq;
+	G_CAP_RATE = *got_rate;
 	return 0;
 }
 

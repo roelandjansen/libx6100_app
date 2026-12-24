@@ -48,3 +48,12 @@ size_t audio_sdl_list(bool capture, char names[][AUDIO_SDL_NAME_MAX], size_t max
 
 typedef void (*audio_sdl_mix_fn)(float *stereo, size_t frames, uint32_t rate, void *ud);
 void audio_sdl_set_mix(audio_sdl_mix_fn fn, void *ud);
+
+//
+// Addition 89 (2026-12-24): a client's filter over the captured (mic) audio, before the
+// session takes it: fn gets the buffer (mono float, n samples at rate) in the capture
+// callback and may change it in place; it must not block, allocate or log. NULL removes it
+//
+
+typedef void (*audio_sdl_capture_fn)(float *mono, size_t n, uint32_t rate, void *ud);
+void audio_sdl_set_capture_filter(audio_sdl_capture_fn fn, void *ud);
