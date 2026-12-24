@@ -19,6 +19,9 @@
 #include "lvgl.h"
 
 #include "platform/android/jni/audio_aaudio.h"
+#include "platform/android/jni/fdv_app.h"
+#include "core/fdv.h"
+#include "core/fdv_reporter.h"
 #include "ui/ui.h"
 
 #define C_TAG		"libx6100_app"
@@ -163,6 +166,7 @@ static void ops_for(struct session *s)
 	ui_ops_from_session(&G.ops, s);
 	G.ops.power = app_power;
 	G.ops.set_rx_gain = app_set_rx_gain;
+	G.ops.ptt = fdv_app_ptt;	/* RADE while TX RADE is on (core addition 91) */
 }
 
 static void wake(void)
@@ -466,6 +470,7 @@ static void start_session(void)
 		return;
 	}
 	audio_aa_attach(G.s);
+	fdv_app_set_session(G.s);
 	ops_for(G.s);
 }
 
@@ -494,6 +499,7 @@ static void reconnect_session(void)
 		session_disconnect(G.s);
 	G.s = ns;
 	audio_aa_attach(G.s);
+	fdv_app_set_session(G.s);	/* RADE goes on with the new session */
 	ops_for(G.s);
 	if (G.ui_up)
 		ui_set_ctx(G.s);
@@ -594,6 +600,7 @@ static void *render_thread(void *arg)
 
 	lv_init();
 	lv_tick_set_cb(tick_ms);
+	fdv_app_init();	/* FreeDV RADE and Reporter with the app as host (2026-12-24) */
 	start_session();
 
 	for (;;) {
@@ -609,6 +616,7 @@ static void *render_thread(void *arg)
 			if (G.activity != NULL)
 				ANativeActivity_finish(G.activity);
 		}
+		fdv_app_pass();	/* FreeDV: the RX tap to RADE, the reporter */
 		if (G.s != NULL && !audio_aa_capture_ok())
 			tx_capture_lost(G.s);
 
@@ -625,9 +633,12 @@ static void *render_thread(void *arg)
 		ALooper_pollOnce((int)next, NULL, NULL, NULL);
 	}
 
-	// Shutdown: PTT off, audio callbacks stopped, then the session
+	// Shutdown: RADE and the reporter off, PTT off, audio callbacks stopped, then the session
 	if (G.ui_up)
 		ui_release_ptt();
+	fdv_app_set_session(NULL);
+	fdvr_shutdown();
+	fdv_shutdown();
 	audio_aa_close();
 	if (G.s != NULL)
 		session_disconnect(G.s);

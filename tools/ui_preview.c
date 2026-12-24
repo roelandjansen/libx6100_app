@@ -3,7 +3,7 @@
 // Host preview of the operating screen: renders the UI with made-up radio
 // data into memory and writes it as a binary PPM.
 //
-//	ui-preview <font.ttf> <out.ppm> [width] [height] [mode|keypad|text|vol|tx|refuse1|refuse2|dv|dvrx|dvinfo]
+//	ui-preview <font.ttf> <out.ppm> [width] [height] [mode|keypad|text|vol|tx|refuse1|refuse2|dv|dvrx|dvinfo|fdv]
 //	(UI_PREVIEW_MONO=<mono.ttf>: the monospace font the app uses on Android)
 //
 
@@ -352,7 +352,7 @@ int main(int argc, char **argv)
 	int i;
 
 	if (argc < 3) {
-		fprintf(stderr, "usage: %s <font.ttf> <out.ppm> [width] [height] [mode|keypad|text|vol|tx|refuse1|refuse2|dv|dvrx|dvinfo]\n", argv[0]);
+		fprintf(stderr, "usage: %s <font.ttf> <out.ppm> [width] [height] [mode|keypad|text|vol|tx|refuse1|refuse2|dv|dvrx|dvinfo|fdv]\n", argv[0]);
 		return EXIT_FAILURE;
 	}
 	G.w = argc > 3 ? (int32_t)strtol(argv[3], NULL, 10) : 480;
@@ -438,6 +438,8 @@ int main(int argc, char **argv)
 	} else if (strcmp(what, "vol") == 0) {
 		ui_set_rx_gain(800);
 		ui_volume_open();
+	} else if (strcmp(what, "fdv") == 0) {
+		ui_fdv_menu_open();	/* FreeDV (2026-12-24): the menu; its lines over the spectrum need RADE running */
 	} else if (strcmp(what, "keypad") == 0) {
 		ui_keypad_open("F-INP (MHz)", NULL, NULL);
 	}

@@ -46,6 +46,7 @@ Status: working on Android and the Linux desktop against an X6100 (wfserver) and
   - When the app disconnects while keyed, PTT off is sent straight to the rig.
   - At an SWR of 3:1 or more for three readings in a row while keyed, PTT is released (core addition 52).
 - Android: foreground service with a low-latency Wi-Fi lock, so audio keeps running with the screen off. Audio follows headphone and Bluetooth changes without a reconnect.
+- FreeDV RADE (2026-12-24, core additions 91 / 92): **FreeDV**, the last entry of the Mode list, opens its menu: Receive on / off, RADE V2 or V1, MAIN or SUB (two-receiver rigs), TX RADE, My call, Grid and Reporter. While receive runs the speech plays in place of the modem tones and two lines over the spectrum show the modem (green in sync: SNR, offset, TUNE HIGHER / LOWER) and the call sign heard (DE ...); a tap on them opens the menu. With TX RADE on, PTT sends RADE from the microphone with My call in the reliable text, and on release the end-of-over before PTT drops (TX RADE is not kept, so PTT never sends RADE by surprise after a restart). Reporter lists the station on qso.freedv.org while receive runs (frequency, USB / LSB, RADE mode, transmitting, call signs heard with SNR), as wfba2 does. Set the rig to USB (or USB-D) with no compression and the ALC barely moving. My call, Grid, Reporter, V1 / V2 and MAIN / SUB are kept. `make TARGET=android-arm64` fetches and cross-builds RADE once (`tools/rade-build.sh`, cmake and the NDK; rade_c, its Opus 1.6.1 and freedv-backend, all BSD-2, checked by SHA-256); `RADE=0` builds without it.
 
 ## Targets
 
@@ -204,3 +205,4 @@ Third-party code keeps its own licence and copyright notices:
 - LVGL 9.2.2: MIT
 - Opus 1.5.2: BSD
 - adpcm-xq: BSD
+- rade_c 2.0.0 (FreeDV RADE) and the Opus 1.6.1 it builds: BSD 2-clause / BSD; freedv-backend 2.0.0 / 1.0.1 (the reliable text): BSD 2-clause. Fetched and built by `tools/rade-build.sh`, not in this repository; their notices go into the APK (`assets/licences`) and wfba2's release

@@ -18,6 +18,8 @@
 #include "core/dv.h"
 #include "core/dv_access.h"
 #include "core/dv_card.h"
+#include "core/fdv.h"
+#include "core/fdv_reporter.h"
 #include "core/rig.h"
 #include "core/rigfile.h"
 #include "ui/ui_chooser.h"
@@ -154,6 +156,9 @@ static struct {
 	lv_obj_t *l_txf;	/* SPLIT TX n.nnn.nnn mode on the scope, top left, with split (2026-11-20) */
 	lv_obj_t *l_dvrx;	/* DV received: caller, UR, RPT1, message, bottom left of the scope (2026-12-11) */
 	lv_obj_t *l_dvtx;	/* DV: the route the rig transmits with, above the received lines (2026-12-14) */
+	lv_obj_t *l_fdv;	/* FreeDV RADE (core addition 91): its state over the spectrum while it runs (2026-12-24) */
+	bool fdv_v1;		/* FreeDV: RADE V1 chosen (V2 otherwise) */
+	int fdv_rx;		/* FreeDV: 0 MAIN, 1 SUB */
 	uint32_t dvrx_seq;	/* the caller shown (radio_state dv.rx_seq) */
 	uint32_t dvrx_from;	/* lv_tick_get() it was last heard */
 
@@ -564,12 +569,18 @@ static bool dup_tx(uint64_t *hz)
 // Choosers (popups) and their results
 //
 
+static void fdv_menu_open(void);
+
 static void on_mode_chosen(int idx, void *ud)
 {
 	const struct rig_def *r = G.ops.get_rig(G.ops.ctx);
 	const struct radio_mode *m = &G.st.rx[act_rx()].mode[0];
 
 	(void)ud;
+	if (r != NULL && (size_t)idx == r->n_modes && fdv_available()) {
+		fdv_menu_open();	/* the last entry: FreeDV (2026-12-24) */
+		return;
+	}
 	if (r == NULL || idx < 0 || (size_t)idx >= r->n_modes)
 		return;
 	G.ops.set_mode(G.ops.ctx, r->modes[idx].num, 0, m->valid ? m->filter : 1);
@@ -590,6 +601,8 @@ static void on_mode(lv_event_t *e)
 		if (G.st.rx[act_rx()].mode[0].valid && r->modes[i].num == G.st.rx[act_rx()].mode[0].num)
 			cur = (int)i;
 	}
+	if (fdv_available() && i < UI_CHOOSER_MAX)
+		names[i++] = "FreeDV";	/* RADE: the rig stays in USB, the app does the modem */
 	ui_chooser_open("Mode", names, i, cur, on_mode_chosen, NULL);
 }
 
@@ -616,6 +629,7 @@ static void on_filter(lv_event_t *e)
 //
 
 static char G_STATE_PATH[256];	/* outside G: set before ui_create, which clears G */
+static char G_FDV_GRID[9];	/* FreeDV Reporter: the grid square as typed (the reporter keeps its own copy) */
 
 void ui_set_state_path(const char *path)
 {
@@ -652,6 +666,19 @@ static void state_load(void)
 			dv_book_parse(&G.dv_book, l, strchr(line, ' ') + 1);
 		} else if (sscanf(line, "mode %d %u", &num, &hz) == 2 && num >= 0 && num < C_MODE_STEPS)
 			G.mode_step[num] = hz;
+		else if (strncmp(line, "fdv_call ", 9) == 0) {	/* FreeDV (2026-12-24) */
+			line[strcspn(line, "\r\n")] = '\0';
+			fdv_set_callsign(line + 9);
+		} else if (strncmp(line, "fdv_grid ", 9) == 0) {
+			line[strcspn(line, "\r\n")] = '\0';
+			fdvr_set_grid(line + 9);
+			snprintf(G_FDV_GRID, sizeof(G_FDV_GRID), "%.8s", line + 9);
+		} else if (sscanf(line, "fdvr_on %d", &num) == 1)
+			fdvr_set_enabled(num != 0);
+		else if (sscanf(line, "fdv_v1 %d", &num) == 1)
+			G.fdv_v1 = num != 0;
+		else if (sscanf(line, "fdv_rx %d", &num) == 1)
+			G.fdv_rx = num == 1 ? 1 : 0;
 	}
 	fclose(f);
 }
@@ -691,8 +718,183 @@ static void state_save(void)
 		if (t[0] != '\0')
 			fprintf(f, "dv_acc %s\n", t);
 	}
+	// FreeDV (2026-12-24): MY CALL, the grid, the reporter, V1 / V2, MAIN / SUB
+	if (fdv_callsign()[0] != '\0')
+		fprintf(f, "fdv_call %s\n", fdv_callsign());
+	if (G_FDV_GRID[0] != '\0')
+		fprintf(f, "fdv_grid %s\n", G_FDV_GRID);
+	fprintf(f, "fdvr_on %d\nfdv_v1 %d\nfdv_rx %d\n", fdvr_enabled() ? 1 : 0, G.fdv_v1 ? 1 : 0, G.fdv_rx);
 	if (fclose(f) == 0)
 		rename(tmp, G_STATE_PATH);
+}
+
+//
+// FreeDV RADE (core addition 91) and FreeDV Reporter (92), 2026-12-24: a menu from the
+// Mode list (its last entry, FreeDV), reopened after each change so it shows the new
+// state. Receive on the receiver and version chosen; TX RADE makes PTT send RADE with
+// MY CALL; the reporter lists the station on qso.freedv.org while receive runs
+//
+
+enum { C_FDV_RX_ON, C_FDV_VER, C_FDV_WHICH, C_FDV_TX, C_FDV_CALL, C_FDV_GRID, C_FDV_REP, C_FDV_N };
+
+static int G_FDV_ACT[C_FDV_N];		/* the menu's lines: what each does */
+static char G_FDV_TEXT[C_FDV_N][48];
+
+static void fdv_menu_open(void);
+static void set_text_if(lv_obj_t *l, const char *text);
+
+static void fdv_restart(void)
+{
+	struct fdv_status fs;
+
+	fdv_get(&fs);
+	if (fs.running)
+		fdv_start(G.fdv_rx, !G.fdv_v1);	/* V1 / V2 or MAIN / SUB changed: receive again with it */
+}
+
+static void on_fdv_call(const char *text, void *ud)
+{
+	(void)ud;
+	if (text[0] != '\0')	/* ENT on an empty pad: the call as it was */
+		fdv_set_callsign(text);
+	state_save();
+	fdv_menu_open();
+}
+
+static void on_fdv_grid(const char *text, void *ud)
+{
+	size_t k = 0;
+
+	(void)ud;
+	if (text[0] == '\0') {	/* ENT on an empty pad: the grid as it was */
+		fdv_menu_open();
+		return;
+	}
+	for (size_t i = 0; text[i] != '\0' && k + 1 < sizeof(G_FDV_GRID); i++)
+		if (text[i] != ' ')
+			G_FDV_GRID[k++] = text[i];
+	G_FDV_GRID[k] = '\0';
+	fdvr_set_grid(G_FDV_GRID);
+	state_save();
+	fdv_menu_open();
+}
+
+static void on_fdv_chosen(int idx, void *ud)
+{
+	struct fdv_status fs;
+
+	(void)ud;
+	if (idx < 0 || idx >= C_FDV_N)
+		return;
+	fdv_get(&fs);
+	switch (G_FDV_ACT[idx]) {
+	case C_FDV_RX_ON:
+		if (fs.running)
+			fdv_stop();
+		else
+			fdv_start(G.fdv_rx, !G.fdv_v1);
+		break;
+	case C_FDV_VER:
+		G.fdv_v1 = !G.fdv_v1;
+		fdv_restart();
+		break;
+	case C_FDV_WHICH:
+		G.fdv_rx = G.fdv_rx == 0 ? 1 : 0;
+		fdv_restart();
+		break;
+	case C_FDV_TX:
+		fdv_tx_arm(!fdv_tx_armed());	/* not kept: PTT never sends RADE by surprise after a restart */
+		break;
+	case C_FDV_CALL:
+		ui_text_open("My call", fdv_callsign()[0] != '\0' ? fdv_callsign() : "PA0ABC", 12, on_fdv_call, NULL);
+		return;
+	case C_FDV_GRID:
+		ui_text_open("Grid (4-8)", G_FDV_GRID[0] != '\0' ? G_FDV_GRID : "JO22", 8, on_fdv_grid, NULL);
+		return;
+	case C_FDV_REP:
+		fdvr_set_enabled(!fdvr_enabled());
+		break;
+	default:
+		return;
+	}
+	state_save();
+	fdv_menu_open();
+}
+
+void ui_fdv_menu_open(void)
+{
+	fdv_menu_open();
+}
+
+static void fdv_menu_open(void)
+{
+	const char *names[C_FDV_N];
+	struct fdv_status fs;
+	size_t n = 0;
+
+	fdv_get(&fs);
+#define C_FDV_LINE(act, ...) do { \
+		snprintf(G_FDV_TEXT[n], sizeof(G_FDV_TEXT[n]), __VA_ARGS__); \
+		G_FDV_ACT[n] = (act); \
+		names[n] = G_FDV_TEXT[n]; \
+		n++; \
+	} while (0)
+	C_FDV_LINE(C_FDV_RX_ON, "Receive: %s", fs.running ? "ON" : "off");
+	C_FDV_LINE(C_FDV_VER, "Version: RADE %s", G.fdv_v1 ? "V1" : "V2");
+	if (G.st.receivers >= 2)
+		C_FDV_LINE(C_FDV_WHICH, "Receiver: %s", G.fdv_rx == 0 ? "MAIN" : "SUB");
+	C_FDV_LINE(C_FDV_TX, "TX RADE: %s", fdv_tx_armed() ? "ON (PTT sends RADE)" : "off");
+	C_FDV_LINE(C_FDV_CALL, "My call: %s", fdv_callsign()[0] != '\0' ? fdv_callsign() : "-");
+	C_FDV_LINE(C_FDV_GRID, "Grid: %s", G_FDV_GRID[0] != '\0' ? G_FDV_GRID : "-");
+	C_FDV_LINE(C_FDV_REP, "Reporter (qso.freedv.org): %s", fdvr_enabled() ? "ON" : "off");
+#undef C_FDV_LINE
+	ui_chooser_open("FreeDV (RADE)", names, n, -1, on_fdv_chosen, NULL);
+}
+
+// A tap on the FreeDV lines over the spectrum: the menu
+static void on_fdv_lines(lv_event_t *e)
+{
+	(void)e;
+	fdv_menu_open();
+}
+
+// The FreeDV lines over the spectrum while receive runs: the modem, the call sign heard,
+// the reporter; green in sync, red while transmitting
+static void update_fdv(void)
+{
+	struct fdv_status fs;
+	struct fdvr_status rs;
+	char l1[96];
+	char line[256];
+
+	fdv_get(&fs);
+	if (G.l_fdv == NULL)
+		return;
+	if (!fs.running) {
+		lv_obj_add_flag(G.l_fdv, LV_OBJ_FLAG_HIDDEN);
+		return;
+	}
+	fdvr_get(&rs);
+	if (fs.tx)
+		snprintf(l1, sizeof(l1), "TX RADE %s%s%s", fs.v2 ? "V2" : "V1", fdv_callsign()[0] != '\0' ? " as " : "",
+			fdv_callsign());
+	else if (fs.note_tx[0] != '\0' && fs.tx_armed)
+		snprintf(l1, sizeof(l1), "TX RADE: %s", fs.note_tx);
+	else if (fs.note[0] != '\0')
+		snprintf(l1, sizeof(l1), "RADE: %s", fs.note);
+	else if (fs.sync)
+		snprintf(l1, sizeof(l1), "RADE %s %s  SNR %.0f dB  %+.1f Hz%s", fs.v2 ? "V2" : "V1", fs.rx == 0 ? "MAIN" : "SUB",
+			(double)fs.snr_db, (double)fs.foff_hz,
+			fs.mistune > 0 ? "  TUNE HIGHER" : fs.mistune < 0 ? "  TUNE LOWER" : "");
+	else
+		snprintf(l1, sizeof(l1), "RADE %s %s  no sync%s", fs.v2 ? "V2" : "V1", fs.rx == 0 ? "MAIN" : "SUB",
+			fs.tx_armed ? "  (TX RADE on)" : "");
+	snprintf(line, sizeof(line), "%s\n%s%s%s", l1, fs.callsign[0] != '\0' ? "DE " : "", fs.callsign,
+		rs.state == FDVR_OFF ? "" : rs.state == FDVR_ON ? "  REPORTER on" :
+		rs.state == FDVR_IDLE ? "  REPORTER waiting" : "  REPORTER no connection");
+	set_text_if(G.l_fdv, line);
+	lv_obj_set_style_text_color(G.l_fdv, lv_color_hex(fs.tx ? C_RED : fs.sync ? C_GREEN : C_DIM), 0);
+	lv_obj_remove_flag(G.l_fdv, LV_OBJ_FLAG_HIDDEN);
 }
 
 //
@@ -2984,6 +3186,15 @@ static void build_scope(lv_obj_t *scr, int32_t spec_h, int32_t wf_h)
 	lv_obj_align(G.l_dvrx, LV_ALIGN_BOTTOM_LEFT, U(4), -U(18));
 	lv_obj_add_flag(G.l_dvrx, LV_OBJ_FLAG_HIDDEN);
 
+	// FreeDV RADE (core addition 91, 2026-12-24): two lines at the same place as the DV
+	// lines (RADE runs in USB, DV in DV); a tap: the FreeDV menu
+	G.l_fdv = tap_label(G.scope.spec, G.f_med, C_DIM, "", on_fdv_lines);
+	lv_obj_set_style_bg_color(G.l_fdv, lv_color_hex(C_BG), 0);
+	lv_obj_set_style_bg_opa(G.l_fdv, LV_OPA_70, 0);
+	lv_obj_set_style_pad_hor(G.l_fdv, U(4), 0);
+	lv_obj_align(G.l_fdv, LV_ALIGN_BOTTOM_LEFT, U(4), -U(18));
+	lv_obj_add_flag(G.l_fdv, LV_OBJ_FLAG_HIDDEN);
+
 	// The route the rig transmits with (core addition 75, 2026-12-14): one line on its own
 	// place above the two received lines, there whether a caller shows or not, so nothing
 	// moves; amber for Echo / Info / Unlink (commands to the repeater, no QSO)
@@ -3911,4 +4122,5 @@ void ui_poll(void)
 	dva_step();	/* an access repeater picked: its frequency, shift and R1 after the rig left DR */
 	update_dvrx();	/* D-STAR: what is received, 2026-12-11 */
 	update_dvcard();	/* D-STAR: the caller card, 2026-12-16 */
+	update_fdv();	/* FreeDV RADE: its lines over the spectrum, 2026-12-24 */
 }
