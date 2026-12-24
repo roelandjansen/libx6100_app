@@ -846,7 +846,7 @@ static void fdv_menu_open(void)
 	C_FDV_LINE(C_FDV_TX, "TX RADE: %s", fdv_tx_armed() ? "ON (PTT sends RADE)" : "off");
 	C_FDV_LINE(C_FDV_CALL, "My call: %s", fdv_callsign()[0] != '\0' ? fdv_callsign() : "-");
 	C_FDV_LINE(C_FDV_GRID, "Grid: %s", G_FDV_GRID[0] != '\0' ? G_FDV_GRID : "-");
-	C_FDV_LINE(C_FDV_REP, "Reporter (qso.freedv.org): %s", fdvr_enabled() ? "ON" : "off");
+	C_FDV_LINE(C_FDV_REP, "Reporter: %s", fdvr_enabled() ? "ON" : "off");	/* qso.freedv.org; the long form did not fit in a monospace font */
 #undef C_FDV_LINE
 	ui_chooser_open("FreeDV (RADE)", names, n, -1, on_fdv_chosen, NULL);
 }
