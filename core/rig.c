@@ -2197,6 +2197,7 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 		if (receiver >= RADIO_MAX_RX)
 			return 0;
 		row = &r->row[receiver];
+		r->scope[receiver].keyed = r->st.transmit.valid && r->st.transmit.value != 0;	/* addition 90 */
 		if (scope_asm_parse(&r->scope[receiver], d + 1, dl - 1, r->st.model_id,
 					(size_t)r->def.spect_len_max, row)) {
 			row->seq = ++r->row_seq;

@@ -97,6 +97,28 @@ int main(void)
 	CHECK(scope_asm_parse(&a, f, n, 0x88, C_LEN, &row));
 	CHECK(row.bins[473] == 0 && row.bins[474] == 0);
 
+	// Addition 90: keyed, a row zero but for the TX signal in the middle (IC-7110). Every
+	// zero from the last row, the signal kept; not kept as the last row
+	n = frame(f, 14020000, 25000, full);
+	CHECK(scope_asm_parse(&a, f, n, 0x88, C_LEN, &row));
+	memset(part, 0, sizeof(part));
+	memset(part + 236, 250, 3);
+	a.keyed = true;
+	for (int k = 0; k < 2; k++) {
+		n = frame(f, 14020000, 25000, part);
+		CHECK(scope_asm_parse(&a, f, n, 0x88, C_LEN, &row));
+		CHECK(row.bins[0] == full[0] && row.bins[100] == full[100] && row.bins[474] == full[474]);
+		CHECK(row.bins[236] == 250 && row.bins[238] == 250);
+	}
+
+	// Keyed with a real scope (few zeros): as sent
+	memcpy(part, full, C_LEN);
+	part[10] = 0;
+	n = frame(f, 14020000, 25000, part);
+	CHECK(scope_asm_parse(&a, f, n, 0x88, C_LEN, &row));
+	CHECK(row.bins[10] == 0 && row.bins[11] == full[11]);
+	a.keyed = false;
+
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_scope_sweep: %d failure(s)\n", G_FAILS);
 		return EXIT_FAILURE;
