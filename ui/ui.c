@@ -843,7 +843,7 @@ static void fdv_menu_open(void)
 	C_FDV_LINE(C_FDV_VER, "Version: RADE %s", G.fdv_v1 ? "V1" : "V2");
 	if (G.st.receivers >= 2)
 		C_FDV_LINE(C_FDV_WHICH, "Receiver: %s", G.fdv_rx == 0 ? "MAIN" : "SUB");
-	C_FDV_LINE(C_FDV_TX, "TX RADE: %s", fdv_tx_armed() ? "ON (PTT sends RADE)" : "off");
+	C_FDV_LINE(C_FDV_TX, "TX RADE: %s", fdv_tx_armed() ? "ON" : "off");	/* on: PTT sends RADE */
 	C_FDV_LINE(C_FDV_CALL, "My call: %s", fdv_callsign()[0] != '\0' ? fdv_callsign() : "-");
 	C_FDV_LINE(C_FDV_GRID, "Grid: %s", G_FDV_GRID[0] != '\0' ? G_FDV_GRID : "-");
 	C_FDV_LINE(C_FDV_REP, "Reporter: %s", fdvr_enabled() ? "ON" : "off");	/* qso.freedv.org; the long form did not fit in a monospace font */
