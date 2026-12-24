@@ -54,6 +54,46 @@ static void drop(struct scope_asm *a)
 	a->next_seq = 0;
 }
 
+
+//
+// Addition 87 (2026-12-24, IC-7110 trace): a swept scope starts again from the left at each
+// frequency change, so while tuning it sends rows whose right part is zero (24 rows in a
+// row ending at point 241 of 475), and the right half of a client's scope read "no data";
+// the rig's own screen keeps the old trace there. A trailing run of zero bins is filled
+// from the last row of the same span, moved by the change of its low edge, so what was
+// there stays at its frequency. A run that the last row had too (the X6100's widest span)
+// stays zero
+//
+
+#define C_SWEEP_MIN_RUN	4	/* zero bins at the end before they count as not swept */
+
+static void sweep_fill(struct scope_asm *a)
+{
+	size_t n = a->len;
+	const uint64_t span = a->end_hz - a->start_hz;
+	int64_t off;
+
+	while (n > 0 && a->data[n - 1] == 0)
+		n--;
+	if (a->len - n < C_SWEEP_MIN_RUN || a->prev_len != a->len || span == 0 ||
+			a->prev_high_hz - a->prev_low_hz != span)
+		return;
+	off = (int64_t)(a->start_hz - a->prev_low_hz) * (int64_t)a->len / (int64_t)span;	/* bins */
+	for (size_t i = n; i < a->len; i++) {
+		const int64_t j = (int64_t)i + off;
+
+		if (j >= 0 && j < (int64_t)a->prev_len)
+			a->data[i] = a->prev[j];
+	}
+}
+
+static void sweep_keep(struct scope_asm *a)
+{
+	memcpy(a->prev, a->data, a->len);
+	a->prev_len = a->len;
+	a->prev_low_hz = a->start_hz;
+	a->prev_high_hz = a->end_hz;
+}
 //
 // Feed one Scope Wave Data payload; true and *out filled when a row is complete
 //
@@ -144,6 +184,8 @@ bool scope_asm_parse(struct scope_asm *a, const uint8_t *payload, size_t len, in
 	}
 
 	if (ret) {
+		sweep_fill(a);	/* addition 87: a tail not swept yet from the last row */
+		sweep_keep(a);
 		out->valid = true;
 		out->oor = false;
 		out->low_hz = a->start_hz;
