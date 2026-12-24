@@ -76,6 +76,8 @@ static struct {
 	// Status bar
 	//
 	lv_obj_t *l_rxtx;
+	lv_obj_t *l_ovf;		/* OVF (2026-12-24): the rig's ADC overflow, held 2 s; empty otherwise */
+	uint32_t ovf_seen;		/* lv_tick_get() an overflow was last read, 0 never */
 	lv_obj_t *l_vfo;
 	lv_obj_t *l_model;
 	lv_obj_t *l_link;
@@ -2774,6 +2776,14 @@ static void build_status(lv_obj_t *scr)
 	lv_obj_align(G.l_rxtx, LV_ALIGN_LEFT_MID, U(8), 0);
 	G.l_vfo = tap_label(r, G.f_small, C_TEXT, "VFO A", on_vfo);	/* tap: receiver / VFO */
 	lv_obj_align(G.l_vfo, LV_ALIGN_LEFT_MID, U(52), 0);
+	// OVF (2026-12-24) right of the widest VFO name: placed, nothing moves when it shows
+	{
+		lv_point_t sz;
+
+		lv_text_get_size(&sz, "MAIN B", G.f_small, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+		G.l_ovf = label(r, G.f_small, C_RED, "");
+		lv_obj_align(G.l_ovf, LV_ALIGN_LEFT_MID, U(52) + sz.x + U(10), 0);
+	}
 	G.l_model = tap_label(r, G.f_small, C_DIM, "", on_model);	/* tap: the rig on / off */
 	lv_obj_align(G.l_model, LV_ALIGN_CENTER, 0, 0);
 	G.l_link = label(r, G.f_small, C_DIM, "");
@@ -3311,6 +3321,12 @@ static void update_lines(void)
 	set_text_if(G.l_rxtx, tx ? "TX" : "RX");
 	// RX as RS-BA1 and wfba2 (core addition 82, 2026-12-20): white, green while a squelch is open
 	lv_obj_set_style_text_color(G.l_rxtx, lv_color_hex(tx ? C_RED : rig_rx_busy(&G.st) ? C_GREEN : C_TEXT), 0);
+	// OVF as wfba2's (2026-12-24): the rig's ADC overflow, read about twice a second, a
+	// snapshot each time; shown 2 s after the last read that had it. Not while transmitting
+	if (!tx && G.info.state == SESSION_CONNECTED && G.st.overflow.valid && G.st.overflow.value != 0)
+		G.ovf_seen = lv_tick_get() != 0 ? lv_tick_get() : 1;
+	set_text_if(G.l_ovf, !tx && G.info.state == SESSION_CONNECTED && G.ovf_seen != 0 &&
+			lv_tick_elaps(G.ovf_seen) < 2000u ? "OVF" : "");
 	// Addition 59 (2026-12-09): a rig refusing what it always answers (an IC-9700 in DV
 	// gateway terminal mode: no scope, RF power, NB, ...) says so after its name, in amber
 	if (G.st.rig_valid && G.st.refusing.valid && G.st.refusing.value == 1) {
