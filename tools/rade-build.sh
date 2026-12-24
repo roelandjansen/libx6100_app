@@ -193,6 +193,25 @@ build_text() {
 }
 
 #
+# Once both archives and the licences are in DIR/install: the tarballs, sources, builds
+# and staging trees removed (2026-12-24, about 300 MB); a rebuild fetches them again
+#
+
+tidy() {
+	local L_DIR="$1"
+	local L_E
+
+	if [[ ! -f "${L_DIR}/install/lib/librade_internal.a" || ! -f "${L_DIR}/install/lib/librade_text.a" ]]; then
+		return 0
+	fi
+	for L_E in "${L_DIR}"/* "${L_DIR}"/.[!.]*; do
+		if [[ -e "${L_E}" && "${L_E}" != "${L_DIR}/install" ]]; then
+			rm -rf -- "${L_E}"
+		fi
+	done
+}
+
+#
 # Main
 #
 
@@ -212,6 +231,7 @@ main() {
 	if [[ ! -f "${L_DIR}/install/lib/librade_text.a" ]]; then
 		build_text "${L_DIR}"
 	fi
+	tidy "${L_DIR}"
 	printf '%s\n' "${L_DIR}/install"
 }
 
