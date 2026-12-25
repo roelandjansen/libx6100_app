@@ -57,6 +57,9 @@ int tx_audio_configure(struct tx_audio *t, uint8_t codec, uint32_t tx_rate)
 
 	if (t->cap_rate == 0 || tx_rate == 0 || tx_rate > 48000 || t->cap_rate > 48000)
 		return TX_AUDIO_ERR_RATE;
+	// Below one sample per block the encode loop would never advance
+	if (t->cap_rate * TX_AUDIO_BLOCK_MS < 1000 || tx_rate * TX_AUDIO_BLOCK_MS < 1000)
+		return TX_AUDIO_ERR_RATE;
 
 	switch (codec) {
 	case AUDIO_CODEC_ULAW_1:
