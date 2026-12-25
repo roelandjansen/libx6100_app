@@ -17,6 +17,7 @@
 #define RIG_CMD_BYTES		8
 #define RIG_MAX_CMDS		256
 #define RIG_MAX_MEMFIELDS	48	/* 2026-12-22: 32 dropped the IC-705 / 7110 name (their 34th field) */
+#define RIG_MEMFMT_MAX	255	/* largest position and length in MemFormat; a CI-V memory frame is shorter */
 #define RIG_MAX_EDGE_RANGES	16
 #define RIG_MAX_PERIODIC	96
 #define RIG_MAX_MODES		32
