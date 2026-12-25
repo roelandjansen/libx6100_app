@@ -159,6 +159,7 @@ static struct {
 	lv_obj_t *l_fdv;	/* FreeDV RADE (core addition 91): its state over the spectrum while it runs (2026-12-24) */
 	bool fdv_v1;		/* FreeDV: RADE V1 chosen (V2 otherwise) */
 	int fdv_rx;		/* FreeDV: 0 MAIN, 1 SUB */
+	bool fdv_keep;		/* FreeDV: Remember: Receive and TX RADE kept too (2026-12-25) */
 	uint32_t dvrx_seq;	/* the caller shown (radio_state dv.rx_seq) */
 	uint32_t dvrx_from;	/* lv_tick_get() it was last heard */
 
@@ -640,6 +641,8 @@ static void state_load(void)
 {
 	FILE *f;
 	char line[512];	/* a D-STAR list: twelve of nine characters; dv_acc twelve of about 32 */
+	bool receive = false;
+	bool tx = false;
 
 	if (G_STATE_PATH[0] == '\0' || (f = fopen(G_STATE_PATH, "r")) == NULL)
 		return;
@@ -679,8 +682,26 @@ static void state_load(void)
 			G.fdv_v1 = num != 0;
 		else if (sscanf(line, "fdv_rx %d", &num) == 1)
 			G.fdv_rx = num == 1 ? 1 : 0;
+		else if (sscanf(line, "fdv_keep %d", &num) == 1)
+			G.fdv_keep = num != 0;
+		else if (sscanf(line, "fdv_receive %d", &num) == 1)
+			receive = num != 0;
+		else if (sscanf(line, "fdv_tx %d", &num) == 1)
+			tx = num != 0;
 	}
 	fclose(f);
+
+	// FreeDV with Remember (2026-12-25): on again as left. Also run when the screen is made
+	// anew with RADE going: then as it is
+	if (G.fdv_keep && fdv_available()) {
+		struct fdv_status fs;
+
+		fdv_get(&fs);
+		if (receive && !fs.running)
+			fdv_start(G.fdv_rx, !G.fdv_v1);
+		if (tx && !fs.tx_armed)
+			fdv_tx_arm(true);
+	}
 }
 
 static void state_save(void)
@@ -724,6 +745,12 @@ static void state_save(void)
 	if (G_FDV_GRID[0] != '\0')
 		fprintf(f, "fdv_grid %s\n", G_FDV_GRID);
 	fprintf(f, "fdvr_on %d\nfdv_v1 %d\nfdv_rx %d\n", fdvr_enabled() ? 1 : 0, G.fdv_v1 ? 1 : 0, G.fdv_rx);
+	if (G.fdv_keep) {
+		struct fdv_status fs;
+
+		fdv_get(&fs);
+		fprintf(f, "fdv_keep 1\nfdv_receive %d\nfdv_tx %d\n", fs.running ? 1 : 0, fs.tx_armed ? 1 : 0);
+	}
 	if (fclose(f) == 0)
 		rename(tmp, G_STATE_PATH);
 }
@@ -735,7 +762,7 @@ static void state_save(void)
 // MY CALL; the reporter lists the station on qso.freedv.org while receive runs
 //
 
-enum { C_FDV_RX_ON, C_FDV_VER, C_FDV_WHICH, C_FDV_TX, C_FDV_CALL, C_FDV_GRID, C_FDV_REP, C_FDV_N };
+enum { C_FDV_RX_ON, C_FDV_VER, C_FDV_WHICH, C_FDV_TX, C_FDV_CALL, C_FDV_GRID, C_FDV_REP, C_FDV_KEEP, C_FDV_N };
 
 static int G_FDV_ACT[C_FDV_N];		/* the menu's lines: what each does */
 static char G_FDV_TEXT[C_FDV_N][48];
@@ -803,7 +830,7 @@ static void on_fdv_chosen(int idx, void *ud)
 		fdv_restart();
 		break;
 	case C_FDV_TX:
-		fdv_tx_arm(!fdv_tx_armed());	/* not kept: PTT never sends RADE by surprise after a restart */
+		fdv_tx_arm(!fdv_tx_armed());	/* kept with Remember only: PTT does not send RADE by surprise */
 		break;
 	case C_FDV_CALL:
 		ui_text_open("My call", fdv_callsign()[0] != '\0' ? fdv_callsign() : "PA0ABC", 12, on_fdv_call, NULL);
@@ -813,6 +840,9 @@ static void on_fdv_chosen(int idx, void *ud)
 		return;
 	case C_FDV_REP:
 		fdvr_set_enabled(!fdvr_enabled());
+		break;
+	case C_FDV_KEEP:
+		G.fdv_keep = !G.fdv_keep;
 		break;
 	default:
 		return;
@@ -847,6 +877,7 @@ static void fdv_menu_open(void)
 	C_FDV_LINE(C_FDV_CALL, "My call: %s", fdv_callsign()[0] != '\0' ? fdv_callsign() : "-");
 	C_FDV_LINE(C_FDV_GRID, "Grid: %s", G_FDV_GRID[0] != '\0' ? G_FDV_GRID : "-");
 	C_FDV_LINE(C_FDV_REP, "Reporter: %s", fdvr_enabled() ? "ON" : "off");	/* qso.freedv.org; the long form did not fit in a monospace font */
+	C_FDV_LINE(C_FDV_KEEP, "Remember: %s", G.fdv_keep ? "ON" : "off");	/* Receive and TX RADE for the next start */
 #undef C_FDV_LINE
 	ui_chooser_open("FreeDV (RADE)", names, n, -1, on_fdv_chosen, NULL);
 }
@@ -871,6 +902,7 @@ static void update_fdv(void)
 	bool wrong;
 	bool busy = false;	/* not in sync and something to do: tune, no audio, silence */
 	char what[48];
+	char call[24];
 
 	fdv_get(&fs);
 	if (G.l_fdv == NULL)
@@ -893,19 +925,20 @@ static void update_fdv(void)
 	else if (fs.note[0] != '\0')
 		snprintf(l1, sizeof(l1), "RADE: %s", fs.note);
 	else if (wrong)
-		snprintf(l1, sizeof(l1), "RADE %s %s  %s", fs.v2 ? "V2" : "V1", fs.rx == 0 ? "MAIN" : "SUB", warn);
+		snprintf(l1, sizeof(l1), "RADE %s %-4s %s", fs.v2 ? "V2" : "V1", fs.rx == 0 ? "MAIN" : "SUB", warn);
 	else if (fs.sync && fs.audio)
-		snprintf(l1, sizeof(l1), "RADE %s %s %s  SNR %.0f dB  %+.1f Hz", fs.v2 ? "V2" : "V1", fs.rx == 0 ? "MAIN" : "SUB",
+		snprintf(l1, sizeof(l1), "RADE %s %-4s %-5s SNR %3.0f dB  %+5.1f Hz", fs.v2 ? "V2" : "V1", fs.rx == 0 ? "MAIN" : "SUB",
 			mode, (double)fs.snr_db, (double)fs.foff_hz);
 	else {
 		// The search at work (2026-12-25): the match, the audio level, the tuning hint
 		busy = fdv_search_text(&fs, what, sizeof(what));
-		snprintf(l1, sizeof(l1), "RADE %s %s %s  %s", fs.v2 ? "V2" : "V1", fs.rx == 0 ? "MAIN" : "SUB", mode, what);
+		snprintf(l1, sizeof(l1), "RADE %s %-4s %-5s %s", fs.v2 ? "V2" : "V1", fs.rx == 0 ? "MAIN" : "SUB", mode, what);
 	}
-	snprintf(line, sizeof(line), "%s\n%s%s%s%s", l1, fs.callsign[0] != '\0' ? "DE " : "", fs.callsign,
-		fs.tx_armed && !fs.tx ? "  TX RADE on" : "",
-		rs.state == FDVR_OFF ? "" : rs.state == FDVR_ON ? "  REPORTER on" :
-		rs.state == FDVR_IDLE ? "  REPORTER waiting" : "  REPORTER no connection");
+	// Each part has its own columns (the font is monospace), so nothing moves as another changes
+	snprintf(call, sizeof(call), "%s%s", fs.callsign[0] != '\0' ? "DE " : "", fs.callsign);
+	snprintf(line, sizeof(line), "%-39s\n%-13s %-16s %-8s", l1, call,
+		rs.state == FDVR_OFF ? "" : rs.state == FDVR_ON ? "REPORTER on" :
+		rs.state == FDVR_IDLE ? "REPORTER waiting" : "REPORTER failed", fs.tx_armed && !fs.tx ? "TX RADE" : "");
 	set_text_if(G.l_fdv, line);
 	lv_obj_set_style_text_color(G.l_fdv, lv_color_hex(fs.tx ? C_RED : wrong || busy ? C_AMBER : fs.sync && fs.audio ? C_GREEN : C_DIM), 0);
 	lv_obj_remove_flag(G.l_fdv, LV_OBJ_FLAG_HIDDEN);
