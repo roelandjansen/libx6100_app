@@ -40,17 +40,17 @@ int main(void)
 		struct fdv_status s;
 
 		memset(&s, 0, sizeof(s));
-		CHECK(fdv_search_text(&s, t, sizeof(t)) && strcmp(t, "no audio") == 0);
+		CHECK(fdv_search_text(&s, t, sizeof(t)) && strcmp(t, "no audio          ") == 0);
 		s.audio = true;
 		s.level_db = -110.0f;
 		CHECK(fdv_search_text(&s, t, sizeof(t)) && strcmp(t, "silence (squelch?)") == 0);
 		s.level_db = -32.2f;
 		s.match = 45;
-		CHECK(!fdv_search_text(&s, t, sizeof(t)) && strcmp(t, "search 45%  -32 dB") == 0);
+		CHECK(!fdv_search_text(&s, t, sizeof(t)) && strcmp(t, "search  45% -32 dB") == 0);
 		s.match = -1;
-		CHECK(!fdv_search_text(&s, t, sizeof(t)) && strcmp(t, "search  -32 dB") == 0);
+		CHECK(!fdv_search_text(&s, t, sizeof(t)) && strcmp(t, "search      -32 dB") == 0);
 		s.mistune = 1;
-		CHECK(fdv_search_text(&s, t, sizeof(t)) && strcmp(t, "TUNE HIGHER  -32 dB") == 0);
+		CHECK(fdv_search_text(&s, t, sizeof(t)) && strcmp(t, "TUNE HIGHER -32 dB") == 0);
 	}
 
 	if (G_FAILS != 0) {

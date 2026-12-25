@@ -47,25 +47,33 @@ bool fdv_mode_warning(bool v2, const char *mode, char *out, size_t n)
 
 #define C_SILENT_DB	-80.0f	/* under this the audio is silence: LAN audio noise is far above */
 
+enum fdv_search fdv_search_state(const struct fdv_status *st)
+{
+	if (!st->audio)
+		return FDV_NO_AUDIO;
+	if (st->level_db < C_SILENT_DB)
+		return FDV_SILENCE;
+	return st->mistune > 0 ? FDV_TUNE_HIGHER : st->mistune < 0 ? FDV_TUNE_LOWER : FDV_SEARCHING;
+}
+
+// Always 18 characters, each value in its own columns: in a monospace font
+// nothing moves as they change
 bool fdv_search_text(const struct fdv_status *st, char *out, size_t n)
 {
-	if (!st->audio) {
-		snprintf(out, n, "no audio");
+	const enum fdv_search s = fdv_search_state(st);
+	const double db = st->level_db < -99.0f ? -99.0 : (double)st->level_db;
+	char what[16];
+
+	if (s == FDV_NO_AUDIO || s == FDV_SILENCE) {
+		snprintf(out, n, "%-18s", s == FDV_NO_AUDIO ? "no audio" : "silence (squelch?)");
 		return true;
 	}
-	if (st->level_db < C_SILENT_DB) {
-		snprintf(out, n, "silence (squelch?)");
-		return true;
-	}
-	if (st->mistune != 0) {
-		snprintf(out, n, "TUNE %s  %.0f dB", st->mistune > 0 ? "HIGHER" : "LOWER", (double)st->level_db);
-		return true;
-	}
-	if (st->match >= 0)
-		snprintf(out, n, "search %d%%  %.0f dB", st->match, (double)st->level_db);
+	if (s == FDV_SEARCHING && st->match >= 0)
+		snprintf(what, sizeof(what), "search %3d%%", st->match < 999 ? st->match : 999);
 	else
-		snprintf(out, n, "search  %.0f dB", (double)st->level_db);
-	return false;
+		snprintf(what, sizeof(what), "%s", s == FDV_TUNE_HIGHER ? "TUNE HIGHER" : s == FDV_TUNE_LOWER ? "TUNE LOWER" : "search");
+	snprintf(out, n, "%-11s%4.0f dB", what, db);
+	return s != FDV_SEARCHING;
 }
 
 // What the host gives (fdv_init); a NULL function is left out
@@ -990,6 +998,7 @@ int fdv_tx_key(bool on)
 void fdv_shutdown(void)
 {
 	fdv_stop();
+	G.tx_armed = false;	/* an app that goes on in this process (Android) starts without it */
 	if (G.inited) {
 		rade_finalize();
 		G.inited = false;

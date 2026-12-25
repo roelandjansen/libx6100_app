@@ -93,9 +93,18 @@ int fdv_tx_key(bool on);			// on: keys through fdv_host.ptt; off: end of over, t
 // unknown mode (NULL, ""): no warning
 bool fdv_mode_warning(bool v2, const char *mode, char *out, size_t n);
 
-// While not in sync (2026-12-25): what the receiver does, short: "search 45%  -32 dB", "TUNE
-// HIGHER  -32 dB", "no audio" (nothing comes from the rig), "silence" (squelch, mute). true
-// when it needs attention (tune, no audio, silence)
+// While not in sync (2026-12-25): what the receiver does
+enum fdv_search {
+	FDV_SEARCHING,
+	FDV_TUNE_HIGHER,	// a V2 signal, more than 31 Hz off
+	FDV_TUNE_LOWER,
+	FDV_NO_AUDIO,		// nothing comes from the rig
+	FDV_SILENCE,		// squelch, mute
+};
+
+enum fdv_search fdv_search_state(const struct fdv_status *st);
+// The same as text, always 18 characters wide: "search  45% -32 dB", "TUNE HIGHER -32 dB",
+// "no audio", "silence (squelch?)"; true for all but searching (needs attention)
 bool fdv_search_text(const struct fdv_status *st, char *out, size_t n);
 
 //
