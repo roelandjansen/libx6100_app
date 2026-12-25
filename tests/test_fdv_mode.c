@@ -35,6 +35,24 @@ int main(void)
 	CHECK(!fdv_mode_warning(true, NULL, t, sizeof(t)));	/* not known yet: quiet */
 	CHECK(!fdv_mode_warning(true, "", t, sizeof(t)));
 
+	// fdv_search_text (2026-12-25): what the receiver does while not in sync
+	{
+		struct fdv_status s;
+
+		memset(&s, 0, sizeof(s));
+		CHECK(fdv_search_text(&s, t, sizeof(t)) && strcmp(t, "no audio") == 0);
+		s.audio = true;
+		s.level_db = -110.0f;
+		CHECK(fdv_search_text(&s, t, sizeof(t)) && strcmp(t, "silence (squelch?)") == 0);
+		s.level_db = -32.2f;
+		s.match = 45;
+		CHECK(!fdv_search_text(&s, t, sizeof(t)) && strcmp(t, "search 45%  -32 dB") == 0);
+		s.match = -1;
+		CHECK(!fdv_search_text(&s, t, sizeof(t)) && strcmp(t, "search  -32 dB") == 0);
+		s.mistune = 1;
+		CHECK(fdv_search_text(&s, t, sizeof(t)) && strcmp(t, "TUNE HIGHER  -32 dB") == 0);
+	}
+
 	if (G_FAILS != 0) {
 		fprintf(stderr, "test_fdv_mode: %d failure(s)\n", G_FAILS);
 		return EXIT_FAILURE;
