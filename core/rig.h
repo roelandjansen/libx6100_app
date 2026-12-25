@@ -107,6 +107,7 @@ struct rig {
 	// Addition 27: the band exchange of a two-receiver rig without Command29 (IC-9700):
 	// the unselected band read by selecting it a moment (VFO Main / Sub Select), each step
 	// after the rig's answer, never in TX. Its values go to rx[1], as Command29 rigs'
+	bool scope_want;	// the scope rows wanted (rig_set_scope_data; on by default, addition 94)
 	bool xchg_on;		// wanted (rig_set_band_exchange; on by default)
 	FILE *trace;		// addition 31: every CI-V frame sent and received, or NULL
 	bool xchg_capable;	// the rig file has what it takes
@@ -309,6 +310,7 @@ int rig_ptt_off_now(struct rig *r);
 bool rig_has_ptt(const struct rig *r);
 
 // Addition 27: the band exchange (see struct rig) on / off; on by default
+void rig_set_scope_data(struct rig *r, bool on);	/* addition 94: the scope rows wanted; on by default */
 void rig_set_band_exchange(struct rig *r, bool on);
 bool rig_band_exchange_active(const struct rig *r);	/* the rig can and it is on */
 
