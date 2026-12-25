@@ -183,7 +183,8 @@ static void parse_memfmt(struct rig_def *r, const char *v)
 		}
 		p = end + 1;
 		len = strtol(p, &end, 10);
-		if (end == p || *end == '\0' || pos < 1 || len < 1) {
+		if (end == p || *end == '\0' || pos < 1 || len < 1 ||
+				pos > RIG_MEMFMT_MAX || len > RIG_MEMFMT_MAX) {
 			p = end;
 			continue;
 		}

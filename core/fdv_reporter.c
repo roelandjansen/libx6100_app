@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
@@ -30,6 +31,8 @@
 #define C_RETRY_MS	30000		/* after a failed connection */
 #define C_REFUSED_MS	120000		/* after the server refused us */
 #define C_PING_SLACK_MS	5000		/* on top of the server's pingInterval + pingTimeout */
+#define C_PING_MAX_MS	600000		/* largest pingInterval and pingTimeout taken from the server */
+#define C_SEND_MS	10000		/* a send that takes longer closes the connection */
 #define C_FREQ_STABLE_MS 1000		/* a new frequency sent once it stood this long (tuning) */
 #define C_RX_Q		8		/* rx reports not sent yet */
 #define C_MSG		2048		/* the longest server message read; longer ones are skipped */
@@ -139,6 +142,10 @@ static void rep_log(const char *fmt, ...)
 	va_start(ap, fmt);
 	vsnprintf(t, sizeof(t), fmt, ap);
 	va_end(ap);
+	for (char *p = t; *p != '\0'; p++) {	/* parts of it can be the server's text */
+		if ((unsigned char)*p < 0x20 || *p == 0x7f)
+			*p = '?';
+	}
 	fn(t, ud);
 }
 
@@ -315,6 +322,11 @@ static int tcp_open(const char *hostport, char *err, size_t errn)
 			continue;
 		}
 		fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK);
+		{
+			const struct timeval tv = { .tv_sec = C_SEND_MS / 1000 };
+
+			setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+		}
 	}
 	freeaddrinfo(res);
 	return fd;
@@ -466,10 +478,17 @@ static bool on_message(struct rep_conn *c, const char *m, char *err, size_t errn
 {
 	switch (m[0]) {
 	case '0':	/* EIO open: timings, then ask for the default namespace with our identity */
-		c->ping_ms = json_num(m + 1, "pingInterval") + json_num(m + 1, "pingTimeout");
-		if (c->ping_ms <= 0)
+	{
+		const int64_t interval = json_num(m + 1, "pingInterval");
+		const int64_t timeout = json_num(m + 1, "pingTimeout");
+
+		// The server's numbers: use them only when they are plausible
+		if (interval > 0 && interval <= C_PING_MAX_MS && timeout >= 0 && timeout <= C_PING_MAX_MS)
+			c->ping_ms = interval + timeout;
+		else
 			c->ping_ms = 25000 + 20000;
 		return send_auth(c);
+	}
 	case '2':	/* EIO ping */
 		return ws_text(c, "3");
 	case '1':	/* EIO close */
@@ -753,6 +772,7 @@ static void start_thread(void)
 {
 	if (G.started)
 		return;
+	G.quit = false;		// still set from an earlier fdvr_shutdown()
 	if (pthread_create(&G.thread, NULL, worker, NULL) == 0)
 		G.started = true;
 }

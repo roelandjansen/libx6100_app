@@ -62,7 +62,7 @@ bool fdv_search_text(const struct fdv_status *st, char *out, size_t n)
 {
 	const enum fdv_search s = fdv_search_state(st);
 	const double db = st->level_db < -99.0f ? -99.0 : (double)st->level_db;
-	char what[16];
+	char what[24];
 
 	if (s == FDV_NO_AUDIO || s == FDV_SILENCE) {
 		snprintf(out, n, "%-18s", s == FDV_NO_AUDIO ? "no audio" : "silence (squelch?)");
