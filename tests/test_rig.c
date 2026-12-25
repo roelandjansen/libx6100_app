@@ -3026,6 +3026,50 @@ static void test_refusing(void)
 }
 
 //
+// Addition 94: the scope's data only while it is wanted (IC-7110). Not wanted at the start:
+// its output set off, its own scope not touched and nothing recurring; wanted: on, as at a
+// connect; not wanted again: off, once, and a refusal that ends does not bring it back
+//
+
+static void test_scope_data(void)
+{
+	static const uint8_t C_ID[] = { 0xfe, 0xfe, 0xe1, 0xba, 0x19, 0x00, 0xba, 0xfd };
+	static const uint8_t C_OUT_ON[] = { 0xfe, 0xfe, 0xba, 0xe1, 0x27, 0x11, 0x01, 0xfd };
+	static const uint8_t C_OUT_OFF[] = { 0xfe, 0xfe, 0xba, 0xe1, 0x27, 0x11, 0x00, 0xfd };
+	static const uint8_t C_ON[] = { 0xfe, 0xfe, 0xba, 0xe1, 0x27, 0x10, 0x01, 0xfd };
+	int64_t t = 0;
+
+	memset(&G, 0, sizeof(G));
+	rig_init(&G_RIG, "rigs", 115200, 0, &C_EV, 0);
+	rig_set_scope_data(&G_RIG, false);	/* before the rig file is in */
+	tick_n(3, &t);
+	CHECK(count_sent(C_OUT_OFF, sizeof(C_OUT_OFF)) == 0);
+	feed(C_ID, sizeof(C_ID));
+	CHECK(G_RIG.have_caps);
+	tick_n(12, &t);
+	CHECK(count_sent(C_OUT_OFF, sizeof(C_OUT_OFF)) == 1);
+	CHECK(count_sent(C_OUT_ON, sizeof(C_OUT_ON)) == 0);
+	CHECK(count_sent(C_ON, sizeof(C_ON)) == 0);
+	CHECK(!scope_on_queued());
+
+	G.n = 0;
+	rig_set_scope_data(&G_RIG, true);
+	CHECK(scope_on_queued());
+	tick_n(12, &t);
+	CHECK(count_sent(C_ON, sizeof(C_ON)) >= 1);
+	CHECK(count_sent(C_OUT_ON, sizeof(C_OUT_ON)) == 1);
+	CHECK(count_sent(C_OUT_OFF, sizeof(C_OUT_OFF)) == 0);
+
+	G.n = 0;
+	rig_set_scope_data(&G_RIG, false);
+	rig_set_scope_data(&G_RIG, false);
+	CHECK(!scope_on_queued());
+	tick_n(12, &t);
+	CHECK(count_sent(C_OUT_OFF, sizeof(C_OUT_OFF)) == 1);
+	CHECK(count_sent(C_ON, sizeof(C_ON)) == 0);
+}
+
+//
 // Addition 60: GROUP down / up on an IC-705 (Memory Group, 08 A0, groups 00-99): the rig
 // set to the group, round at the ends, and the channels read from it; the IC-9700 (no
 // Memory Group, a group per band) browses (addition 62)
@@ -3766,6 +3810,7 @@ int main(void)
 	test_dup_offset();
 	test_service_block();
 	test_refusing();
+	test_scope_data();
 	test_memory_group();
 	test_band_stack_tone();
 	test_dv_text();

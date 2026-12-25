@@ -304,6 +304,10 @@ bool session_get_freq_lock(struct session *s);
 // selecting it a moment every few seconds (never in TX); on by default
 void session_set_band_exchange(struct session *s, bool on);
 
+// Addition 94: the scope rows wanted; on by default. Off: the rig sends none (27 11 00), its
+// own scope stays as it is; on again: scope and data output on, as at the connect
+void session_set_scope_data(struct session *s, bool on);
+
 // Addition 31: every CI-V frame sent and received, in hex on stderr; off by default
 void session_set_trace(struct session *s, bool on);
 

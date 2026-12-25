@@ -522,6 +522,43 @@ static void add_named(struct rig *r, enum rig_prio prio, const char *type, bool 
 }
 
 //
+// The scope's data (27 00 rows). Addition 94 (2026-12-25): only while the client wants it
+// (rig_set_scope_data; on by default). Not wanted: 27 11 00, the rig sends no rows; its own
+// scope (27 10) is left as it is
+//
+
+static void scope_data_start(struct rig *r)
+{
+	// Addition 12: the scope switched on and its data output asked for at Immediate,
+	// ahead of the start-up reads (wfview: High, the rows came some four seconds
+	// in); the recurring Scope On/Off stays until the first row, as wfview
+	r->scope_seen = false;
+	if (!r->st.refusing.valid || r->st.refusing.value == 0)	/* else refuse_set, once it answers */
+		add_named(r, RIG_PRIO_HIGH, "Scope On/Off", true, 0, true, 1);
+	add_named(r, RIG_PRIO_IMMEDIATE, "Scope On/Off", false, 0, true, 1);
+	add_named(r, RIG_PRIO_IMMEDIATE, "Scope Data Output", false, 0, true, 1);
+}
+
+static void scope_data_stop(struct rig *r)
+{
+	queue_del(r, rig_cmd_index(r, "Scope On/Off"), 0);	/* the recurring one */
+	add_named(r, RIG_PRIO_IMMEDIATE, "Scope Data Output", false, 0, true, 0);
+}
+
+void rig_set_scope_data(struct rig *r, bool on)
+{
+	if (r->scope_want == on)
+		return;
+	r->scope_want = on;
+	if (!r->st.rig_valid || !r->def.has_spectrum)
+		return;		/* no rig file yet: load does it */
+	if (on)
+		scope_data_start(r);
+	else
+		scope_data_stop(r);
+}
+
+//
 // Addition 42 (2026-12-02, not in wfview): the values an Icom keeps per mode (AGC, the
 // filter's width and shape), read again for a receiver whose mode changed (on the rig,
 // or set by a client): the rig switches them with the mode, the client showed the old
@@ -941,13 +978,12 @@ static void have_rig_id(struct rig *r, int model)
 		}
 	}
 
-	// Addition 12: the scope switched on and its data output asked for at Immediate,
-	// ahead of the start-up reads (wfview: High, the rows came some four seconds
-	// in); the recurring Scope On/Off stays until the first row, as wfview
+	// The scope: its data output on, or off when the client has no use for it (addition 94)
 	if (r->def.has_spectrum) {
-		add_named(r, RIG_PRIO_HIGH, "Scope On/Off", true, 0, true, 1);
-		add_named(r, RIG_PRIO_IMMEDIATE, "Scope On/Off", false, 0, true, 1);
-		add_named(r, RIG_PRIO_IMMEDIATE, "Scope Data Output", false, 0, true, 1);
+		if (r->scope_want)
+			scope_data_start(r);
+		else
+			scope_data_stop(r);
 	}
 
 	// Additions 5 and 6 (agreed, not in wfview): read AGC and the scope span
@@ -1306,7 +1342,7 @@ static void refuse_set(struct rig *r, int level)
 	if (r->trace != NULL)
 		fprintf(r->trace, "rig: refusing %d (%s)\n", level,
 			level == 2 ? "every command" : level == 1 ? "reads it always answers" : "answering again");
-	if (scope < 0 || r->scope_seen || !r->def.has_spectrum)
+	if (scope < 0 || r->scope_seen || !r->scope_want || !r->def.has_spectrum)
 		return;
 	if (level > 0 && was == 0)
 		queue_del(r, scope, 0);
@@ -2601,6 +2637,7 @@ void rig_init(struct rig *r, const char *rig_dir, uint32_t baudrate, int poll_ms
 	r->civ_addr = 0x00;
 	r->counter = RIG_PRIO_IMMEDIATE;
 	r->xchg_on = true;	/* addition 27 */
+	r->scope_want = true;	/* addition 94 */
 	r->mem_group_user = -1;	/* addition 60: the group follows the band until one is picked */
 	for (i = 0; i < 6; i++)
 		r->dvrx_cmd[i] = -1;	/* additions 69, 70: none before the rig file */

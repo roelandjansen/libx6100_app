@@ -155,6 +155,7 @@ struct session {
 	atomic_uint step_hz;
 	atomic_bool freq_lock;
 	atomic_bool band_exchange;	/* addition 27: the IC-9700 SUB band read, copied to the rig each tick */
+	atomic_bool scope_data;		/* addition 94: the scope rows wanted, copied to the rig each tick */
 	atomic_bool trace;		/* addition 31: the CI-V trace to stderr, copied to the rig each tick */
 	atomic_bool power_off;		/* addition 38: the rig switched off by us, the rig layer starts afresh */
 	atomic_bool tx_mute;
@@ -1472,6 +1473,7 @@ static void *net_thread(void *arg)
 			}
 			if (s->rig_active) {
 				rig_set_band_exchange(&s->rig, atomic_load(&s->band_exchange));
+				rig_set_scope_data(&s->rig, atomic_load(&s->scope_data));
 				rig_set_trace(&s->rig, atomic_load(&s->trace) ? stderr : NULL);
 				rig_tick(&s->rig, now);
 				lanmod_poll(s, now);
@@ -1585,6 +1587,7 @@ int session_connect(struct session **out, const struct profile *p, const struct 
 	atomic_init(&s->step_hz, 100u);
 	atomic_init(&s->freq_lock, false);
 	atomic_init(&s->band_exchange, true);
+	atomic_init(&s->scope_data, true);
 	atomic_init(&s->trace, false);
 	atomic_init(&s->power_off, false);
 	atomic_init(&s->last_heartbeat, 0);
@@ -1957,6 +1960,11 @@ void session_set_freq_lock(struct session *s, bool locked)
 void session_set_band_exchange(struct session *s, bool on)
 {
 	atomic_store(&s->band_exchange, on);
+}
+
+void session_set_scope_data(struct session *s, bool on)
+{
+	atomic_store(&s->scope_data, on);
 }
 
 void session_set_trace(struct session *s, bool on)
