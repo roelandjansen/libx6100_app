@@ -28,6 +28,23 @@ const char *fdv_callsign(void)
 	return G_CALL;
 }
 
+// See fdv.h: USB (USB-D) always fine, LSB only for V1, the rest never
+bool fdv_mode_warning(bool v2, const char *mode, char *out, size_t n)
+{
+	if (n > 0)
+		out[0] = '\0';
+	if (mode == NULL || mode[0] == '\0' || strncmp(mode, "USB", 3) == 0)
+		return false;
+	if (strncmp(mode, "LSB", 3) == 0) {
+		if (!v2)
+			return false;
+		snprintf(out, n, "%s: RADE V2 is USB", mode);
+		return true;
+	}
+	snprintf(out, n, "%s: RADE needs USB", mode);
+	return true;
+}
+
 // What the host gives (fdv_init); a NULL function is left out
 static struct fdv_host G_HOST;
 

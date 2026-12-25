@@ -83,6 +83,12 @@ void fdv_tx_arm(bool on);			// TX RADE
 bool fdv_tx_armed(void);
 int fdv_tx_key(bool on);			// on: keys through fdv_host.ptt; off: end of over, then unkey
 
+// The rig's mode for RADE (2026-12-25): true and a short warning in out when it is wrong.
+// FreeDV has standardized on USB for RADE: V2 off USB (USB-D) is warned of; V1 on LSB is
+// not (older V1 stations used LSB on 40, 80 and 160 m); anything but USB / LSB is. An
+// unknown mode (NULL, ""): no warning
+bool fdv_mode_warning(bool v2, const char *mode, char *out, size_t n);
+
 //
 // From the host's audio callbacks (any thread), while the hooks are in
 //
