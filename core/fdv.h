@@ -44,6 +44,10 @@ struct fdv_status {
 	float snr_db;			// SNR in 3 kHz while in sync
 	float foff_hz;			// frequency offset while in sync
 	int mistune;			// V2: -1 tune lower, +1 tune higher, 0 within range
+	// The search (2026-12-25), once a second:
+	bool audio;			// audio of the receiver reaches the modem
+	float level_db;			// its level, dB under full scale (RMS)
+	int match;			// V2 without sync: the detector, % of what sync takes (noise 35-60); -1 V1, not known
 	uint32_t eoo;			// ends of over seen
 	uint32_t frames;		// 10 ms speech frames decoded
 	char callsign[16];		// the last call sign decoded, "" none yet
@@ -88,6 +92,11 @@ int fdv_tx_key(bool on);			// on: keys through fdv_host.ptt; off: end of over, t
 // not (older V1 stations used LSB on 40, 80 and 160 m); anything but USB / LSB is. An
 // unknown mode (NULL, ""): no warning
 bool fdv_mode_warning(bool v2, const char *mode, char *out, size_t n);
+
+// While not in sync (2026-12-25): what the receiver does, short: "search 45%  -32 dB", "TUNE
+// HIGHER  -32 dB", "no audio" (nothing comes from the rig), "silence" (squelch, mute). true
+// when it needs attention (tune, no audio, silence)
+bool fdv_search_text(const struct fdv_status *st, char *out, size_t n);
 
 //
 // From the host's audio callbacks (any thread), while the hooks are in

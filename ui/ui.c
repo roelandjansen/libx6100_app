@@ -859,7 +859,7 @@ static void on_fdv_lines(lv_event_t *e)
 }
 
 // The FreeDV lines over the spectrum while receive runs: the modem, the call sign heard,
-// the reporter; green in sync, red while transmitting
+// the reporter; green in sync, amber when something is to be done, red while transmitting
 static void update_fdv(void)
 {
 	struct fdv_status fs;
@@ -869,6 +869,8 @@ static void update_fdv(void)
 	char warn[48];
 	const char *mode = "";
 	bool wrong;
+	bool busy = false;	/* not in sync and something to do: tune, no audio, silence */
+	char what[48];
 
 	fdv_get(&fs);
 	if (G.l_fdv == NULL)
@@ -892,18 +894,20 @@ static void update_fdv(void)
 		snprintf(l1, sizeof(l1), "RADE: %s", fs.note);
 	else if (wrong)
 		snprintf(l1, sizeof(l1), "RADE %s %s  %s", fs.v2 ? "V2" : "V1", fs.rx == 0 ? "MAIN" : "SUB", warn);
-	else if (fs.sync)
-		snprintf(l1, sizeof(l1), "RADE %s %s %s  SNR %.0f dB  %+.1f Hz%s", fs.v2 ? "V2" : "V1", fs.rx == 0 ? "MAIN" : "SUB",
-			mode, (double)fs.snr_db, (double)fs.foff_hz,
-			fs.mistune > 0 ? "  TUNE HIGHER" : fs.mistune < 0 ? "  TUNE LOWER" : "");
-	else
-		snprintf(l1, sizeof(l1), "RADE %s %s %s  no sync%s", fs.v2 ? "V2" : "V1", fs.rx == 0 ? "MAIN" : "SUB", mode,
-			fs.tx_armed ? "  (TX RADE on)" : "");
-	snprintf(line, sizeof(line), "%s\n%s%s%s", l1, fs.callsign[0] != '\0' ? "DE " : "", fs.callsign,
+	else if (fs.sync && fs.audio)
+		snprintf(l1, sizeof(l1), "RADE %s %s %s  SNR %.0f dB  %+.1f Hz", fs.v2 ? "V2" : "V1", fs.rx == 0 ? "MAIN" : "SUB",
+			mode, (double)fs.snr_db, (double)fs.foff_hz);
+	else {
+		// The search at work (2026-12-25): the match, the audio level, the tuning hint
+		busy = fdv_search_text(&fs, what, sizeof(what));
+		snprintf(l1, sizeof(l1), "RADE %s %s %s  %s", fs.v2 ? "V2" : "V1", fs.rx == 0 ? "MAIN" : "SUB", mode, what);
+	}
+	snprintf(line, sizeof(line), "%s\n%s%s%s%s", l1, fs.callsign[0] != '\0' ? "DE " : "", fs.callsign,
+		fs.tx_armed && !fs.tx ? "  TX RADE on" : "",
 		rs.state == FDVR_OFF ? "" : rs.state == FDVR_ON ? "  REPORTER on" :
 		rs.state == FDVR_IDLE ? "  REPORTER waiting" : "  REPORTER no connection");
 	set_text_if(G.l_fdv, line);
-	lv_obj_set_style_text_color(G.l_fdv, lv_color_hex(fs.tx ? C_RED : wrong ? C_AMBER : fs.sync ? C_GREEN : C_DIM), 0);
+	lv_obj_set_style_text_color(G.l_fdv, lv_color_hex(fs.tx ? C_RED : wrong || busy ? C_AMBER : fs.sync && fs.audio ? C_GREEN : C_DIM), 0);
 	lv_obj_remove_flag(G.l_fdv, LV_OBJ_FLAG_HIDDEN);
 }
 

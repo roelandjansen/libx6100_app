@@ -45,6 +45,29 @@ bool fdv_mode_warning(bool v2, const char *mode, char *out, size_t n)
 	return true;
 }
 
+#define C_SILENT_DB	-80.0f	/* under this the audio is silence: LAN audio noise is far above */
+
+bool fdv_search_text(const struct fdv_status *st, char *out, size_t n)
+{
+	if (!st->audio) {
+		snprintf(out, n, "no audio");
+		return true;
+	}
+	if (st->level_db < C_SILENT_DB) {
+		snprintf(out, n, "silence (squelch?)");
+		return true;
+	}
+	if (st->mistune != 0) {
+		snprintf(out, n, "TUNE %s  %.0f dB", st->mistune > 0 ? "HIGHER" : "LOWER", (double)st->level_db);
+		return true;
+	}
+	if (st->match >= 0)
+		snprintf(out, n, "search %d%%  %.0f dB", st->match, (double)st->level_db);
+	else
+		snprintf(out, n, "search  %.0f dB", (double)st->level_db);
+	return false;
+}
+
 // What the host gives (fdv_init); a NULL function is left out
 static struct fdv_host G_HOST;
 
@@ -158,6 +181,7 @@ void rade_text_rx_v1(rade_text_t ptr, float *syms, int symSize);
 void rade_text_generate_tx_string_v1(rade_text_t ptr, const char *str, int strlength, float *syms, int symSize);
 
 #define C_PI		3.14159265358979323846
+#define C_V2_BW		(1.2f * 62.5f * 13.0f)		/* rade_c: the V2 receive filter, 14 carriers */
 #define C_RATE		RADE_MODEM_SAMPLE_RATE		/* 8000: the modem's */
 #define C_RING		(C_RATE * 4)			/* 4 s of modem audio queued for the worker */
 #define C_TAPS_PER	15				/* FIR taps per decimation step */
@@ -213,6 +237,7 @@ static struct {
 	float ring[C_RING];
 	size_t head;
 	size_t count;
+	int64_t rx_ms;			/* the modem last had audio then */
 
 	// Decimation to 8 kHz (main loop only)
 	uint32_t in_rate;
@@ -572,6 +597,20 @@ static void on_text(rade_text_t rt, const char *txt, int length, void *state)
 	fdv_log("FreeDV: heard %s", call);
 }
 
+// The V2 detector as a share of its threshold (2026-12-25), so it shows the search at work.
+// rade_get_stats gives it while searching too, as an SNR: turned back here into the
+// correlation rade_c compares with TSIG. Its constants (rade_rx_v2.c of 2.0.0, the version
+// tools/rade-build.sh pins); measured: noise 35-60 %, RADE at -5 dB SNR and up over 100 %
+static float match_of(struct rade *r)
+{
+	struct rade_stats s;
+	float q;
+
+	rade_get_stats(r, &s);
+	q = powf(10.0f, ((s.snr_est - 3.33253932f) / 1.24392558f + 10.0f * log10f(3000.0f / C_V2_BW)) / 10.0f);
+	return 100.0f * q / (1.0f + q) / 0.38f;
+}
+
 static void *worker_main(void *arg)
 {
 	struct rade *r = arg;
@@ -592,6 +631,10 @@ static void *worker_main(void *arg)
 	rade_speech_enc *enc = rade_speech_enc_open();
 	const int n_out_max = rade_n_tx_out(r) > rade_n_tx_eoo_out(r) ? rade_n_tx_out(r) : rade_n_tx_eoo_out(r);
 	struct tx_work tw;
+	// The search, over a second: level and the best match
+	float sq = 0.0f;
+	float best = 0.0f;
+	int sq_n = 0;
 
 	memset(&tw, 0, sizeof(tw));
 	tw.feat = calloc((size_t)nfeat, sizeof(float));
@@ -639,9 +682,15 @@ static void *worker_main(void *arg)
 			G.head = (G.head + 1) % C_RING;
 		}
 		G.count -= (size_t)nin;
+		G.rx_ms = clock_mono_ms();
 		pthread_mutex_unlock(&G.lock);
 
 		n_out = rade_rx(r, feat, &has_eoo, eoo, rx);
+		for (int i = 0; i < nin; i++)
+			sq += rx[i].real * rx[i].real / (C_IN_GAIN * C_IN_GAIN);
+		sq_n += nin;
+		if (v2)
+			best = fmaxf(best, match_of(r));
 		sync = rade_sync(r) != 0;
 		if (sync && !was_sync)
 			rade_speech_dec_reset(dec);	/* a new over: the synthesizer from silence */
@@ -667,6 +716,13 @@ static void *worker_main(void *arg)
 			G.st.foff_hz = rade_freq_offset(r);
 		}
 		G.st.mistune = G.st.v2 ? rade_mistune(r) : 0;
+		if (sq_n >= C_RATE || (sq_n > 0 && G.st.level_db == 0.0f)) {	/* the first at once */
+			G.st.level_db = 10.0f * log10f(sq / (float)sq_n + 1e-12f);
+			G.st.match = v2 ? (int)fminf(best, 100.0f) : -1;
+			sq = 0.0f;
+			best = 0.0f;
+			sq_n = 0;
+		}
 		if (has_eoo)
 			G.st.eoo++;
 		if (n_out > 0)
@@ -766,6 +822,8 @@ int fdv_start(int rx, bool v2)
 	memset(&G.st, 0, sizeof(G.st));
 	G.st.running = true;
 	G.st.rx = rx;
+	G.st.match = -1;
+	G.rx_ms = clock_mono_ms();
 	G.st.v2 = v2;
 	G.head = 0;
 	G.count = 0;
@@ -858,11 +916,15 @@ void fdv_feed(const float *rx, size_t n, uint32_t rate, int af)
 
 void fdv_get(struct fdv_status *out)
 {
+	int64_t rx_ms;
+
 	pthread_mutex_lock(&G.lock);
 	*out = G.st;
+	rx_ms = G.rx_ms;
 	pthread_mutex_unlock(&G.lock);
 	out->tx_armed = G.tx_armed;
 	out->tx = atomic_load(&G.tx) != C_TX_OFF;
+	out->audio = out->running && clock_mono_ms() - rx_ms < 1500;
 }
 
 //
