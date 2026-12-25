@@ -2609,10 +2609,6 @@ void rig_init(struct rig *r, const char *rig_dir, uint32_t baudrate, int poll_ms
 	set_interval(r);
 	r->t_next = now_ms + r->interval_ms;
 
-	// Addition 27: the band exchange holds the line while it runs
-	if (xchg_tick(r, now_ms))
-		return;
-
 	it.cmd = RIG_CMD_ID;
 	it.receiver = 0;
 	it.recurring = true;
