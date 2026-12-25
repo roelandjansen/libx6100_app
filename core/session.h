@@ -24,6 +24,10 @@ struct profile {
 	//
 	char host[SESSION_HOST_MAX];
 	uint16_t port_control;
+	// Addition 93 (2026-12-25): a second address, "host" or "host:port" (port_control
+	// without one), "" none: tried when host does not resolve or gives no answer, e.g.
+	// the rig's own address where the router has no hairpin NAT for the public one
+	char host_alt[SESSION_HOST_MAX];
 
 	//
 	// Credentials
@@ -106,6 +110,7 @@ struct session_info {
 	enum session_reason reason;
 	enum control_state control_state;
 	char status[CONTROL_STATUS_LEN];
+	bool host_alt;		/* on the profile's second address (addition 93) */
 
 	//
 	// Radio

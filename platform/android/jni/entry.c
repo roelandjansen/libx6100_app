@@ -44,13 +44,14 @@ JNIEXPORT void JNICALL Java_nl_pa3met_libx6100app_RadioActivity_nativeSetProfile
 		jstring host, jint port, jstring user, jstring pass, jstring name,
 		jint rx_codec, jint rx_rate, jint latency, jint tx_codec, jint tx_rate,
 		jstring rig_dir, jboolean mic, jint ptt_timeout_s, jboolean bt_mic, jint mic_gain, jboolean lan_mod,
-		jint rx_gain)
+		jint rx_gain, jstring host_alt)
 {
 	struct profile p;
 
 	(void)cls;
 	memset(&p, 0, sizeof(p));
 	copy_jstring(env, host, p.host, sizeof(p.host));
+	copy_jstring(env, host_alt, p.host_alt, sizeof(p.host_alt));	/* core addition 93 */
 	copy_jstring(env, user, p.username, sizeof(p.username));
 	copy_jstring(env, pass, p.password, sizeof(p.password));
 	copy_jstring(env, name, p.client_name, sizeof(p.client_name));

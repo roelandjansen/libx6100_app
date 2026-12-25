@@ -55,6 +55,13 @@ struct ctl_cmd {
 	uint8_t blob_n;
 };
 
+// One of the addresses to try (addition 93)
+struct target {
+	char host[SESSION_HOST_MAX];
+	uint16_t port;
+	uint32_t ip;		/* host order, 0 not resolved yet */
+};
+
 struct session {
 
 	//
@@ -63,6 +70,11 @@ struct session {
 	struct profile prof;
 	struct session_hooks hooks;
 	uint32_t peer_ip;
+	struct target target[2];	/* addition 93: host, host_alt */
+	int n_target;
+	int target_cur;
+	bool heard;		/* something came from the rig: this address stays */
+	int64_t t_target;	/* on this address since */
 
 	//
 	// Thread
@@ -1248,6 +1260,65 @@ static int64_t min_deadline(int64_t a, int64_t b)
 	return a < b ? a : b;
 }
 
+//
+// Addition 93 (2026-12-25): the server's address, and an optional second one tried when
+// the first gives nothing. For a router without hairpin NAT (Cisco C1100): the public
+// address works from outside, only the internal one works on the local network. An
+// address that does not resolve, or from which nothing at all came in C_ALT_MS, makes
+// room for the other, in turn until one answers; then it stays (heard)
+//
+
+#define C_ALT_MS	3000	/* are-you-there goes out every 0.5 s: six unanswered */
+
+// "host" or "host:port" into its parts; the control port where none is given
+static int target_set(struct target *t, const char *addr, uint16_t port)
+{
+	const char *colon = strrchr(addr, ':');
+	size_t n = colon != NULL ? (size_t)(colon - addr) : strlen(addr);
+
+	memset(t, 0, sizeof(*t));
+	t->port = port;
+	if (n == 0 || n >= sizeof(t->host))
+		return -1;
+	memcpy(t->host, addr, n);
+	if (colon != NULL) {
+		char *end;
+		const long v = strtol(colon + 1, &end, 10);
+
+		if (end == colon + 1 || *end != '\0' || v < 1 || v > 65535)
+			return -1;
+		t->port = (uint16_t)v;
+	}
+	return 0;
+}
+
+// The control socket on address k, a new one each time: the rig sees a new client. The
+// one in use stays when it cannot be opened
+static enum session_reason target_open(struct session *s, int k)
+{
+	struct target *t = &s->target[k];
+	struct udp_socket u;
+
+	if (t->ip == 0 && udp_resolve_ipv4(t->host, &t->ip) != 0) {
+		t->ip = 0;
+		return SESSION_REASON_RESOLVE;
+	}
+	if (udp_socket_bind(&u, 0) != 0)
+		return SESSION_REASON_SOCKET;
+	if (udp_socket_connect(&u, t->ip, t->port) != 0) {
+		udp_socket_close(&u);
+		return SESSION_REASON_SOCKET;
+	}
+	udp_socket_close(&s->u_ctl);
+	s->u_ctl = u;
+	s->peer_ip = t->ip;
+	s->target_cur = k;
+	pthread_mutex_lock(&s->lock);
+	s->info.host_alt = k == 1;
+	pthread_mutex_unlock(&s->lock);
+	return SESSION_REASON_NONE;
+}
+
 static void *net_thread(void *arg)
 {
 	struct session *s = arg;
@@ -1259,14 +1330,25 @@ static void *net_thread(void *arg)
 	int64_t now;
 
 	set_state(s, SESSION_RESOLVING, SESSION_REASON_NONE);
-	if (udp_resolve_ipv4(s->prof.host, &s->peer_ip) != 0) {
-		set_state(s, SESSION_FAILED, SESSION_REASON_RESOLVE);
-		return NULL;
+	snprintf(s->target[0].host, sizeof(s->target[0].host), "%s", s->prof.host);
+	s->target[0].port = s->prof.port_control;
+	s->n_target = 1;
+	if (s->prof.host_alt[0] != '\0') {
+		if (target_set(&s->target[1], s->prof.host_alt, s->prof.port_control) == 0)
+			s->n_target = 2;
+		else
+			net_trace(s, "second address \"%s\" is no host or host:port, not used", s->prof.host_alt);
 	}
+	{
+		enum session_reason why = target_open(s, 0);
 
-	if (udp_socket_bind(&s->u_ctl, 0) != 0 || udp_socket_connect(&s->u_ctl, s->peer_ip, s->prof.port_control) != 0) {
-		set_state(s, SESSION_FAILED, SESSION_REASON_SOCKET);
-		return NULL;
+		// The first one's reason counts when neither can be opened
+		if (why != SESSION_REASON_NONE && s->n_target > 1 && !s->stop && target_open(s, 1) == SESSION_REASON_NONE)
+			why = SESSION_REASON_NONE;
+		if (why != SESSION_REASON_NONE) {
+			set_state(s, SESSION_FAILED, why);
+			return NULL;
+		}
 	}
 
 	memset(&cfg, 0, sizeof(cfg));
@@ -1283,6 +1365,12 @@ static void *net_thread(void *arg)
 	s->rand_state = (unsigned int)now ^ (unsigned int)getpid();
 	control_init(&s->ctl, &cfg, &io_ctl, &cev,
 			udp_stream_endpoint_id(s->u_ctl.local_ip, s->u_ctl.local_port), now);
+	s->t_target = now;
+	if (s->prof.host_alt[0] != '\0' && s->n_target < 2)
+		snprintf(s->ctl.status, sizeof(s->ctl.status), "Second address not valid: %.48s", s->prof.host_alt);
+	else if (s->target_cur == 1)
+		snprintf(s->ctl.status, sizeof(s->ctl.status), "%.40s: not found or no route, trying %.40s", s->target[0].host,
+				s->target[1].host);
 	set_state(s, SESSION_CONNECTING, SESSION_REASON_NONE);
 
 	while (!s->stop) {
@@ -1341,6 +1429,25 @@ static void *net_thread(void *arg)
 		}
 		if (s->stop)
 			break;
+
+		// Addition 93: nothing from this address: the other one
+		if (s->ctl.s.last_rx != 0)
+			s->heard = true;
+		if (s->n_target > 1 && !s->heard && now - s->t_target >= C_ALT_MS) {
+			const int from = s->target_cur;
+
+			if (target_open(s, 1 - from) == SESSION_REASON_NONE) {
+				now = clock_mono_ms();	/* the name may have taken a while */
+				control_init(&s->ctl, &cfg, &io_ctl, &cev,
+						udp_stream_endpoint_id(s->u_ctl.local_ip, s->u_ctl.local_port), now);
+				snprintf(s->ctl.status, sizeof(s->ctl.status), "No answer from %.48s, trying %.48s",
+						s->target[from].host, s->target[1 - from].host);
+				update_info(s);
+				notify(s);
+			}
+			s->t_target = clock_mono_ms();
+			continue;
+		}
 
 		flush_civq(s, now);
 		flush_ctl(s);
