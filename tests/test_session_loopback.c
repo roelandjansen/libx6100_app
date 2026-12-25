@@ -479,6 +479,60 @@ int main(void)
 	CHECK(strcmp(info.status, "Invalid Username/Password") == 0);
 	session_disconnect(s);
 
+	// Addition 93: the second address. 1 the first is silent (a bound socket nobody
+	// answers from, as a public address without hairpin NAT); 2 the first does not
+	// resolve; 3 the first answers: the second never asked; 4 no fallback given
+	f.reject_login = 0;
+	for (int k = 1; k <= 4; k++) {
+		uint16_t mute_port = 0;
+		const int mute = srv_socket(&mute_port);
+		const int64_t t0 = clock_mono_ms();
+		uint8_t b[64];
+
+		CHECK(mute >= 0);
+		until = clock_mono_ms() + 300;
+		while (clock_mono_ms() < until)
+			srv_poll(&f, 20);
+		f.civ_open = 0;
+		f.got_login = 0;
+		p.port_control = k == 3 ? f.port[0] : mute_port;
+		snprintf(p.host, sizeof(p.host), "%s", k == 2 ? "no-such-host.invalid" : "127.0.0.1");
+		snprintf(p.host_alt, sizeof(p.host_alt), "127.0.0.1:%u", (unsigned int)(k == 3 ? mute_port : f.port[0]));
+		if (k == 4)
+			p.host_alt[0] = '\0';
+		CHECK(session_connect(&s, &p, NULL) == 0);
+		until = clock_mono_ms() + (k == 4 ? 4000 : 15000);
+		while (clock_mono_ms() < until) {
+			srv_poll(&f, 20);
+			srv_send_data(&f);
+			session_get_info(s, &info);
+			if (info.state == SESSION_CONNECTED && info.civ_frames > 5)
+				break;
+		}
+		if (k == 4) {
+			CHECK(info.state == SESSION_CONNECTING && f.got_login == 0);
+		} else {
+			CHECK(info.state == SESSION_CONNECTED);
+			CHECK(info.host_alt == (k != 3));
+			CHECK(f.got_login == 1);
+		}
+		if (k == 1)
+			CHECK(clock_mono_ms() - t0 >= 3000);
+		// Case 3 past the 3 s: still on the first, the second heard nothing
+		if (k == 3) {
+			until = clock_mono_ms() + 3500;
+			while (clock_mono_ms() < until) {
+				srv_poll(&f, 20);
+				srv_send_data(&f);
+			}
+			session_get_info(s, &info);
+			CHECK(info.state == SESSION_CONNECTED && !info.host_alt);
+			CHECK(recv(mute, b, sizeof(b), MSG_DONTWAIT) < 0);
+		}
+		session_disconnect(s);
+		close(mute);
+	}
+
 	for (i = 0; i < 3; i++)
 		close(f.fd[i]);
 

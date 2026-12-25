@@ -86,6 +86,7 @@ public class ProfileActivity extends Activity {
 	private static final class Conn {
 		String label = "";
 		String host = "";
+		String hostAlt = "";		/* a second address, host or host:port, "" none (2026-12-25) */
 		int port = 50001;
 		String user = "";
 		String pass = "";
@@ -126,6 +127,7 @@ public class ProfileActivity extends Activity {
 	private int shown;			/* list position the form was filled from */
 	private EditText label;
 	private EditText host;
+	private EditText hostAlt;
 	private EditText port;
 	private EditText user;
 	private EditText pass;
@@ -238,6 +240,7 @@ public class ProfileActivity extends Activity {
 
 		c.label = prefs.getString("label", "");
 		c.host = prefs.getString("host", "");
+		c.hostAlt = prefs.getString("host_alt", "");
 		c.port = prefs.getInt("port", 50001);
 		c.user = prefs.getString("user", "");
 		c.pass = prefs.getString("pass", "");
@@ -267,6 +270,7 @@ public class ProfileActivity extends Activity {
 
 			c.label = store.getString("label_" + i, "");
 			c.host = store.getString("host_" + i, "");
+			c.hostAlt = store.getString("host_alt_" + i, "");
 			c.port = store.getInt("port_" + i, 50001);
 			c.user = store.getString("user_" + i, "");
 			c.pass = store.getString("pass_" + i, "");
@@ -293,6 +297,7 @@ public class ProfileActivity extends Activity {
 
 			ed.putString("label_" + i, c.label)
 				.putString("host_" + i, c.host)
+				.putString("host_alt_" + i, c.hostAlt)
 				.putInt("port_" + i, c.port)
 				.putString("user_" + i, c.user)
 				.putString("pass_" + i, c.pass)
@@ -324,6 +329,7 @@ public class ProfileActivity extends Activity {
 	private void fill(Conn c) {
 		label.setText(c.label);
 		host.setText(c.host);
+		hostAlt.setText(c.hostAlt);
 		port.setText(Integer.toString(c.port));
 		user.setText(c.user);
 		pass.setText(c.pass);
@@ -346,6 +352,7 @@ public class ProfileActivity extends Activity {
 
 		c.label = label.getText().toString().trim();
 		c.host = host.getText().toString().trim();
+		c.hostAlt = hostAlt.getText().toString().trim();
 		c.port = parse(port, 50001);
 		c.user = user.getText().toString();
 		c.pass = pass.getText().toString();
@@ -425,6 +432,8 @@ public class ProfileActivity extends Activity {
 
 		host = field("Server (host name or IPv4 address)", "", text | InputType.TYPE_TEXT_VARIATION_URI);
 		port = field("Control port", "", number);
+		hostAlt = field("Internal address (optional: host or host:port, tried when Server gives no answer)", "",
+				text | InputType.TYPE_TEXT_VARIATION_URI);
 		user = field("Username", "", text);
 		pass = passwordField("Password");
 		name = field("Client name (max 8)", "", text);
@@ -527,6 +536,7 @@ public class ProfileActivity extends Activity {
 		prefs.edit()
 			.putString("label", c.label)
 			.putString("host", c.host)
+			.putString("host_alt", c.hostAlt)
 			.putInt("port", c.port)
 			.putString("user", c.user)
 			.putString("pass", c.pass)
