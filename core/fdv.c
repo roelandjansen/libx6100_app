@@ -165,6 +165,11 @@ void fdv_audio_capture(float *mono, size_t n, uint32_t rate)
 void fdv_shutdown(void)
 {
 }
+void fdv_set_tx_latency(int ms)
+{
+	(void)ms;
+}
+
 
 #else
 
@@ -205,6 +210,7 @@ void rade_text_generate_tx_string_v1(rade_text_t ptr, const char *str, int strle
 #define C_MOD		96000		/* modem samples queued for the capture callback: 2 s */
 #define C_FIR_MAX	(C_TAPS_PER * 6 + 1)
 #define C_TX_DRAIN_MS	1500		/* the end of over not gone in this long: PTT off all the same */
+#define C_TX_TAIL_MS	200		/* PTT kept this long over the rig's audio buffer (network, Wi-Fi) */
 #define C_TX_KEY_MS	1500		/* PTT not on this long after keying (refused, dropped): off */
 // rade_tx gives +-1.0 nominal, RADE_INT16_SCALE of int16 full scale: 0.5 of the float's
 #define C_OUT_GAIN	(RADE_INT16_SCALE / 32768.0f)
@@ -274,6 +280,10 @@ static struct {
 	bool tx_armed;			/* main loop: TX RADE */
 	int64_t tx_key_ms;		/* main loop: keyed then */
 	int64_t tx_eoo_ms;		/* main loop: TRANSMIT off then */
+	int64_t tx_out_ms;		/* main loop: the end of over handed over then, 0 not yet */
+	int tx_latency;			/* main loop: ms the rig buffers the TX audio (fdv_set_tx_latency) */
+	bool tx_again;			/* main loop: keyed again before the last over was out */
+	_Atomic bool tx_fresh;		/* a new over: the worker begins anew */
 	_Atomic uint32_t cap_rate;	/* the capture rate the filter saw */
 	float mic[C_MIC];
 	_Atomic size_t mic_w;
@@ -506,6 +516,8 @@ static bool tx_step(struct rade *r, rade_speech_enc *enc, rade_text_t text, bool
 {
 	const int st = atomic_load_explicit(&G.tx, memory_order_acquire);
 
+	if (atomic_exchange(&G.tx_fresh, false))
+		t->begun = false;
 	if (!t->begun) {
 		const uint32_t rate = atomic_load_explicit(&G.cap_rate, memory_order_relaxed);
 
@@ -527,6 +539,8 @@ static bool tx_step(struct rade *r, rade_speech_enc *enc, rade_text_t text, bool
 		{
 			const char *path = getenv("FDV_DUMP_TX");
 
+			if (t->dump != NULL)
+				fclose(t->dump);
 			t->dump = path != NULL && path[0] != '\0' ? fopen(path, "ab") : NULL;
 		}
 		t->text = G_CALL[0] != '\0' && text != NULL;
@@ -896,11 +910,20 @@ void fdv_feed(const float *rx, size_t n, uint32_t rate, int af)
 		const int st = atomic_load(&G.tx);
 		const int64_t now = clock_mono_ms();
 
-		if (st == C_TX_DRAIN && (atomic_load(&G.mod_r) >= atomic_load(&G.mod_w) || now - G.tx_eoo_ms > C_TX_DRAIN_MS)) {
+		// The rig plays its LAN audio tx_latency later: PTT off as the end of over left here cut it
+		// off on the air (IC-7110, 2026-12-26); the other end, not told, went on decoding noise
+		// for 1.8 s (V2; a falling "heyyy"), and V1's call sign, in that frame, was lost
+		if (st == C_TX_DRAIN && G.tx_out_ms == 0 &&
+				(atomic_load(&G.mod_r) >= atomic_load(&G.mod_w) || now - G.tx_eoo_ms > C_TX_DRAIN_MS))
+			G.tx_out_ms = now;
+		if (st == C_TX_DRAIN && G.tx_out_ms != 0 && now - G.tx_out_ms >= G.tx_latency + C_TX_TAIL_MS) {
 			atomic_store(&G.tx, C_TX_OFF);
 			host_ptt(false);
 			pthread_cond_signal(&G.cond);
 			fdv_log("FreeDV: RADE transmit over");
+		} else if (st == C_TX_OFF && G.tx_again) {
+			G.tx_again = false;
+			fdv_tx_key(true);
 		} else if (st == C_TX_ON && !host_ptt_state() && now - G.tx_key_ms > C_TX_KEY_MS) {
 			atomic_store(&G.tx, C_TX_OFF);
 			pthread_cond_signal(&G.cond);
@@ -946,6 +969,11 @@ void fdv_tx_arm(bool on)
 		fdv_tx_key(false);	/* disarmed while keyed: the over ends as usual */
 }
 
+void fdv_set_tx_latency(int ms)
+{
+	G.tx_latency = ms < 0 ? 0 : ms > 2000 ? 2000 : ms;
+}
+
 bool fdv_tx_armed(void)
 {
 	return G.tx_armed;
@@ -963,6 +991,7 @@ int fdv_tx_key(bool on)
 	const int st = atomic_load(&G.tx);
 
 	if (!on) {
+		G.tx_again = false;
 		if (st == C_TX_ON) {
 			G.tx_eoo_ms = clock_mono_ms();
 			atomic_store(&G.tx, C_TX_EOO);	/* the worker sends the end of over */
@@ -974,14 +1003,21 @@ int fdv_tx_key(bool on)
 		note_tx("RECEIVE first: transmit uses its RADE");
 		return -1;
 	}
-	if (!G.tx_armed || st != C_TX_OFF)
-		return st != C_TX_OFF ? 0 : -1;
+	if (!G.tx_armed)
+		return -1;
+	if (st != C_TX_OFF) {
+		G.tx_again = st != C_TX_ON;	/* the last over still going out: this one after it */
+		return 0;
+	}
 	note_tx("");
 	atomic_store(&G.mic_w, 0);
 	atomic_store(&G.mic_r, 0);
 	atomic_store(&G.mod_w, 0);
 	atomic_store(&G.mod_r, 0);
 	atomic_store(&G.mod_go, false);
+	atomic_store(&G.tx_fresh, true);
+	G.tx_out_ms = 0;
+	G.tx_again = false;
 	atomic_store(&G.tx, C_TX_ON);
 	pthread_cond_signal(&G.cond);
 	if (host_ptt(true) != 0) {	/* refused (WFM, the airband, no TX, ...): the reason is the link's */
