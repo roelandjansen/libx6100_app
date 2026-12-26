@@ -98,6 +98,7 @@ void fdv_app_pass(void)
 {
 	struct fdv_status fs;
 	struct radio_state st;
+	struct session_info in;
 	uint64_t hz = 0;
 	const char *sb = "";
 
@@ -119,7 +120,8 @@ void fdv_app_pass(void)
 		if (fs.tx)
 			tx_ptt_heartbeat(G_S);	/* the end of over still going after the button is released */
 		session_get_state(G_S, &st);
-		if (fs.rx >= 0 && fs.rx < RADIO_MAX_RX && st.rx[fs.rx].freq_valid[0]) {
+		session_get_info(G_S, &in);
+		if (in.state == SESSION_CONNECTED && fs.rx >= 0 && fs.rx < RADIO_MAX_RX && st.rx[fs.rx].freq_valid[0]) {
 			hz = st.rx[fs.rx].freq_hz[0];
 			if (st.rx[fs.rx].mode[0].valid && strncmp(st.rx[fs.rx].mode[0].name, "USB", 3) == 0)
 				sb = "USB";

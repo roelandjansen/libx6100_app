@@ -10,7 +10,8 @@
 // then freq_change (the receiver's frequency and USB / LSB), tx_report (RADEV1 / RADEV2,
 // transmitting) and an rx_report for each call sign decoded with its SNR.
 //
-// Connected while enabled, FreeDV receive runs and the call sign (fdv_callsign) and grid
+// Connected while enabled, FreeDV receive runs, the host gives a frequency (a rig is
+// connected; 2026-12-26) and the call sign (fdv_callsign) and grid
 // are set; a thread of its own does the network, so the caller never waits on it.
 // Plain POSIX sockets: Linux, macOS and Android alike.
 //
@@ -27,7 +28,7 @@
 
 enum fdvr_state {
 	FDVR_OFF,		// not enabled
-	FDVR_IDLE,		// enabled, but waiting for receive, the call sign or the grid
+	FDVR_IDLE,		// enabled, but waiting for receive, a rig, the call sign or the grid
 	FDVR_CONNECTING,
 	FDVR_ON,		// reporting
 	FDVR_FAILED,		// no connection or refused; again later
@@ -50,7 +51,8 @@ void fdvr_set_grid(const char *grid);	// sent as it is written, JO22ma (dv_locat
 void fdvr_set_host(const char *host);	// "host" or "host:port", "" qso.freedv.org
 
 //
-// Each pass: the frequency of the receiver FreeDV listens on (0 unknown) and "USB", "LSB"
+// Each pass: the frequency of the receiver FreeDV listens on (0: no rig connected or not
+// known yet, the station is not listed) and "USB", "LSB"
 // or "" for its mode; FreeDV's own state is read here
 //
 
