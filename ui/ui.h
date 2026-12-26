@@ -151,3 +151,5 @@ void ui_set_ctx(void *ctx);	/* a new session for the same screen (reconnect) */
 
 // The file the steps are kept in (the app's own data directory); before ui_create
 void ui_set_state_path(const char *path);
+// The rig the FreeDV settings are of (2026-12-26): its server and port. Before ui_create
+void ui_set_fdv_rig(const char *rig);

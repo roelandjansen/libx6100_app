@@ -180,10 +180,14 @@ static void wake(void)
 // bt_mic: the Java side put a Bluetooth headset in call mode; the streams follow it
 void app_set_profile(const struct profile *p, bool mic_allowed, bool bt_mic)
 {
+	char rig[80];
+
 	G.prof = *p;
 	atomic_store(&G.rx_gain, p->rx_gain);
 	G.mic_allowed = mic_allowed;
 	audio_aa_set_voice(bt_mic);
+	snprintf(rig, sizeof(rig), "%.70s:%u", p->host, (unsigned int)p->port_control);
+	ui_set_fdv_rig(rig);	/* FreeDV's settings are per rig */
 }
 
 // The app's own data directory (NativeActivity internalDataPath): the UI keeps its steps
