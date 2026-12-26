@@ -471,6 +471,7 @@ static void start_session(void)
 	}
 	audio_aa_attach(G.s);
 	fdv_app_set_session(G.s);
+	fdv_set_tx_latency((int)G.prof.tx_latency);
 	ops_for(G.s);
 }
 

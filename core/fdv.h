@@ -87,6 +87,10 @@ void fdv_tx_arm(bool on);			// TX RADE
 bool fdv_tx_armed(void);
 int fdv_tx_key(bool on);			// on: keys through fdv_host.ptt; off: end of over, then unkey
 
+// How long the rig buffers the TX audio, ms (profile.tx_latency; 2026-12-26): PTT stays on that
+// much longer, else the end of over is cut off on the air. At each connect
+void fdv_set_tx_latency(int ms);
+
 // The rig's mode for RADE (2026-12-25): true and a short warning in out when it is wrong.
 // FreeDV has standardized on USB for RADE: V2 off USB (USB-D) is warned of; V1 on LSB is
 // not (older V1 stations used LSB on 40, 80 and 160 m); anything but USB / LSB is. An
