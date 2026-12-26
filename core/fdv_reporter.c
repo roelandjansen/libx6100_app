@@ -838,12 +838,12 @@ void fdvr_update(uint64_t hz, const char *sideband)
 		hz = 0;
 
 	pthread_mutex_lock(&G.lock);
-	G.want = G.enabled && fs.running && call[0] != '\0' && strlen(G.grid) >= 4;
+	// Listed only with a rig that is heard (2026-12-26): before, RECEIVE alone was enough, so a
+	// station without a rig was listed with no frequency, and after a disconnect with the last
+	G.want = G.enabled && fs.running && call[0] != '\0' && strlen(G.grid) >= 4 && hz != 0;
 	snprintf(G.call, sizeof(G.call), "%s", call);
-	if (hz != 0) {
-		G.freq_hz = hz;
-		snprintf(G.sideband, sizeof(G.sideband), "%s", sb);
-	}
+	G.freq_hz = hz;
+	snprintf(G.sideband, sizeof(G.sideband), "%s", sb);
 	G.v2 = fs.v2;
 	G.tx = fs.tx;
 	// A call sign decoded since the last pass: an rx report with its SNR
@@ -871,7 +871,8 @@ void fdvr_update(uint64_t hz, const char *sideband)
 	} else if (!G.want) {
 		G.st.state = FDVR_IDLE;
 		snprintf(G.st.note, sizeof(G.st.note), "REPORTER: waiting for %s",
-			call[0] == '\0' ? "MY CALL" : strlen(G.grid) < 4 ? "GRID (4 to 8 characters)" : "RECEIVE");
+			call[0] == '\0' ? "MY CALL" : strlen(G.grid) < 4 ? "GRID (4 to 8 characters)" :
+			!fs.running ? "RECEIVE" : "the rig (not connected)");
 		G.rxq_n = 0;
 	} else if (G.st.state == FDVR_OFF || G.st.state == FDVR_IDLE) {
 		G.st.state = FDVR_CONNECTING;
