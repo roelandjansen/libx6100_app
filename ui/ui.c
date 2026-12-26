@@ -637,13 +637,99 @@ void ui_set_state_path(const char *path)
 	snprintf(G_STATE_PATH, sizeof(G_STATE_PATH), "%s", path != NULL ? path : "");
 }
 
+//
+// FreeDV per rig (2026-12-26): V1 / V2, MAIN / SUB and, with Remember, Receive and TX RADE,
+// one set a connection (ui_set_fdv_rig: its server and port); before, one for all, so RADE
+// left on for one rig was on for the next. The last used first; the oldest goes
+//
+
+#define C_FDV_SETS	16		/* as many as the connect page keeps */
+
+struct fdv_set {
+	char rig[80];
+	int v1;
+	int sub;
+	int keep;
+	int receive;
+	int tx;
+};
+
+static char G_FDV_RIG[80] = "-";	/* outside G: set before ui_create */
+static struct fdv_set G_FDV_SETS[C_FDV_SETS];
+static size_t G_FDV_SETS_N;
+
+static void state_save(void);
+
+void ui_set_fdv_rig(const char *rig)
+{
+	size_t n = 0;
+
+	for (; rig != NULL && rig[n] != '\0' && n + 1 < sizeof(G_FDV_RIG); n++)
+		G_FDV_RIG[n] = rig[n] > ' ' && rig[n] < 0x7f ? rig[n] : '_';	/* one word in the state file */
+	if (n == 0)
+		G_FDV_RIG[n++] = '-';
+	G_FDV_RIG[n] = '\0';
+}
+
+// This rig's set into use; old: the one set for all of before, where no rig has one yet.
+// Also run when the screen is made anew with RADE going: then that stays as it is
+static void fdv_sets_use(const struct fdv_set *old)
+{
+	const struct fdv_set *s = G_FDV_SETS_N == 0 ? old : NULL;
+	struct fdv_status fs;
+
+	for (size_t i = 0; i < G_FDV_SETS_N; i++)
+		if (strcmp(G_FDV_SETS[i].rig, G_FDV_RIG) == 0)
+			s = &G_FDV_SETS[i];
+	if (s == NULL)
+		return;
+	G.fdv_v1 = s->v1 != 0;
+	G.fdv_rx = s->sub != 0 ? 1 : 0;
+	G.fdv_keep = s->keep != 0;
+	if (G.fdv_keep && fdv_available()) {
+		fdv_get(&fs);
+		if (s->receive != 0 && !fs.running)
+			fdv_start(G.fdv_rx, !G.fdv_v1);
+		if (s->tx != 0 && !fs.tx_armed)
+			fdv_tx_arm(true);
+	}
+	if (s == old)
+		state_save();
+}
+
+static void fdv_sets_write(FILE *f)
+{
+	struct fdv_set all[C_FDV_SETS];
+	struct fdv_status fs;
+	size_t n = 1;
+
+	fdv_get(&fs);
+	memset(&all[0], 0, sizeof(all[0]));
+	snprintf(all[0].rig, sizeof(all[0].rig), "%s", G_FDV_RIG);
+	all[0].v1 = G.fdv_v1;
+	all[0].sub = G.fdv_rx == 1;
+	all[0].keep = G.fdv_keep;
+	all[0].receive = G.fdv_keep && fs.running;
+	all[0].tx = G.fdv_keep && fs.tx_armed;
+	for (size_t i = 0; i < G_FDV_SETS_N && n < C_FDV_SETS; i++)
+		if (strcmp(G_FDV_SETS[i].rig, G_FDV_RIG) != 0)
+			all[n++] = G_FDV_SETS[i];
+	memcpy(G_FDV_SETS, all, n * sizeof(all[0]));
+	G_FDV_SETS_N = n;
+	for (size_t i = 0; i < n; i++)
+		fprintf(f, "fdv_set %s %d %d %d %d %d\n", all[i].rig, all[i].v1, all[i].sub, all[i].keep, all[i].receive,
+			all[i].tx);
+}
+
 static void state_load(void)
 {
 	FILE *f;
 	char line[512];	/* a D-STAR list: twelve of nine characters; dv_acc twelve of about 32 */
-	bool receive = false;
-	bool tx = false;
+	struct fdv_set old;	/* the one set for all rigs of before 2026-12-26 */
+	struct fdv_set r;
 
+	G_FDV_SETS_N = 0;
+	memset(&old, 0, sizeof(old));
 	if (G_STATE_PATH[0] == '\0' || (f = fopen(G_STATE_PATH, "r")) == NULL)
 		return;
 	while (fgets(line, sizeof(line), f) != NULL) {
@@ -678,30 +764,23 @@ static void state_load(void)
 			snprintf(G_FDV_GRID, sizeof(G_FDV_GRID), "%.8s", line + 9);
 		} else if (sscanf(line, "fdvr_on %d", &num) == 1)
 			fdvr_set_enabled(num != 0);
-		else if (sscanf(line, "fdv_v1 %d", &num) == 1)
-			G.fdv_v1 = num != 0;
+		else if (sscanf(line, "fdv_set %79s %d %d %d %d %d", r.rig, &r.v1, &r.sub, &r.keep, &r.receive, &r.tx) == 6) {
+			if (G_FDV_SETS_N < C_FDV_SETS)
+				G_FDV_SETS[G_FDV_SETS_N++] = r;
+		} else if (sscanf(line, "fdv_v1 %d", &num) == 1)
+			old.v1 = num;
 		else if (sscanf(line, "fdv_rx %d", &num) == 1)
-			G.fdv_rx = num == 1 ? 1 : 0;
+			old.sub = num == 1;
 		else if (sscanf(line, "fdv_keep %d", &num) == 1)
-			G.fdv_keep = num != 0;
+			old.keep = num;
 		else if (sscanf(line, "fdv_receive %d", &num) == 1)
-			receive = num != 0;
+			old.receive = num;
 		else if (sscanf(line, "fdv_tx %d", &num) == 1)
-			tx = num != 0;
+			old.tx = num;
 	}
 	fclose(f);
 
-	// FreeDV with Remember (2026-12-25): on again as left. Also run when the screen is made
-	// anew with RADE going: then as it is
-	if (G.fdv_keep && fdv_available()) {
-		struct fdv_status fs;
-
-		fdv_get(&fs);
-		if (receive && !fs.running)
-			fdv_start(G.fdv_rx, !G.fdv_v1);
-		if (tx && !fs.tx_armed)
-			fdv_tx_arm(true);
-	}
+	fdv_sets_use(&old);
 }
 
 static void state_save(void)
@@ -744,13 +823,8 @@ static void state_save(void)
 		fprintf(f, "fdv_call %s\n", fdv_callsign());
 	if (G_FDV_GRID[0] != '\0')
 		fprintf(f, "fdv_grid %s\n", G_FDV_GRID);
-	fprintf(f, "fdvr_on %d\nfdv_v1 %d\nfdv_rx %d\n", fdvr_enabled() ? 1 : 0, G.fdv_v1 ? 1 : 0, G.fdv_rx);
-	if (G.fdv_keep) {
-		struct fdv_status fs;
-
-		fdv_get(&fs);
-		fprintf(f, "fdv_keep 1\nfdv_receive %d\nfdv_tx %d\n", fs.running ? 1 : 0, fs.tx_armed ? 1 : 0);
-	}
+	fprintf(f, "fdvr_on %d\n", fdvr_enabled() ? 1 : 0);
+	fdv_sets_write(f);
 	if (fclose(f) == 0)
 		rename(tmp, G_STATE_PATH);
 }
