@@ -149,6 +149,7 @@ bool dv_fix_parse(const uint8_t *d, size_t n, struct dv_position *out);
 
 // The centre of a Maidenhead locator (4, 6 or 8 characters, either case); false if not one
 bool dv_locator_pos(const char *loc, double *lat, double *lon);
+void dv_locator_text(const char *in, char *out, size_t n);	/* as it is written: JO22ma; n >= 9 */
 
 // Great circle distance (km) and the initial bearing (degrees from north, 0-359) from one
 // position to another
