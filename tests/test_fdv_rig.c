@@ -27,10 +27,17 @@ static int G_FAILS;
 #define C_USB	1
 #define C_CW	2
 #define C_DV	3
+#define C_FM	4
 
-static const char *const C_NAMES[] = { "LSB", "USB", "CW", "DV" };
+#define C_40M	7177000u
+#define C_30M	10120000u
+#define C_20M	14236000u
+#define C_2M	145500000u
+
+static const char *const C_NAMES[] = { "LSB", "USB", "CW", "DV", "FM" };
 
 struct rx {
+	uint64_t hz;
 	int mode;
 	int data;
 	int fil;
@@ -87,6 +94,8 @@ static void run(int ms)
 			struct radio_mode *m = &G_ST.rx[i].mode[0];
 
 			m->valid = true;
+			G_ST.rx[i].freq_valid[0] = true;
+			G_ST.rx[i].freq_hz[0] = G_RX[i].hz;
 			m->num = G_RX[i].mode;
 			m->data = G_RX[i].data;
 			m->filter = G_RX[i].fil;
@@ -113,7 +122,7 @@ static void fresh(const char *what, bool per_fil)
 	memset(&G_ST, 0, sizeof(G_ST));
 	G_ST.receivers = 2;
 	for (int i = 0; i < 2; i++) {
-		G_RX[i] = (struct rx){ C_LSB, 0, 1, { { 1, 1, 1, 1 }, { 2, 2, 2, 2 } } };
+		G_RX[i] = (struct rx){ C_40M, C_LSB, 0, 1, { { 1, 1, 1, 1 }, { 2, 2, 2, 2 } } };
 		G_RX[i].roof[0][0] = 1;
 	}
 	G_FS = (struct fdv_status){ .v2 = true };
@@ -242,13 +251,153 @@ static void both(bool per_fil)
 	CHECK(G_SETS == 0);
 }
 
+// The rig on another band, as a band key brings it: frequency, mode, data, filter
+static void go(uint64_t hz, int mode, int data, int fil)
+{
+	G_RX[0].hz = hz;
+	G_RX[0].mode = mode;
+	G_RX[0].data = data;
+	G_RX[0].fil = fil;
+}
+
+static void bands(bool per_fil)
+{
+	fresh("bands: 40, 20, off, 40", per_fil);
+	receive(true);
+	run(3000);
+	go(C_20M, C_USB, 0, 1);
+	run(4000);
+	CHECK(is(0, C_USB, 1, 2) && *roof_of(&G_RX[0]) == 3);
+	receive(false);
+	run(3000);
+	CHECK(is(0, C_USB, 0, 1) && G_RX[0].roof[0][0] == 1 && G_RX[0].roof[1][2] == 2);
+	go(C_40M, C_USB, 1, 2);	/* as it was left */
+	run(3000);
+	CHECK(is(0, C_LSB, 0, 1));
+
+	fresh("bands: 40, 20, 40, off, 20", per_fil);
+	receive(true);
+	run(3000);
+	go(C_20M, C_USB, 0, 1);
+	run(4000);
+	go(C_40M, C_USB, 1, 2);
+	run(4000);
+	CHECK(is(0, C_USB, 1, 2));
+	receive(false);
+	run(3000);
+	CHECK(is(0, C_LSB, 0, 1));
+	go(C_20M, C_USB, 1, 2);
+	run(3000);
+	CHECK(is(0, C_USB, 0, 1));
+
+	fresh("bands: the mode after the frequency", per_fil);
+	receive(true);
+	run(3000);
+	G_RX[0].hz = C_20M;
+	run(700);
+	go(C_20M, C_CW, 0, 3);
+	run(4000);
+	CHECK(is(0, C_USB, 1, 2));
+	receive(false);
+	run(3000);
+	CHECK(is(0, C_CW, 0, 3));
+
+	fresh("bands: stepped through", per_fil);
+	receive(true);
+	run(3000);
+	go(C_30M, C_CW, 0, 3);
+	run(300);
+	go(C_20M, C_USB, 0, 1);
+	run(4000);
+	CHECK(is(0, C_USB, 1, 2));
+	receive(false);
+	run(3000);
+	CHECK(is(0, C_USB, 0, 1));
+
+	fresh("bands: tuned there in USB-D", per_fil);
+	receive(true);
+	run(3000);
+	G_RX[0].hz = C_20M;
+	run(4000);
+	CHECK(is(0, C_USB, 1, 2));
+	receive(false);
+	run(3000);
+	CHECK(is(0, C_LSB, 0, 1));
+
+	fresh("bands: a USB-D FIL1 of its own", per_fil);
+	receive(true);
+	run(3000);
+	go(C_20M, C_USB, 1, 1);
+	run(4000);
+	CHECK(is(0, C_USB, 1, 2));
+	receive(false);
+	run(3000);
+	CHECK(is(0, C_USB, 1, 1));
+
+	fresh("bands: FM left alone", per_fil);
+	receive(true);
+	run(3000);
+	go(C_2M, C_FM, 0, 1);
+	run(4000);
+	CHECK(is(0, C_FM, 0, 1) && *roof_of(&G_RX[0]) == 1);
+	go(C_40M, C_USB, 1, 2);
+	run(4000);
+	CHECK(is(0, C_USB, 1, 2) && *roof_of(&G_RX[0]) == 3);
+	receive(false);
+	run(3000);
+	CHECK(is(0, C_LSB, 0, 1) && G_RX[0].roof[0][0] == 1);
+
+	fresh("bands: off while it moves", per_fil);
+	receive(true);
+	run(3000);
+	go(C_20M, C_USB, 0, 1);
+	run(300);
+	receive(false);
+	run(3000);
+	CHECK(is(0, C_USB, 0, 1) && *roof_of(&G_RX[0]) == 1);
+
+	fresh("bands: disconnect while it moves", per_fil);
+	receive(true);
+	run(3000);
+	go(C_20M, C_USB, 0, 1);
+	run(300);
+	fdv_rig_end();
+	CHECK(is(0, C_USB, 0, 1) && *roof_of(&G_RX[0]) == 1);
+
+	fresh("bands: disconnect on the next one", per_fil);
+	receive(true);
+	run(3000);
+	go(C_20M, C_CW, 0, 3);
+	run(4000);
+	fdv_rig_end();
+	CHECK(is(0, C_CW, 0, 3));
+
+	fresh("bands: back elsewhere on it", per_fil);
+	receive(true);
+	run(3000);
+	go(C_20M, C_USB, 0, 1);
+	run(4000);
+	receive(false);
+	run(3000);
+	go(C_40M + 1000, C_USB, 1, 2);	/* not where RADE left it: chosen so */
+	run(4000);
+	CHECK(is(0, C_USB, 1, 2));
+}
+
 int main(void)
 {
 	char t[64];
+	static const uint64_t C_BANDS[][2] = { { 7000000, 7300000 }, { 10100000, 10150000 }, { 14000000, 14350000 },
+		{ 144000000, 148000000 } };
 
-	G_DEF.n_modes = 4;
-	G_DEF.n_filters = 3;
+	G_DEF.n_modes = 5;
+	G_DEF.n_bands = 4;
 	for (int i = 0; i < 4; i++) {
+		G_DEF.bands[i].start = C_BANDS[i][0];
+		G_DEF.bands[i].end = C_BANDS[i][1];
+	}
+	G_DEF.n_filters = 3;
+	for (int i = 0; i < 5; i++) {
 		G_DEF.modes[i].num = i;
 		snprintf(G_DEF.modes[i].name, sizeof(G_DEF.modes[i].name), "%s", C_NAMES[i]);
 	}
@@ -259,6 +408,8 @@ int main(void)
 	G_DEF.cmds[0].set = true;
 	both(false);
 	both(true);
+	bands(false);
+	bands(true);
 
 	fresh("FIL2 of another width", false);
 	G_WIDTH2 = 500;

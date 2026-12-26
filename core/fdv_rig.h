@@ -9,7 +9,10 @@
 //
 // - Only a press does it (fdv_rig_press): RECEIVE restored at a connect leaves the rig alone.
 // - The width of FIL2 is read, never changed: fdv_rig_text() warns when it does not fit.
-// - A mode chosen by hand meanwhile stays; nothing but the roofing filter is put back then.
+// - Another band (2026-12-26): USB-D there too, whatever mode the band comes up in, but FM, AM
+//   and DV are left alone. RECEIVE off puts back the band then on; a band left in USB-D gets
+//   its own mode back when it is next selected, on the frequency it was left on.
+// - A mode chosen by hand on the same band stays; nothing but the roofing filter is put back.
 // - A lost link: put back once the same rig (fdv_rig_set_key) is connected again.
 // - Not from DV: leaving it leaves the repeater (DR) too, which could not be put back.
 //
