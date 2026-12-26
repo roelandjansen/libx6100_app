@@ -887,7 +887,8 @@ static void test_rx_mode(void)
 {
 	static const uint8_t C_ID_7610[] = { 0xfe, 0xfe, 0xe1, 0x98, 0x19, 0x00, 0x98, 0xfd };
 	static const uint8_t C_SUB_CW[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x26, 0x01, 0x03, 0x00, 0x01, 0xfd };
-	static const uint8_t C_MAIN_USB[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x06, 0x01, 0x02, 0xfd };
+	static const uint8_t C_MAIN_USB[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x26, 0x00, 0x01, 0x00, 0x02, 0xfd };	/* addition 95: was 06 */
+	static const uint8_t C_MAIN_USBD[] = { 0xfe, 0xfe, 0x98, 0xe1, 0x26, 0x00, 0x01, 0x01, 0x02, 0xfd };
 	int64_t t = 0;
 	int ticks;
 
@@ -904,6 +905,11 @@ static void test_rx_mode(void)
 		tick_n(1, &t);
 	CHECK(sent(C_SUB_CW, sizeof(C_SUB_CW)));
 	CHECK(sent(C_MAIN_USB, sizeof(C_MAIN_USB)));
+	G.n = 0;
+	CHECK(rig_set_mode(&G_RIG, 0, 1, 1, 2) == 0);
+	for (ticks = 0; ticks < 100 && G.n < 6; ticks++)
+		tick_n(1, &t);
+	CHECK(sent(C_MAIN_USBD, sizeof(C_MAIN_USBD)));
 }
 
 //

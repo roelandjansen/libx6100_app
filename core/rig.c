@@ -3085,6 +3085,21 @@ int rig_set_mode(struct rig *r, uint8_t vfo, int mode_num, int data, int filter)
 
 	cmd = mode_cmd(r, vfo);
 
+	// Addition 95 (2026-12-26): MAIN of the same rigs through RX Mode too (26 00 mode data
+	// filter): Mode Set (06) has no data mode, so USB-D could not be set, and it goes to the
+	// selected receiver, which may be SUB. On the IC-7600 only where the data mode matters
+	if (vfo == 0 && cmd >= 0 && r->kind[cmd] != K_MODE) {
+		const int rm = rig_cmd_index(r, "RX Mode");
+
+		if (rm >= 0 && r->def.cmds[rm].set && (r->st.rx_absolute || data != 0 || r->st.rx[0].mode[0].data != 0)) {
+			val[n++] = bcd_encode_char(reg);
+			val[n++] = (uint8_t)data;
+			if (r->def.n_filters > 0 && !wfm)
+				val[n++] = (uint8_t)filter;
+			return queue_set(r, rm, 0, val, n, false, 0);
+		}
+	}
+
 	// Addition 15 (2026-11-28): the unselected receiver of a rig whose file has no
 	// Unselected Mode (IC-7610, 7760, 785x: RX Mode only) through RX Mode with the
 	// receiver byte (26 01 mode data filter), as addition 9 sets its frequency. Its
