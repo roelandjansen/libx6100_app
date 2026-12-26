@@ -473,6 +473,25 @@ bool dv_fix_parse(const uint8_t *d, size_t n, struct dv_position *out)
 	return true;
 }
 
+// A locator as it is written: JO22ma, JO22ma35 (2026-12-26): the fifth and sixth character
+// small, letters and digits only, at most 8. out may be in
+void dv_locator_text(const char *in, char *out, size_t n)
+{
+	size_t k = 0;
+
+	for (size_t i = 0; in[i] != '\0' && k < 8 && k + 1 < n; i++) {
+		const unsigned char ch = (unsigned char)in[i];
+
+		if (ch < 0x80 && isalnum(ch)) {
+			const int c = k == 4 || k == 5 ? tolower(ch) : toupper(ch);
+
+			out[k++] = (char)c;
+		}
+	}
+	if (n > 0)
+		out[k] = '\0';
+}
+
 bool dv_locator_pos(const char *loc, double *lat, double *lon)
 {
 	const size_t n = strlen(loc);

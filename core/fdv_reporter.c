@@ -21,6 +21,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "core/dv.h"
 #include "core/fdv.h"
 #include "core/udp_socket.h"
 
@@ -799,7 +800,7 @@ bool fdvr_enabled(void)
 void fdvr_set_grid(const char *grid)
 {
 	pthread_mutex_lock(&G.lock);
-	clean(G.grid, sizeof(G.grid), grid, "");
+	dv_locator_text(grid != NULL ? grid : "", G.grid, sizeof(G.grid));	/* JO22ma, as it is written */
 	pthread_mutex_unlock(&G.lock);
 }
 

@@ -46,7 +46,7 @@ void fdvr_set_software(const char *software);	// e.g. "wfba2 1a2b3c4", listed by
 void fdvr_set_log(void (*log)(const char *msg, void *ud), void *ud);
 void fdvr_set_enabled(bool on);
 bool fdvr_enabled(void);
-void fdvr_set_grid(const char *grid);	// upper-cased letters and digits, at most 8
+void fdvr_set_grid(const char *grid);	// sent as it is written, JO22ma (dv_locator_text)
 void fdvr_set_host(const char *host);	// "host" or "host:port", "" qso.freedv.org
 
 //

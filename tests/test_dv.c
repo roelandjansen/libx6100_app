@@ -242,6 +242,18 @@ static void test_distance(void)
 	CHECK(dabs(lon - 5.125) < 1e-3 && dabs(lat - 52.1042) < 1e-3);
 	CHECK(dv_locator_pos("jo22", &lat, &lon) && dabs(lon - 5.0) < 1e-9 && dabs(lat - 52.5) < 1e-9);
 	CHECK(!dv_locator_pos("JO2", &lat, &lon) && !dv_locator_pos("ZZ22", &lat, &lon));
+	{	// As it is written (2026-12-26): JO22ma, whatever was typed; also in place
+		static const char *const C_T[][2] = { { "JO22MA", "JO22ma" }, { "jo22ma", "JO22ma" }, { "jo22", "JO22" },
+			{ " Jo 22-Ma 35x", "JO22ma35" }, { "JO22MA35", "JO22ma35" }, { "", "" } };
+		char g[9];
+
+		for (size_t i = 0; i < sizeof(C_T) / sizeof(C_T[0]); i++) {
+			dv_locator_text(C_T[i][0], g, sizeof(g));
+			CHECK(strcmp(g, C_T[i][1]) == 0);
+			dv_locator_text(g, g, sizeof(g));
+			CHECK(strcmp(g, C_T[i][1]) == 0);
+		}
+	}
 
 	dv_distance(52.0 + 5.123 / 60.0, 5.0 + 7.456 / 60.0, 52.3676, 4.9041, &km, &brg);
 	CHECK(km > 34.0 && km < 36.0 && brg >= 330 && brg <= 338);

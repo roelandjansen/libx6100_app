@@ -761,7 +761,7 @@ static void state_load(void)
 		} else if (strncmp(line, "fdv_grid ", 9) == 0) {
 			line[strcspn(line, "\r\n")] = '\0';
 			fdvr_set_grid(line + 9);
-			snprintf(G_FDV_GRID, sizeof(G_FDV_GRID), "%.8s", line + 9);
+			dv_locator_text(line + 9, G_FDV_GRID, sizeof(G_FDV_GRID));
 		} else if (sscanf(line, "fdvr_on %d", &num) == 1)
 			fdvr_set_enabled(num != 0);
 		else if (sscanf(line, "fdv_set %79s %d %d %d %d %d", r.rig, &r.v1, &r.sub, &r.keep, &r.receive, &r.tx) == 6) {
@@ -864,17 +864,12 @@ static void on_fdv_call(const char *text, void *ud)
 
 static void on_fdv_grid(const char *text, void *ud)
 {
-	size_t k = 0;
-
 	(void)ud;
 	if (text[0] == '\0') {	/* ENT on an empty pad: the grid as it was */
 		fdv_menu_open();
 		return;
 	}
-	for (size_t i = 0; text[i] != '\0' && k + 1 < sizeof(G_FDV_GRID); i++)
-		if (text[i] != ' ')
-			G_FDV_GRID[k++] = text[i];
-	G_FDV_GRID[k] = '\0';
+	dv_locator_text(text, G_FDV_GRID, sizeof(G_FDV_GRID));	/* the pad has capitals only: JO22ma */
 	fdvr_set_grid(G_FDV_GRID);
 	state_save();
 	fdv_menu_open();
