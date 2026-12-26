@@ -20,6 +20,7 @@
 #include "core/dv_card.h"
 #include "core/fdv.h"
 #include "core/fdv_reporter.h"
+#include "core/fdv_rig.h"
 #include "core/rig.h"
 #include "core/rigfile.h"
 #include "ui/ui_chooser.h"
@@ -652,6 +653,7 @@ struct fdv_set {
 	int keep;
 	int receive;
 	int tx;
+	int usbd;		/* USB-D 1.2k (core addition 95) */
 };
 
 static char G_FDV_RIG[80] = "-";	/* outside G: set before ui_create */
@@ -681,6 +683,8 @@ static void fdv_sets_use(const struct fdv_set *old)
 	for (size_t i = 0; i < G_FDV_SETS_N; i++)
 		if (strcmp(G_FDV_SETS[i].rig, G_FDV_RIG) == 0)
 			s = &G_FDV_SETS[i];
+	fdv_rig_set_key(G_FDV_RIG);
+	fdv_rig_enable(s != NULL && s->usbd != 0);
 	if (s == NULL)
 		return;
 	G.fdv_v1 = s->v1 != 0;
@@ -709,6 +713,7 @@ static void fdv_sets_write(FILE *f)
 	all[0].v1 = G.fdv_v1;
 	all[0].sub = G.fdv_rx == 1;
 	all[0].keep = G.fdv_keep;
+	all[0].usbd = fdv_rig_enabled();
 	all[0].receive = G.fdv_keep && fs.running;
 	all[0].tx = G.fdv_keep && fs.tx_armed;
 	for (size_t i = 0; i < G_FDV_SETS_N && n < C_FDV_SETS; i++)
@@ -717,8 +722,8 @@ static void fdv_sets_write(FILE *f)
 	memcpy(G_FDV_SETS, all, n * sizeof(all[0]));
 	G_FDV_SETS_N = n;
 	for (size_t i = 0; i < n; i++)
-		fprintf(f, "fdv_set %s %d %d %d %d %d\n", all[i].rig, all[i].v1, all[i].sub, all[i].keep, all[i].receive,
-			all[i].tx);
+		fprintf(f, "fdv_set %s %d %d %d %d %d %d\n", all[i].rig, all[i].v1, all[i].sub, all[i].keep, all[i].receive,
+			all[i].tx, all[i].usbd);
 }
 
 static void state_load(void)
@@ -764,8 +769,10 @@ static void state_load(void)
 			dv_locator_text(line + 9, G_FDV_GRID, sizeof(G_FDV_GRID));
 		} else if (sscanf(line, "fdvr_on %d", &num) == 1)
 			fdvr_set_enabled(num != 0);
-		else if (sscanf(line, "fdv_set %79s %d %d %d %d %d", r.rig, &r.v1, &r.sub, &r.keep, &r.receive, &r.tx) == 6) {
-			if (G_FDV_SETS_N < C_FDV_SETS)
+		else if (strncmp(line, "fdv_set ", 8) == 0) {
+			r.usbd = 0;	/* not there before 2026-12-26 */
+			if (sscanf(line, "fdv_set %79s %d %d %d %d %d %d", r.rig, &r.v1, &r.sub, &r.keep, &r.receive, &r.tx,
+					&r.usbd) >= 6 && G_FDV_SETS_N < C_FDV_SETS)
 				G_FDV_SETS[G_FDV_SETS_N++] = r;
 		} else if (sscanf(line, "fdv_v1 %d", &num) == 1)
 			old.v1 = num;
@@ -836,7 +843,7 @@ static void state_save(void)
 // MY CALL; the reporter lists the station on qso.freedv.org while receive runs
 //
 
-enum { C_FDV_RX_ON, C_FDV_VER, C_FDV_WHICH, C_FDV_TX, C_FDV_CALL, C_FDV_GRID, C_FDV_REP, C_FDV_KEEP, C_FDV_N };
+enum { C_FDV_RX_ON, C_FDV_VER, C_FDV_WHICH, C_FDV_TX, C_FDV_CALL, C_FDV_GRID, C_FDV_REP, C_FDV_KEEP, C_FDV_USBD, C_FDV_N };
 
 static int G_FDV_ACT[C_FDV_N];		/* the menu's lines: what each does */
 static char G_FDV_TEXT[C_FDV_N][48];
@@ -887,16 +894,20 @@ static void on_fdv_chosen(int idx, void *ud)
 	case C_FDV_RX_ON:
 		if (fs.running)
 			fdv_stop();
-		else
+		else {
 			fdv_start(G.fdv_rx, !G.fdv_v1);
+			fdv_rig_press();
+		}
 		break;
 	case C_FDV_VER:
 		G.fdv_v1 = !G.fdv_v1;
 		fdv_restart();
+		fdv_rig_press();
 		break;
 	case C_FDV_WHICH:
 		G.fdv_rx = G.fdv_rx == 0 ? 1 : 0;
 		fdv_restart();
+		fdv_rig_press();
 		break;
 	case C_FDV_TX:
 		fdv_tx_arm(!fdv_tx_armed());	/* kept with Remember only: PTT does not send RADE by surprise */
@@ -912,6 +923,10 @@ static void on_fdv_chosen(int idx, void *ud)
 		break;
 	case C_FDV_KEEP:
 		G.fdv_keep = !G.fdv_keep;
+		break;
+	case C_FDV_USBD:
+		fdv_rig_enable(!fdv_rig_enabled());
+		fdv_rig_press();
 		break;
 	default:
 		return;
@@ -943,6 +958,7 @@ static void fdv_menu_open(void)
 	if (G.st.receivers >= 2)
 		C_FDV_LINE(C_FDV_WHICH, "Receiver: %s", G.fdv_rx == 0 ? "MAIN" : "SUB");
 	C_FDV_LINE(C_FDV_TX, "TX RADE: %s", fdv_tx_armed() ? "ON" : "off");	/* on: PTT sends RADE */
+	C_FDV_LINE(C_FDV_USBD, "USB-D 1.2k: %s", fdv_rig_enabled() ? "ON" : "off");	/* Receive with V2 sets the rig so (core/fdv_rig.h) */
 	C_FDV_LINE(C_FDV_CALL, "My call: %s", fdv_callsign()[0] != '\0' ? fdv_callsign() : "-");
 	C_FDV_LINE(C_FDV_GRID, "Grid: %s", G_FDV_GRID[0] != '\0' ? G_FDV_GRID : "-");
 	C_FDV_LINE(C_FDV_REP, "Reporter: %s", fdvr_enabled() ? "ON" : "off");	/* qso.freedv.org; the long form did not fit in a monospace font */
@@ -969,6 +985,9 @@ static void update_fdv(void)
 	char warn[48];
 	const char *mode = "";
 	bool wrong;
+	bool rig_warn;	/* USB-D 1.2k: the filter does not fit, or not taken */
+	char rig[40];
+	char mode_d[16];
 	bool busy = false;	/* not in sync and something to do: tune, no audio, silence */
 	char what[48];
 	char call[24];
@@ -983,9 +1002,14 @@ static void update_fdv(void)
 	fdvr_get(&rs);
 	// The receiver's mode (2026-12-25): shown after it, a warning in amber in its place when
 	// it is wrong for RADE (V2 off USB, anything but USB / LSB)
-	if (fs.rx >= 0 && fs.rx < RADIO_MAX_RX && G.st.rx[fs.rx].mode[0].valid)
-		mode = G.st.rx[fs.rx].mode[0].name;
+	if (fs.rx >= 0 && fs.rx < RADIO_MAX_RX && G.st.rx[fs.rx].mode[0].valid) {
+		const struct radio_mode *m = &G.st.rx[fs.rx].mode[0];
+
+		snprintf(mode_d, sizeof(mode_d), "%.10s%s", m->name, m->data != 0 ? "-D" : "");
+		mode = mode_d;
+	}
 	wrong = fdv_mode_warning(fs.v2, mode, warn, sizeof(warn));
+	rig_warn = fdv_rig_text(rig, sizeof(rig));
 	if (fs.tx)
 		snprintf(l1, sizeof(l1), "TX RADE %s%s%s%s%s", fs.v2 ? "V2" : "V1", fdv_callsign()[0] != '\0' ? " as " : "",
 			fdv_callsign(), wrong ? "  " : "", wrong ? warn : "");
@@ -995,6 +1019,8 @@ static void update_fdv(void)
 		snprintf(l1, sizeof(l1), "RADE: %s", fs.note);
 	else if (wrong)
 		snprintf(l1, sizeof(l1), "RADE %s %-4s %s", fs.v2 ? "V2" : "V1", fs.rx == 0 ? "MAIN" : "SUB", warn);
+	else if (rig_warn)
+		snprintf(l1, sizeof(l1), "RADE %s %-4s %s", fs.v2 ? "V2" : "V1", fs.rx == 0 ? "MAIN" : "SUB", rig);
 	else if (fs.sync && fs.audio)
 		snprintf(l1, sizeof(l1), "RADE %s %-4s %-5s SNR %3.0f dB  %+5.1f Hz", fs.v2 ? "V2" : "V1", fs.rx == 0 ? "MAIN" : "SUB",
 			mode, (double)fs.snr_db, (double)fs.foff_hz);
@@ -1009,7 +1035,7 @@ static void update_fdv(void)
 		rs.state == FDVR_OFF ? "" : rs.state == FDVR_ON ? "REPORTER on" :
 		rs.state == FDVR_IDLE ? "REPORTER waiting" : "REPORTER failed", fs.tx_armed && !fs.tx ? "TX RADE" : "");
 	set_text_if(G.l_fdv, line);
-	lv_obj_set_style_text_color(G.l_fdv, lv_color_hex(fs.tx ? C_RED : wrong || busy ? C_AMBER : fs.sync && fs.audio ? C_GREEN : C_DIM), 0);
+	lv_obj_set_style_text_color(G.l_fdv, lv_color_hex(fs.tx ? C_RED : wrong || busy || rig_warn ? C_AMBER : fs.sync && fs.audio ? C_GREEN : C_DIM), 0);
 	lv_obj_remove_flag(G.l_fdv, LV_OBJ_FLAG_HIDDEN);
 }
 

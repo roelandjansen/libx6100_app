@@ -126,6 +126,7 @@ struct radio_rx {
 	struct radio_value pbt_outer;
 	struct radio_value filter_width;
 	struct radio_value filter_shape;	/* 0 sharp, 1 soft */
+	struct radio_value roofing;	/* Roofing Filter (addition 95): IC-785x 0 15 kHz, 1 6 kHz, 2 3 kHz, 3 1.2 kHz */
 	struct radio_value agc;
 	struct radio_value preamp;
 	struct radio_value attenuator;	/* dB */
@@ -386,6 +387,7 @@ struct radio_state {
 	// ones are in rx[] as well
 	//
 	struct radio_value filter_shape;
+	struct radio_value roofing;
 	struct radio_value antenna;
 	struct radio_value antenna_rx;
 	struct radio_value rx_antenna;

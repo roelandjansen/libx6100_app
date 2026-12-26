@@ -307,6 +307,11 @@ uint64_t rig_round_frequency(uint64_t freq, int steps, uint32_t step_hz);
 
 int rig_ptt(struct rig *r, bool on);
 int rig_ptt_off_now(struct rig *r);
+
+// Addition 95: the sets asked right after rig_sets_only() are all that rig_set_now() sends,
+// one a call: before a disconnect nothing else still waiting (a PTT) goes out
+void rig_sets_only(struct rig *r);
+bool rig_set_now(struct rig *r);	// false: none left
 bool rig_has_ptt(const struct rig *r);
 
 // Addition 27: the band exchange (see struct rig) on / off; on by default

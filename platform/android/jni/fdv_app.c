@@ -12,7 +12,9 @@
 
 #include "core/fdv.h"
 #include "core/fdv_reporter.h"
+#include "core/fdv_rig.h"
 #include "core/session.h"
+#include "core/udp_socket.h"
 #include "platform/android/jni/audio_aaudio.h"
 
 #define C_TAG		"libx6100_app"
@@ -54,6 +56,23 @@ static void host_rx_mute(int rx, bool on, void *ud)
 		session_set_rx_volume(G_S, rx, on ? 0 : 255);
 }
 
+// USB-D, FIL2 and the roofing filter for RADE V2 (core addition 95)
+static int rig_set_mode_now(int slot, int num, int data, int filter, bool at_end)
+{
+	if (G_S == NULL)
+		return -1;
+	return at_end ? session_at_end_mode(G_S, (uint8_t)slot, num, data, filter) :
+		session_set_mode(G_S, (uint8_t)slot, num, data, filter);
+}
+
+static int rig_set_value_now(int slot, const char *type, int value, bool at_end)
+{
+	if (G_S == NULL)
+		return -1;
+	return at_end ? session_at_end_value(G_S, type, (uint8_t)slot, value) :
+		session_set_value(G_S, type, (uint8_t)slot, value);
+}
+
 static void host_audio_hooks(bool on, void *ud)
 {
 	(void)ud;
@@ -66,6 +85,11 @@ static void host_log(const char *msg, void *ud)
 	__android_log_print(ANDROID_LOG_INFO, C_TAG, "%s", msg);
 }
 
+static void rig_log(const char *msg)
+{
+	host_log(msg, NULL);
+}
+
 void fdv_app_init(void)
 {
 	const struct fdv_host h = {
@@ -75,8 +99,10 @@ void fdv_app_init(void)
 		.audio_hooks = host_audio_hooks,
 		.log = host_log,
 	};
+	const struct fdv_rig_host rh = { rig_set_mode_now, rig_set_value_now, rig_log };
 
 	fdv_init(&h);
+	fdv_rig_init(&rh);
 	fdvr_set_software("libx6100_app " APP_VERSION);
 	fdvr_set_log(host_log, NULL);
 }
@@ -85,8 +111,10 @@ void fdv_app_init(void)
 // disconnect: RADE off first, so no PTT or audio stays with the old one
 void fdv_app_set_session(struct session *s)
 {
-	if (s == NULL)
+	if (s == NULL) {
 		fdv_stop();
+		fdv_rig_end();	/* the rig back as it was, with the disconnect */
+	}
 	G_S = s;
 	G_PTT = false;
 	for (int rx = 0; rx < 2 && s != NULL; rx++)
@@ -99,6 +127,7 @@ void fdv_app_pass(void)
 	struct fdv_status fs;
 	struct radio_state st;
 	struct session_info in;
+	struct fdv_rig_in ri;
 	uint64_t hz = 0;
 	const char *sb = "";
 
@@ -107,6 +136,10 @@ void fdv_app_pass(void)
 		fdvr_update(0, "");
 		return;
 	}
+	session_get_state(G_S, &st);
+	session_get_info(G_S, &in);
+	ri = (struct fdv_rig_in){ in.state == SESSION_CONNECTED, &st, session_rig_def(G_S), { 0, 1 }, &fs, clock_mono_ms() };
+	fdv_rig_pass(&ri);
 	if (fs.running) {
 		float buf[C_TAP];
 		const uint32_t rate = session_rx_tap_rate(G_S);
@@ -119,8 +152,6 @@ void fdv_app_pass(void)
 		fdv_feed(NULL, 0, rate, 255);	/* the transmit state looked at, every pass */
 		if (fs.tx)
 			tx_ptt_heartbeat(G_S);	/* the end of over still going after the button is released */
-		session_get_state(G_S, &st);
-		session_get_info(G_S, &in);
 		if (in.state == SESSION_CONNECTED && fs.rx >= 0 && fs.rx < RADIO_MAX_RX && st.rx[fs.rx].freq_valid[0]) {
 			hz = st.rx[fs.rx].freq_hz[0];
 			if (st.rx[fs.rx].mode[0].valid && strncmp(st.rx[fs.rx].mode[0].name, "USB", 3) == 0)

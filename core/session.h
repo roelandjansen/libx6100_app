@@ -291,6 +291,11 @@ int session_set_value(struct session *s, const char *type, uint8_t receiver, int
 int session_set_span(struct session *s, uint8_t receiver, uint32_t half_span_hz);
 int session_get_value(struct session *s, const char *type, uint8_t receiver);
 
+// Addition 95: a mode or value the rig gets when the session is disconnected (up to four, in
+// order), after PTT off and before the link closes; nothing else still queued goes out then
+int session_at_end_mode(struct session *s, uint8_t vfo, int mode_num, int data, int filter);
+int session_at_end_value(struct session *s, const char *type, uint8_t receiver, int value);
+
 //
 // Client-side settings (any thread)
 //

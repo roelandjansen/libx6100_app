@@ -148,6 +148,7 @@ static const struct kind_entry C_KINDS[] = {
 	// Addition 13 (2026-11-28): the other receiver controls of RS-BA1 / the IC-7610,
 	// decoded (and so settable); per receiver where the rig file marks them Command29
 	{ "Filter Shape", K_BCD1, F(filter_shape), R(filter_shape) },
+	{ "Roofing Filter", K_BCD1, F(roofing), R(roofing) },	/* addition 95: 16 55, IC-785x and 7600 */
 	{ "Antenna", K_ANTENNA, F(antenna), R(antenna) },
 	{ "RX Antenna", K_BCD1, F(rx_antenna), R(rx_antenna) },
 	{ "Manual Notch", K_BCD1, F(manual_notch), R(manual_notch) },
@@ -614,7 +615,7 @@ static int band_index(const struct rig *r, uint64_t hz)
 
 static void read_mode_values(struct rig *r, uint8_t receiver)
 {
-	static const char *const C_PER_MODE[] = { "AGC Status", "Filter Width", "Filter Shape" };
+	static const char *const C_PER_MODE[] = { "AGC Status", "Filter Width", "Filter Shape", "Roofing Filter" };
 	struct rig_item it;
 
 	for (size_t i = 0; i < sizeof(C_PER_MODE) / sizeof(C_PER_MODE[0]); i++) {
@@ -1649,6 +1650,7 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 			const bool was_valid = m->valid;
 			const int was_reg = m->reg;
 			const int was_filter = m->filter;
+			const int was_data = m->data;	/* USB-D has widths of its own (addition 95) */
 
 			set_mode(r, m, reg, data, filter);
 
@@ -1657,7 +1659,8 @@ static uint32_t parse_command(struct rig *r, const uint8_t *p, size_t len, uint8
 			// (FIL1-3 each have their width). The width (1A 03) is an index read in Hz by
 			// the mode (AM in 200 Hz steps): one read before the mode was known gave an AM
 			// FIL2 of 6 kHz as 2.5 kHz, the app's passband narrow until the next poll
-			if ((!was_valid || was_reg != reg || was_filter != filter) && vfo == 0 && r->xchg_step == 0)
+			if ((!was_valid || was_reg != reg || was_filter != filter || was_data != data) && vfo == 0 &&
+					r->xchg_step == 0)
 				read_mode_values(r, receiver);
 		}
 		return RADIO_CHG_MODE;
@@ -3890,6 +3893,27 @@ int rig_ptt_off_now(struct rig *r)
 		return rc;
 	send_item(r, &it);
 	return 0;
+}
+
+// Addition 95: see rig.h
+void rig_sets_only(struct rig *r)
+{
+	r->q[RIG_PRIO_IMMEDIATE].n = 0;
+}
+
+bool rig_set_now(struct rig *r)
+{
+	struct rig_queue_slot *s = &r->q[RIG_PRIO_IMMEDIATE];
+
+	while (s->n > 0) {
+		const struct rig_item it = s->items[--s->n];
+
+		if (it.has_value) {
+			send_item(r, &it);
+			return true;
+		}
+	}
+	return false;
 }
 
 bool rig_has_ptt(const struct rig *r)

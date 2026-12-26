@@ -36,6 +36,7 @@
 #define C_AUDIO_LOSS_MS		5000	/* no audio data this long (not around TX): the link lost (2026-11-18) */
 #define C_CIV_QUEUE		8192
 #define C_CTL_QUEUE		64
+#define C_END_QUEUE	4	/* addition 95 */
 #define C_TX_POLL_MS		10
 #define C_LINGER_MS		1000	/* after the shutdown, before the sockets close */
 #define C_BYE_PERIOD_MS		250	/* disconnect repeated at this period ... */
@@ -152,6 +153,10 @@ struct session {
 	//
 	size_t ctlq_n;
 	struct ctl_cmd ctlq[C_CTL_QUEUE];
+
+	// Addition 95: the last sets, sent when the session is disconnected (under lock)
+	size_t endq_n;
+	struct ctl_cmd endq[C_END_QUEUE];
 	atomic_uint step_hz;
 	atomic_bool freq_lock;
 	atomic_bool band_exchange;	/* addition 27: the IC-9700 SUB band read, copied to the rig each tick */
@@ -847,6 +852,7 @@ static const char *const C_LM_NAMES[2] = { "DATA OFF MOD", "DATA1 MOD" };
 #define C_LM_TRIES	3
 #define C_LM_ASK_MS	1500
 #define C_LM_BACK_MS	300	/* the old values on their way before the shutdown */
+#define C_LAST_GAP_MS	25	/* between the last sets, as rig_tick paces them */
 
 enum { LM_IDLE, LM_ASKED, LM_SET, LM_DONE };
 
@@ -996,26 +1002,11 @@ static void lanmod_poll(struct session *s, int64_t now)
 	}
 }
 
-// Before the shutdown, with the streams still open: the rig's own values back, and the
-// link kept running a moment so they get there (retransmits answered)
-static void lanmod_restore(struct session *s)
+// The link kept running a moment, so the last sets get there (retransmits answered)
+static void last_sets_go(struct session *s)
 {
 	int64_t now = clock_mono_ms();
 	const int64_t end = now + C_LM_BACK_MS;
-	bool sent = false;
-
-	if (!s->streams_open)
-		return;
-	for (int i = 0; i < 2; i++) {
-		if (s->lm[i].state != LM_SET)
-			continue;
-		s->lm[i].state = LM_DONE;
-		if (lanmod_send(s, &s->lm[i], s->lm[i].old) == 0)
-			sent = true;
-	}
-	if (!sent)
-		return;
-	flush_civq(s, now);
 
 	while (now < end) {
 		struct pollfd pfd[2] = { { s->u_ctl.fd, POLLIN, 0 }, { s->u_civ.fd, POLLIN, 0 } };
@@ -1028,6 +1019,48 @@ static void lanmod_restore(struct session *s)
 		control_tick(&s->ctl, now);
 		civ_stream_tick(&s->civ, now);
 	}
+}
+
+// Before the shutdown, with the streams still open: what the host asked for (addition 95),
+// then the rig's own mod inputs back
+static void last_sets(struct session *s)
+{
+	bool sent = false;
+
+	if (!s->streams_open)
+		return;
+	if (s->rig_active) {
+		struct ctl_cmd local[C_END_QUEUE];
+		size_t n;
+
+		pthread_mutex_lock(&s->lock);
+		n = s->endq_n;
+		memcpy(local, s->endq, n * sizeof(local[0]));
+		s->endq_n = 0;
+		pthread_mutex_unlock(&s->lock);
+		rig_sets_only(&s->rig);
+		for (size_t i = 0; i < n; i++) {
+			if (local[i].op == SESSION_CTL_MODE)
+				rig_set_mode(&s->rig, local[i].vfo, local[i].a, local[i].b, local[i].c);
+			else
+				rig_set_value(&s->rig, local[i].name, local[i].vfo, local[i].a);
+		}
+		while (rig_set_now(&s->rig)) {
+			sent = true;
+			poll(NULL, 0, C_LAST_GAP_MS);
+		}
+	}
+	for (int i = 0; i < 2; i++) {
+		if (s->lm[i].state != LM_SET)
+			continue;
+		s->lm[i].state = LM_DONE;
+		if (lanmod_send(s, &s->lm[i], s->lm[i].old) == 0)
+			sent = true;
+	}
+	if (!sent)
+		return;
+	flush_civq(s, clock_mono_ms());
+	last_sets_go(s);
 }
 
 //
@@ -1537,8 +1570,8 @@ static void *net_thread(void *arg)
 		atomic_store(&s->tx_mute, false);
 	}
 
-	// The rig's own DATA OFF MOD back while the link is up (prof.lan_mod)
-	lanmod_restore(s);
+	// What the host puts back (addition 95) and the rig's own DATA OFF MOD, while the link is up
+	last_sets(s);
 
 	{
 		const bool had_streams = s->streams_open;
@@ -1918,6 +1951,48 @@ int session_set_value(struct session *s, const char *type, uint8_t receiver, int
 	c.a = value;
 	snprintf(c.name, sizeof(c.name), "%s", type);
 	return ctl_push(s, &c);
+}
+
+//
+// Addition 95: sets sent when the session is disconnected
+//
+
+static int end_push(struct session *s, const struct ctl_cmd *c)
+{
+	int rc = 0;
+
+	pthread_mutex_lock(&s->lock);
+	if (s->endq_n == C_END_QUEUE)
+		rc = SESSION_ERR_FULL;
+	else
+		s->endq[s->endq_n++] = *c;
+	pthread_mutex_unlock(&s->lock);
+	return rc;
+}
+
+int session_at_end_mode(struct session *s, uint8_t vfo, int mode_num, int data, int filter)
+{
+	struct ctl_cmd c;
+
+	memset(&c, 0, sizeof(c));
+	c.op = SESSION_CTL_MODE;
+	c.vfo = vfo;
+	c.a = mode_num;
+	c.b = data;
+	c.c = filter;
+	return end_push(s, &c);
+}
+
+int session_at_end_value(struct session *s, const char *type, uint8_t receiver, int value)
+{
+	struct ctl_cmd c;
+
+	memset(&c, 0, sizeof(c));
+	c.op = SESSION_CTL_VALUE;
+	c.vfo = receiver;
+	c.a = value;
+	snprintf(c.name, sizeof(c.name), "%s", type);
+	return end_push(s, &c);
 }
 
 int session_set_span(struct session *s, uint8_t receiver, uint32_t half_span_hz)
