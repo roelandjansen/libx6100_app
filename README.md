@@ -2,14 +2,15 @@
 
 Remote client for Icom-protocol radios on the network (RS-BA1 / wfview UDP protocol), written in C with an LVGL user interface. It connects to a wfview server (wfserver) or straight to an Icom radio with built-in LAN. First target: the Xiegu X6100 via wfserver.
 
-Status: working on Android and the Linux desktop against an X6100 (wfserver) and an IC-7851 (built-in LAN): RX, TX, scope, waterfall, meter and basic controls.
+Status: working on Android and the Linux desktop against an X6100 (wfserver), an IC-7851 (built-in LAN) and an IC-7110 (its own WiFi): RX, TX, scope, waterfall, meter and basic controls.
 
 <p>
-<img src="docs/images/android_x6100.png" alt="Android, X6100 via wfserver" width="300">
-<img src="docs/images/android_ic7851.png" alt="Android, IC-7851 built-in LAN" width="300">
+<img src="docs/images/android_ic7110_airband.webp" alt="Android, IC-7110 on the airband, AM" width="260">
+<img src="docs/images/android_ic7110_2m.png" alt="Android, IC-7110 on 2 m, FM" width="260">
+<img src="docs/images/android_ic7851_80m.webp" alt="Android, IC-7851 on 80 m with RADE V2 on" width="260">
 </p>
 
-*Left: X6100 via wfserver, 1.395 MHz AM. Right: IC-7851 over its own LAN port, 7.205 MHz AM.*
+*Left: IC-7110 on the airband, 130.950 MHz AM in 8.333 kHz steps, PTT blocked there. Middle: IC-7110 on 2 m, 145.325 MHz FM. Right: IC-7851 on 80 m, 3.638970 MHz LSB, with FreeDV RADE V2 on and its warning that V2 is always USB (2026-12-27).*
 
 <img src="docs/images/x6100_trx_cqww_cw.png" alt="x6100_trx in CQ WW CW" width="600">
 
