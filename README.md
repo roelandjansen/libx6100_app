@@ -170,9 +170,8 @@ wfview main is the reference for protocol, timing and behaviour. Where this clie
 ## Security notes
 
 - **The radio's network protocol does not protect the password.** Icom's LAN login only
-  obfuscates it, and the audio and CI-V streams are not encrypted. Across any network you
-  do not trust (the internet, a shared Wi-Fi), reach the radio through a VPN; do not
-  forward its ports (50001-50003) from a router.
+  obfuscates it, and the audio and CI-V streams are not encrypted. Give the radio a
+  password that is used nowhere else.
 - **Stored passwords are plain text.** The Android app keeps them in its private settings
   (app backup is off, only the launcher activity is exported); wfba2 in
   `~/.config/wfba2/connections.conf` (mode 0600). Anyone with the device unlocked, or root,

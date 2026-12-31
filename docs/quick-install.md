@@ -13,7 +13,7 @@ scope, waterfall and FreeDV RADE. It is free software (GPL-3.0-or-later) and not
 | Processor | 64-bit ARM (arm64-v8a): nearly every phone and tablet that has Android 10 or newer. Not for Intel devices or most emulators |
 | Free space | about 60 MB (the APK is 27 MB) |
 | Screen | any size, held upright (portrait only) |
-| Network | Wi-Fi in the same network as the radio, or a VPN to it. About 1 Mbit/s each way with the standard audio (PCM16 at 48 kHz), much less with Opus |
+| Network | Wi-Fi in the same network as the radio, or the radio reachable over the internet. About 1 Mbit/s each way with the standard audio (PCM16 at 48 kHz), much less with Opus |
 | Microphone | only to transmit speech; a Bluetooth headset works too |
 
 ## Install (sideloading)
@@ -106,6 +106,6 @@ with the X6100. The IC-7700 and IC-7800 are not supported.
 - **The login is refused:** the ID and password are those of Network User1 on the radio, with capitals as typed there.
 - **The sound drops out:** raise **Audio latency**, to 300 ms over Wi-Fi, or pick an Opus codec.
 - **No modulation:** allow the microphone (**Settings > Apps > libx6100 app > Permissions**), and leave *Rig mic input* at "LAN while connected".
-- **Away from home:** use a VPN. The radio's protocol does not protect the password, so do not forward its ports.
+- **Away from home:** forward UDP ports 50001, 50002 and 50003 in the router to the radio, and use the public address at **Server**. The home address of the radio can go in **Internal address**: it is tried when Server gives no answer. The radio does not encrypt its password, so use one for the radio alone.
 
 Problems and questions: <https://github.com/roelandjansen/libx6100_app/issues>
