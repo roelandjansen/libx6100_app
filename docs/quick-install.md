@@ -61,7 +61,7 @@ The radio accepts one remote program at a time: close RS-BA1, wfview or the othe
 
 **The main controls**
 
-- The **upper or lower half of a digit** tunes up or down; **F-INP** opens the keypad.
+- The **upper or lower half of a digit** tunes up or down; holding **F-INP** opens the keypad.
 - Tap the **mode**, **filter**, **step** or **band** to change it.
 - Tap the **spectrum** to tune there, drag it sideways to tune in steps.
 - **PTT** transmits as long as it is held. **VOL**: tap to mute, hold for the volume.

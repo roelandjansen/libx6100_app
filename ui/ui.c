@@ -30,6 +30,7 @@
 #define C_DESIGN_W	480
 #define C_METER_W	340
 #define C_METER_H	200
+#define C_KEYPAD_HOLD_MS	700	/* a hold on F-INP or the digits opens the keypad */
 
 //
 // Colours (X6100 operating screen)
@@ -154,6 +155,8 @@ static struct {
 	lv_obj_t *l_band_dn;	/* << and >> above < and >: a band down / up (2026-11-21) */
 	lv_obj_t *l_band_up;
 	lv_obj_t *l_finp;		/* F-INP: the keypad (2026-12-11) */
+	uint32_t hold_tick;		/* the press on F-INP or the digits: since when, */
+	bool hold_done;			/* and that it opened the keypad */
 	lv_obj_t *l_txf;	/* SPLIT TX n.nnn.nnn mode on the scope, top left, with split (2026-11-20) */
 	lv_obj_t *l_dvrx;	/* DV received: caller, UR, RPT1, message, bottom left of the scope (2026-12-11) */
 	lv_obj_t *l_dvtx;	/* DV: the route the rig transmits with, above the received lines (2026-12-14) */
@@ -2131,7 +2134,7 @@ static void on_band_step(lv_event_t *e)
 
 //
 // The frequency (2026-11-18): a tap on the upper half of a digit adds one there, on the
-// lower half takes one off; a long press opens the keypad. The arrows left and right:
+// lower half takes one off; a hold opens the keypad. The arrows left and right:
 // a tuning step down / up, repeating while held
 //
 
@@ -2148,7 +2151,7 @@ static void on_freq_digit(lv_event_t *e)
 	size_t k;
 
 	(void)e;
-	if (in == NULL || !G.st.rx[act_rx()].freq_valid[0] || G.ops.get_lock(G.ops.ctx))
+	if (G.hold_done || in == NULL || !G.st.rx[act_rx()].freq_valid[0] || G.ops.get_lock(G.ops.ctx))
 		return;
 	lv_indev_get_point(in, &p);
 	lv_obj_get_coords(G.l_freq, &a);
@@ -2824,10 +2827,26 @@ static void on_freq_entered(uint64_t hz, void *ud)
 	}
 }
 
-static void on_freq(lv_event_t *e)
+//
+// The keypad opens after a hold of C_KEYPAD_HOLD_MS on F-INP or on the digits (2026-12-31;
+// was a tap on F-INP, and LVGL's 0.4 s on the digits: tuning by taps on a digit opened it)
+//
+static void on_keypad_hold(lv_event_t *e)
 {
-	(void)e;
-	ui_keypad_open("F-INP (MHz)", on_freq_entered, NULL);
+	if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
+		G.hold_tick = lv_tick_get();
+		G.hold_done = false;
+	} else if (!G.hold_done && lv_tick_elaps(G.hold_tick) >= C_KEYPAD_HOLD_MS) {
+		G.hold_done = true;
+		ui_keypad_open("F-INP (MHz)", on_freq_entered, NULL);
+	}
+}
+
+static void add_keypad_hold(lv_obj_t *o)
+{
+	lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_add_event_cb(o, on_keypad_hold, LV_EVENT_PRESSED, NULL);
+	lv_obj_add_event_cb(o, on_keypad_hold, LV_EVENT_PRESSING, NULL);
 }
 
 // VOL (2026-11-18): a short tap mutes RX and TX (silence in place of the mic) or ends
@@ -3168,12 +3187,11 @@ static void build_freq(lv_obj_t *scr)
 {
 	lv_obj_t *r = box(scr, U(100), C_BG);	/* 76 + the << >> row (2026-11-21) */
 
-	// The digits: a tap on a digit's upper / lower half adds / takes one there, a long
-	// press opens the keypad (2026-11-18; was a tap)
+	// The digits: a tap on a digit's upper / lower half adds / takes one there, a hold
+	// opens the keypad (2026-11-18; was a tap)
 	G.l_freq = label(r, G.f_freq, C_FREQ, "-.---.---");
-	lv_obj_add_flag(G.l_freq, LV_OBJ_FLAG_CLICKABLE);
-	lv_obj_add_event_cb(G.l_freq, on_freq_digit, LV_EVENT_SHORT_CLICKED, NULL);
-	lv_obj_add_event_cb(G.l_freq, on_freq, LV_EVENT_LONG_PRESSED, NULL);
+	add_keypad_hold(G.l_freq);
+	lv_obj_add_event_cb(G.l_freq, on_freq_digit, LV_EVENT_CLICKED, NULL);
 	lv_obj_align(G.l_freq, LV_ALIGN_CENTER, 0, U(10));
 
 	// The arrows: a tuning step down / up, repeating while held
@@ -3200,10 +3218,14 @@ static void build_freq(lv_obj_t *scr)
 	lv_obj_align(G.l_band_up, LV_ALIGN_TOP_RIGHT, -U(8), U(0));
 	lv_obj_set_ext_click_area(G.l_band_dn, U(8));
 	lv_obj_set_ext_click_area(G.l_band_up, U(8));
-	// F-INP between them: the keypad, as the long press on the digits (2026-12-11)
-	G.l_finp = tap_label(r, G.f_large, C_ACCENT, "F-INP", on_freq);
+	// F-INP between them: the keypad, held as the digits (2026-12-11); lit while pressed. The
+	// digits come last on top: where its touch area reaches over them, they get the tap
+	G.l_finp = label(r, G.f_large, C_ACCENT, "F-INP");
+	add_keypad_hold(G.l_finp);
+	lv_obj_set_style_text_color(G.l_finp, lv_color_hex(C_TEXT), LV_STATE_PRESSED);
 	lv_obj_align(G.l_finp, LV_ALIGN_TOP_MID, 0, U(0));
 	lv_obj_set_ext_click_area(G.l_finp, U(8));
+	lv_obj_move_foreground(G.l_freq);
 
 	r = row(scr, U(32));
 	// MODE: a tap the mode chooser, a long press in DV the D-STAR routes (2026-12-10)
