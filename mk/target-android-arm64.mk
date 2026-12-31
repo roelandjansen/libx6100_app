@@ -53,9 +53,21 @@ RADE_LIBS :=
 C_CXX_RT :=
 endif
 
-# The app's version for FreeDV Reporter's station list
-$(OBJDIR)/platform/android/jni/fdv_app.o: CFLAGS_TARGET += \
-	'-DAPP_VERSION="$(shell git describe --tags --match "v[0-9]*" --always --dirty 2>/dev/null || printf unknown)"'
+# The app's version for FreeDV Reporter's station list. The file changes only when the
+# version does (2026-12-31): make does not see a changed -D, and the 0.1 APK carried the
+# commit fdv_app.o was once compiled at
+C_VERSION_STAMP := $(BUILD)/app-version
+
+.PHONY: FORCE
+FORCE:
+
+$(C_VERSION_STAMP): FORCE
+	@mkdir -p -- $(dir $@)
+	@git describe --tags --match 'v[0-9]*' --always --dirty > $@.tmp 2>/dev/null || printf 'unknown\n' > $@.tmp
+	@if cmp -s -- $@.tmp $@; then rm -f -- $@.tmp; else mv -f -- $@.tmp $@; fi
+
+$(OBJDIR)/platform/android/jni/fdv_app.o: $(C_VERSION_STAMP)
+$(OBJDIR)/platform/android/jni/fdv_app.o: CFLAGS_TARGET += '-DAPP_VERSION="$(shell cat -- $(C_VERSION_STAMP) 2>/dev/null)"'
 
 # The platform glue uses LVGL and the operating screen
 $(OBJDIR)/platform/android/jni/%.o: platform/android/jni/%.c
