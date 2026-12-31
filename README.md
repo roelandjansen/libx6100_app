@@ -4,6 +4,8 @@ Remote client for Icom-protocol radios on the network (RS-BA1 / wfview UDP proto
 
 Status: working on Android and the Linux desktop against an X6100 (wfserver), an IC-7851 (built-in LAN) and an IC-7110 (its own WiFi): RX, TX, scope, waterfall, meter and basic controls.
 
+The APK: [Releases](https://github.com/roelandjansen/libx6100_app/releases), with the [quick install guide](docs/quick-install.md).
+
 <p>
 <img src="docs/images/android_ic7110_airband.webp" alt="Android, IC-7110 on the airband, AM" width="260">
 <img src="docs/images/android_ic7110_2m.png" alt="Android, IC-7110 on 2 m, FM" width="260">
@@ -80,11 +82,14 @@ make TARGET=native
 make TARGET=native test
 make TARGET=native preview
 make TARGET=android-arm64 apk
+make TARGET=android-arm64 release
 make TARGET=x6100
 make DEBUG=1 TARGET=native
 ```
 
 Toolchain paths come from the environment or a local `config.mk` (copy `config.mk.example`, not committed). A missing signing keystore is created on the first `apk` build.
+
+`release` puts the APK in `build/android-arm64/dist/` as `libx6100_app-<version>-arm64.apk`, with its SHA-256. The version is `android:versionName` in the manifest; raise `android:versionCode` with every release after 0.1. Sign every release with the same keystore (`RADIO_KEYSTORE`, password in `RADIO_KEYSTORE_PASS`) and keep a backup of it: Android accepts an update only with the same signature.
 
 `make TARGET=native preview` builds `ui-preview`, which renders the operating screen with made-up data to a PPM file:
 

@@ -5,6 +5,7 @@
 # make TARGET=native|x6100|android-arm64 [DEBUG=1]
 # make TARGET=native test
 # make TARGET=android-arm64 apk
+# make TARGET=android-arm64 release   the APK as build/android-arm64/dist/libx6100_app-<version>-arm64.apk
 # make clean TARGET=...
 #
 

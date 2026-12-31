@@ -55,7 +55,7 @@ endif
 
 # The app's version for FreeDV Reporter's station list
 $(OBJDIR)/platform/android/jni/fdv_app.o: CFLAGS_TARGET += \
-	'-DAPP_VERSION="$(shell git describe --always --dirty 2>/dev/null || printf unknown)"'
+	'-DAPP_VERSION="$(shell git describe --tags --match "v[0-9]*" --always --dirty 2>/dev/null || printf unknown)"'
 
 # The platform glue uses LVGL and the operating screen
 $(OBJDIR)/platform/android/jni/%.o: platform/android/jni/%.c
@@ -79,6 +79,22 @@ export ANDROID_SDK ANDROID_PLATFORM ANDROID_BUILD_TOOLS RADIO_KEYSTORE RADIO_KEY
 
 apk: $(OUT)
 	tools/apk-build.sh $(BUILD)
+
+#
+# make TARGET=android-arm64 release (2026-12-31): the APK under its release name,
+# $(BUILD)/dist/libx6100_app-<versionName>-arm64.apk, with its SHA-256. Signed with
+# RADIO_KEYSTORE as make apk: every release needs the same key, or Android refuses it as
+# an update of the one installed
+#
+C_APK_VERSION := $(shell sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' platform/android/AndroidManifest.xml)
+C_APK_NAME := libx6100_app-$(C_APK_VERSION)-arm64.apk
+
+.PHONY: release
+release: apk
+	@mkdir -p -- $(BUILD)/dist
+	cp -- $(BUILD)/radio.apk $(BUILD)/dist/$(C_APK_NAME)
+	cd $(BUILD)/dist && sha256sum -- $(C_APK_NAME) > $(C_APK_NAME).sha256
+	@printf 'release %s\n' "$(BUILD)/dist/$(C_APK_NAME)"
 
 test:
 	$(error tests run on the host, use TARGET=native test)
