@@ -56,9 +56,10 @@ endif
 #
 # The speech of C4FM (core additions 96, 98): mbelib-neo cross-built once by tools/mbe-build.sh
 # under $(BUILD)/mbe, linked into libradio.so. make MBE=0: without (call signs, modes and the
-# heard list, no speech). The app only receives: the encoder is left out
+# heard list, no speech, no C4FM transmit). make C4FM_TX=0: receive only, the encoder left out
 #
 MBE ?= 1
+C4FM_TX ?= 1
 
 ifeq ($(MBE),1)
 MBE_DIR := $(BUILD)/mbe
@@ -67,9 +68,16 @@ MBE_LIBS := $(MBE_DIR)/install/lib/libmbe-neo.a
 $(MBE_LIBS):
 	tools/mbe-build.sh $(MBE_DIR) "$(CC)" $(C_NDK_BIN)/llvm-ar >/dev/null
 
-$(OBJDIR)/core/c4fm_voc.o: core/c4fm_voc.c $(MBE_LIBS)
+# C4FM_TX as last built: rewritten only when it changes, so switching it rebuilds
+C4FM_TX_STAMP := $(BUILD)/c4fm-tx.stamp
+
+$(C4FM_TX_STAMP): FORCE
 	@mkdir -p -- $(dir $@)
-	$(CC) $(CFLAGS_COMMON) $(CFLAGS_TARGET) -DC4FM_MBE -DC4FM_NO_ENC -DMBE_STATIC=1 -isystem $(MBE_DIR)/install/include -c -o $@ $<
+	@if [ "$$(cat -- $@ 2>/dev/null)" != "$(C4FM_TX)" ]; then printf '%s\n' "$(C4FM_TX)" > $@; fi
+
+$(OBJDIR)/core/c4fm_voc.o: core/c4fm_voc.c $(MBE_LIBS) $(C4FM_TX_STAMP)
+	@mkdir -p -- $(dir $@)
+	$(CC) $(CFLAGS_COMMON) $(CFLAGS_TARGET) -DC4FM_MBE $(if $(filter 0,$(C4FM_TX)),-DC4FM_NO_ENC) -DMBE_STATIC=1 -isystem $(MBE_DIR)/install/include -c -o $@ $<
 else
 MBE_LIBS :=
 endif

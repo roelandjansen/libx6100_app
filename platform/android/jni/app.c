@@ -416,8 +416,10 @@ static bool take_changes(void)
 	G.insets_changed = false;
 	pthread_mutex_unlock(&G.lock);
 
-	if (pause && G.ui_up)
+	if (pause && G.ui_up) {
 		ui_release_ptt();
+		fdv_app_screen_gone();
+	}
 
 	if (queue_changed) {
 		if (G.queue != NULL)
@@ -433,6 +435,7 @@ static bool take_changes(void)
 			// The window goes away: no heartbeat without a screen, release PTT now
 			if (G.ui_up)
 				ui_release_ptt();
+			fdv_app_screen_gone();
 			ANativeWindow_release(G.win);
 		}
 		G.win = win;
@@ -476,7 +479,7 @@ static void start_session(void)
 	}
 	audio_aa_attach(G.s);
 	fdv_app_set_session(G.s);
-	fdv_set_tx_latency((int)G.prof.tx_latency);
+	fdv_app_set_latency((int)G.prof.tx_latency);
 	ops_for(G.s);
 }
 
@@ -500,6 +503,7 @@ static void reconnect_session(void)
 	}
 	if (G.ui_up)
 		ui_release_ptt();
+	fdv_app_replace_session();
 	audio_aa_detach();
 	if (G.s != NULL)
 		session_disconnect(G.s);
@@ -633,11 +637,9 @@ static void *render_thread(void *arg)
 				next = C_FRAME_MS;
 		} else if (G.win == NULL) {
 			// No screen: nothing to draw, look again for handovers now and then
-			// (C4FM: a speech frame each 100 ms, its audio taken more often, 2027-01-02)
-			struct c4fm_status cs;
-
-			c4fm_get(&cs);
-			next = cs.running ? 50 : 250;
+			// (C4FM: a speech frame each 100 ms, its audio taken more often; the end of an over
+			// of ours, 2027-01-02)
+			next = fdv_app_busy() ? 50 : 250;
 		}
 
 		ALooper_pollOnce((int)next, NULL, NULL, NULL);

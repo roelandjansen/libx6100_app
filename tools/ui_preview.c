@@ -3,7 +3,7 @@
 // Host preview of the operating screen: renders the UI with made-up radio
 // data into memory and writes it as a binary PPM.
 //
-//	ui-preview <font.ttf> <out.ppm> [width] [height] [mode|keypad|text|vol|tx|refuse1|refuse2|dv|dvrx|dvinfo|fdv|c4fm|c4heard|lines]
+//	ui-preview <font.ttf> <out.ppm> [width] [height] [mode|keypad|text|vol|tx|refuse1|refuse2|dv|dvrx|dvinfo|fdv|c4fm|c4set|c4heard|lines]
 //	(UI_PREVIEW_MONO=<mono.ttf>: the monospace font the app uses on Android)
 //
 
@@ -16,6 +16,8 @@
 #include "lvgl.h"
 
 #include "core/c4fm.h"
+#include "core/c4fm_tx.h"
+#include "core/fdv.h"
 #include "core/rigfile.h"
 #include "ui/ui.h"
 #include "ui/ui_chooser.h"
@@ -342,6 +344,59 @@ static void *read_file(const char *path, size_t *len)
 	return buf;
 }
 
+// C4FM transmit as its menu and lines show it: a rig that takes everything
+
+static bool G_TX_ON;
+
+static int tx_host_ptt(bool on)
+{
+	G_TX_ON = on;
+	return 0;
+}
+
+static int tx_host_source(const struct tx_audio_source *src)
+{
+	static float x[4800];
+
+	if (src != NULL) {
+		for (size_t i = 0; i < 4800; i++)
+			x[i] = (float)((i * 37u) % 200u) / 2000.0f - 0.05f;
+		src->fill(src->ud, x, 4800, 48000);
+	}
+	return 0;
+}
+
+static int tx_host_mode(int slot, int num, int data, int filter, bool at_end)
+{
+	(void)slot;
+	(void)at_end;
+	G.st.rx[0].mode[0].num = num;
+	G.st.rx[0].mode[0].data = data;
+	G.st.rx[0].mode[0].filter = filter;
+	return 0;
+}
+
+static void c4fm_tx_show(const char *what, const char *call)
+{
+	const struct c4fm_tx_host h = { tx_host_ptt, tx_host_source, tx_host_mode, NULL };
+	struct c4fm_tx_in in = { .up = true, .audio = true, .st = &G.st, .def = &G.rig, .latency_ms = 150, .now_ms = 1000 };
+
+	c4fm_tx_init(&h);
+	fdv_set_callsign(call);
+	c4fm_tx_arm(true);
+	if (strcmp(what, "test") == 0)
+		c4fm_tx_test();
+	else if (strcmp(what, "armed") != 0)
+		c4fm_tx_key(true);
+	for (int i = 0; i < 5; i++) {
+		in.ptt = G_TX_ON;
+		in.now_ms += 20;
+		c4fm_tx_pass(&in);
+	}
+	ui_poll();
+	lv_timer_handler();
+}
+
 static void c4fm_play(const char *path)
 {
 	const struct c4fm_host h = { 0 };
@@ -375,7 +430,7 @@ int main(int argc, char **argv)
 	int i;
 
 	if (argc < 3) {
-		fprintf(stderr, "usage: %s <font.ttf> <out.ppm> [width] [height] [mode|keypad|text|vol|tx|refuse1|refuse2|dv|dvrx|dvinfo|fdv|c4fm|c4heard|lines]\n", argv[0]);
+		fprintf(stderr, "usage: %s <font.ttf> <out.ppm> [width] [height] [mode|keypad|text|vol|tx|refuse1|refuse2|dv|dvrx|dvinfo|fdv|c4fm|c4set|c4heard|lines]\n", argv[0]);
 		return EXIT_FAILURE;
 	}
 	G.w = argc > 3 ? (int32_t)strtol(argv[3], NULL, 10) : 480;
@@ -448,6 +503,10 @@ int main(int argc, char **argv)
 	// UI_PREVIEW_C4FM=raw 48 kHz 16-bit mono: C4FM receive on it, its lines and heard list (2027-01-02)
 	if (getenv("UI_PREVIEW_C4FM") != NULL)
 		c4fm_play(getenv("UI_PREVIEW_C4FM"));
+	// UI_PREVIEW_C4TX=armed|over|test: C4FM transmit in that state (needs make preview MBE=1);
+	// UI_PREVIEW_CALL="": without a call sign, refused
+	if (getenv("UI_PREVIEW_C4TX") != NULL)
+		c4fm_tx_show(getenv("UI_PREVIEW_C4TX"), getenv("UI_PREVIEW_CALL") != NULL ? getenv("UI_PREVIEW_CALL") : "PA3ABC");
 
 	if (strcmp(what, "mode") == 0) {
 		const char *names[8];
@@ -469,6 +528,8 @@ int main(int argc, char **argv)
 		ui_fdv_menu_open();	/* FreeDV (2026-12-24): the menu; its lines over the spectrum need RADE running */
 	} else if (strcmp(what, "c4fm") == 0) {
 		ui_c4fm_menu_open();
+	} else if (strcmp(what, "c4set") == 0) {
+		ui_c4fm_txset_open();
 	} else if (strcmp(what, "c4heard") == 0) {
 		ui_c4fm_heard_open();
 	} else if (strcmp(what, "keypad") == 0) {

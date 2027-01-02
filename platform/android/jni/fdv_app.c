@@ -11,6 +11,7 @@
 #include <android/log.h>
 
 #include "core/c4fm.h"
+#include "core/c4fm_tx.h"
 #include "core/fdv.h"
 #include "core/fdv_reporter.h"
 #include "core/fdv_rig.h"
@@ -30,6 +31,7 @@ static struct session *G_S;
 static bool G_PTT;		/* as last commanded through the host */
 static bool G_MUTED[2];		/* the receiver's own audio off while RADE listens to it */
 static bool G_C4FM_MUTED[2];	/* and while C4FM is decoded from it (2027-01-02) */
+static int G_LATENCY_MS;	/* the rig's TX audio buffer */
 
 static void mute_apply(int rx)
 {
@@ -116,6 +118,50 @@ static void c4fm_hook(bool on, void *ud)
 	audio_aa_set_c4fm(on);
 }
 
+//
+// C4FM transmit (core addition 98, 2027-01-02)
+//
+
+static int c4fm_tx_ptt(bool on)
+{
+	return G_S != NULL ? tx_ptt(G_S, on ? 1 : 0) : -1;
+}
+
+static int c4fm_tx_source(const struct tx_audio_source *src)
+{
+	if (G_S == NULL)
+		return -1;
+	tx_set_source(G_S, src);
+	return 0;
+}
+
+// MAIN's place in rx[], as struct radio_state has it: by itself, or behind the selected one
+static int main_slot(const struct radio_state *st)
+{
+	return st->receivers >= 2 && !st->rx_absolute && st->rx_selected.valid && st->rx_selected.value == 1 ? 1 : 0;
+}
+
+static void c4fm_tx_step(const struct session_info *in, const struct radio_state *st)
+{
+	const struct c4fm_tx_in ti = {
+		.up = in->state == SESSION_CONNECTED,
+		.audio = in->tx_available,
+		.ptt = in->ptt,
+		.st = st,
+		.def = session_rig_def(G_S),
+		.slot = main_slot(st),
+		.notice = in->tx_notice,
+		.latency_ms = G_LATENCY_MS,
+		.now_ms = clock_mono_ms(),
+	};
+	struct c4fm_tx_status ts;
+
+	c4fm_tx_pass(&ti);
+	c4fm_tx_get(&ts);
+	if (ts.on_air)
+		tx_ptt_heartbeat(G_S);	/* the test, and the end of an over after the button is released */
+}
+
 void fdv_app_init(void)
 {
 	const struct fdv_host h = {
@@ -127,10 +173,12 @@ void fdv_app_init(void)
 	};
 	const struct fdv_rig_host rh = { rig_set_mode_now, rig_set_value_now, rig_log };
 	const struct c4fm_host ch = { .rx_mute = c4fm_rx_mute, .audio_hook = c4fm_hook, .log = host_log };
+	const struct c4fm_tx_host th = { c4fm_tx_ptt, c4fm_tx_source, rig_set_mode_now, rig_log };
 
 	fdv_init(&h);
 	fdv_rig_init(&rh);
 	c4fm_init(&ch);
+	c4fm_tx_init(&th);
 	fdvr_set_software("libx6100_app " APP_VERSION);
 	fdvr_set_log(host_log, NULL);
 }
@@ -142,6 +190,8 @@ void fdv_app_set_session(struct session *s)
 	if (s == NULL) {
 		fdv_stop();
 		c4fm_stop();
+		c4fm_tx_end();	/* unkeyed, MAIN's mode back with the disconnect */
+		c4fm_tx_arm(false);	/* the next connect says: Remember */
 		fdv_rig_end();	/* the rig back as it was, with the disconnect */
 	}
 	G_S = s;
@@ -194,6 +244,7 @@ void fdv_app_pass(void)
 	ri = (struct fdv_rig_in){ in.state == SESSION_CONNECTED, &st, session_rig_def(G_S), { 0, 1 }, &fs, clock_mono_ms() };
 	fdv_rig_pass(&ri);
 	tap_pass(&fs, &cs);
+	c4fm_tx_step(&in, &st);
 	if (fs.running) {
 		const uint32_t rate = session_rx_tap_rate(G_S);
 
@@ -211,11 +262,55 @@ void fdv_app_pass(void)
 	fdvr_update(hz, sb);
 }
 
-// The UI's PTT (render thread): with TX RADE on the over goes as RADE (the end of over
-// before unkeying), else the voice PTT as always
+// The session in use is about to go, another takes its place (a reconnect): what is on the air
+// ends on the old one; TX C4FM stays on
+void fdv_app_replace_session(void)
+{
+	c4fm_tx_end();
+}
+
+void fdv_app_set_latency(int ms)
+{
+	G_LATENCY_MS = ms;
+	fdv_set_tx_latency(ms);
+}
+
+// No screen or no focus: a test signal nobody can stop ends
+void fdv_app_screen_gone(void)
+{
+	struct c4fm_tx_status ts;
+
+	c4fm_tx_get(&ts);
+	if (ts.test)
+		c4fm_tx_test();
+}
+
+// Passes at a speaking pace are wanted without a screen too
+bool fdv_app_busy(void)
+{
+	struct c4fm_status cs;
+	struct c4fm_tx_status ts;
+
+	c4fm_get(&cs);
+	c4fm_tx_get(&ts);
+	return cs.running || ts.busy;
+}
+
+// The UI's PTT (render thread): with TX RADE or TX C4FM on the over goes as that (its end
+// before unkeying), else the voice PTT as always. While C4FM still goes out after TX C4FM was
+// turned off, and during TEST TX (which a press ends), there is no voice PTT
 int fdv_app_ptt(void *ctx, int on)
 {
-	if (fdv_tx_armed())
+	struct c4fm_tx_status ts;
+
+	c4fm_tx_get(&ts);
+	if (ts.test && on) {
+		c4fm_tx_test();
+		return -1;
+	}
+	if (fdv_tx_armed() && !ts.busy)
 		return fdv_tx_key(on != 0);
+	if (ts.armed || ts.busy)
+		return c4fm_tx_key(on != 0);
 	return tx_ptt(ctx, on);
 }
