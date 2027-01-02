@@ -1195,11 +1195,12 @@ static void update_c4fm(void)
 {
 	struct c4fm_status cs;
 	const struct radio_mode *m = NULL;
-	char line[160];
+	char line[200];
 	char l1[64];
 	char warn[48];
 	char call[24];
 	char via[24];
+	char meas[48];
 	bool wrong;
 	bool silent;
 
@@ -1228,6 +1229,16 @@ static void update_c4fm(void)
 	snprintf(call, sizeof(call), "%s%s", cs.src[0] != '\0' ? "DE " : "", cs.src);
 	snprintf(via, sizeof(via), "%s%s", cs.down[0] != '\0' ? "VIA " : "", cs.down);
 	snprintf(line, sizeof(line), "%-39s\n%-15s %-23s", l1, call, via);
+	// How cleanly it came in (core addition 97), from the rig's 12 kHz IF only; the last over's
+	// stays until the next
+	if (cs.is_if) {
+		if (cs.dev_hz > 0.0f)
+			snprintf(meas, sizeof(meas), "DEV %4.2f kHz (2.70)  ERR %2.0f%%  %s", (double)(cs.dev_hz > 9990.0f ? 9990.0f : cs.dev_hz) / 1000.0,
+				(double)(cs.err_pct > 99.0f ? 99.0f : cs.err_pct), cs.inverted ? "INVERTED" : "");
+		else
+			snprintf(meas, sizeof(meas), "DEV  --  kHz (2.70)  ERR --%%");
+		snprintf(line, sizeof(line), "%-39s\n%-15s %-23s\n%-39s", l1, call, via, meas);
+	}
 	set_text_if(G.l_c4fm, line);
 	lv_obj_set_style_text_color(G.l_c4fm, lv_color_hex(wrong || silent ? C_AMBER : cs.sync ? C_GREEN : C_DIM), 0);
 	// Above RADE's two lines while that runs too (the other receiver)
