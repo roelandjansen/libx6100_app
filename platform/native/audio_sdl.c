@@ -19,7 +19,8 @@
 
 //
 // Addition 24 (2026-11-28): devices by name. [0] playback, [1] capture: the name asked
-// for ("" the default) and the one opened ("" the default, also after a fall-back)
+// for ("" the default) and the one opened ("" the default, also after a fall-back; the
+// microphone's name where it is known, 2027-01-02)
 //
 
 static char G_WANT[2][AUDIO_SDL_NAME_MAX];
@@ -54,6 +55,49 @@ size_t audio_sdl_list(bool capture, char names[][AUDIO_SDL_NAME_MAX], size_t max
 }
 
 // The device asked for; the default when there is none or it is gone (unplugged)
+// The microphone that "the default" means, by its name (2027-01-02). Asked for the default, a
+// Linux sound server gives the source it holds for that, or the one it remembers for this
+// program: that can be a loudspeaker's monitor, so silence, while the microphone works in
+// another program. SDL's list has no monitors: a default that is not in it gives way to the
+// first that is. NULL: the system's own choice (no name known, nothing in the list)
+static const char *default_mic(char *name)
+{
+#if SDL_VERSION_ATLEAST(2, 24, 0)
+	const int count = SDL_GetNumAudioDevices(1);
+	const char *first = count > 0 ? SDL_GetAudioDeviceName(0, 1) : NULL;
+	const char *drv = SDL_GetCurrentAudioDriver();
+	bool listed = false;
+	SDL_AudioSpec spec;
+	char *def = NULL;
+	const int rc = SDL_GetDefaultAudioInfo(&def, &spec, 1);
+
+	// A sound server whose default is a monitor: an error (pulseaudio), or another name
+	// (pipewire). Other drivers (alsa) do not know a default's name
+	if ((rc != 0 || def == NULL) && (drv == NULL || (SDL_strcmp(drv, "pulseaudio") != 0 && SDL_strcmp(drv, "pipewire") != 0)))
+		return NULL;
+	SDL_strlcpy(name, rc == 0 && def != NULL ? def : "", AUDIO_SDL_NAME_MAX);
+	SDL_free(def);
+	if (SDL_strcmp(name, "System default") == 0)
+		return NULL;		/* sdl2-compat: SDL3 takes no monitor for it */
+	for (int i = 0; i < count && !listed; i++) {
+		const char *d = SDL_GetAudioDeviceName(i, 1);
+
+		listed = d != NULL && SDL_strcmp(d, name) == 0;
+	}
+	if (listed)
+		return name;
+	if (first == NULL)
+		return NULL;
+	fprintf(stderr, "SDL capture: the default input (%s) is no microphone, \"%s\" used\n",
+		name[0] != '\0' ? name : "a monitor", first);
+	SDL_strlcpy(name, first, AUDIO_SDL_NAME_MAX);
+	return name;
+#else
+	(void)name;
+	return NULL;
+#endif
+}
+
 static SDL_AudioDeviceID open_device(bool capture, const SDL_AudioSpec *want, SDL_AudioSpec *have)
 {
 	const int c = capture ? 1 : 0;
@@ -68,6 +112,15 @@ static SDL_AudioDeviceID open_device(bool capture, const SDL_AudioSpec *want, SD
 		}
 		fprintf(stderr, "SDL %s \"%s\": %s, using the default\n", capture ? "capture" : "playback",
 			G_WANT[c], SDL_GetError());
+	}
+	if (capture) {
+		char name[AUDIO_SDL_NAME_MAX];
+		const char *mic = default_mic(name);
+
+		if (mic != NULL && (id = SDL_OpenAudioDevice(mic, 1, want, have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE)) != 0) {
+			SDL_strlcpy(G_USED[c], mic, AUDIO_SDL_NAME_MAX);
+			return id;
+		}
 	}
 	return SDL_OpenAudioDevice(NULL, c, want, have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
 }

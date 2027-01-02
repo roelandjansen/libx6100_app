@@ -34,7 +34,8 @@ const char *audio_sdl_driver(void);	// "pulseaudio", "alsa" ...; "" none open
 
 //
 // Devices by name (addition 24): the one the next open uses (NULL or "" the default;
-// a device that is gone falls back to the default), the one opened ("" the default),
+// a device that is gone falls back to the default), the one opened ("" the default; a
+// microphone has its name where the sound system tells it),
 // and the names there are now
 //
 
