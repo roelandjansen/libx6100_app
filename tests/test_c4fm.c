@@ -199,7 +199,7 @@ static double rrc(double t)
 		(C_PI * t * (1.0 - 16.0 * b * b * t * t));
 }
 
-enum path { PATH_FLAT, PATH_SPEECH, PATH_RIGS, PATH_IF };
+enum path { PATH_FLAT, PATH_SPEECH, PATH_RIGS, PATH_STEEP, PATH_IF };
 
 // The lows cut as a rig does for speech: 12 dB an octave below 300 Hz
 static double cut_lows(double x, double z[2])
@@ -212,6 +212,24 @@ static double cut_lows(double x, double z[2])
 	z[0] = -2.0 * b0 * x + 2.0 * cos(w) / (1.0 + al) * y + z[1];
 	z[1] = b0 * x - (1.0 - al) / (1.0 + al) * y;
 	return y;
+}
+
+// Steep ones, 200 to 3000 Hz at 36 dB an octave (Butterworth), with the delays that go with them
+static double steep(double x, double z[6][2])
+{
+	for (int i = 0; i < 6; i++) {
+		const bool lows = i < 3;
+		const double w = 2.0 * C_PI * (lows ? 200.0 : 3000.0) / YSF_RATE;
+		const double al = sin(w) * cos(C_PI * (2 * (i % 3) + 1) / 12.0);
+		const double b0 = (lows ? 1.0 + cos(w) : 1.0 - cos(w)) / 2.0 / (1.0 + al);
+		const double b1 = lows ? -2.0 * b0 : 2.0 * b0;
+		const double y = b0 * x + z[i][0];
+
+		z[i][0] = b1 * x + 2.0 * cos(w) / (1.0 + al) * y + z[i][1];
+		z[i][1] = b0 * x - (1.0 - al) / (1.0 + al) * y;
+		x = y;
+	}
+	return x;
 }
 
 // Header, DN frames, terminator, noise before and after; samples made
@@ -227,6 +245,7 @@ static size_t make_over(const char *call, enum path path)
 	double hp[2] = { 0.0, 0.0 };
 	double was[2] = { 0.0, 0.0 };
 	double cut[3][2] = { { 0.0 } };
+	double edge[2][6][2] = { { { 0.0 } } };
 	const double a = exp(-1.0 / (530e-6 * YSF_RATE));
 	const double h = exp(-2.0 * C_PI * 200.0 / YSF_RATE);
 
@@ -279,6 +298,10 @@ static size_t make_over(const char *call, enum path path)
 				x = cut_lows(x, cut[k]);
 			de = a * de + (1.0 - a) * x;
 			x = cut_lows(de, cut[2]);
+		}
+		if (path == PATH_STEEP) {		/* two rigs with steep ones */
+			de = a * de + (1.0 - a) * steep(x, edge[0]);
+			x = steep(de, edge[1]);
 		}
 		G_PCM[n] = (float)x;
 	}
@@ -434,6 +457,7 @@ int main(void)
 	test_over("PE1NIB", PATH_SPEECH, 1);
 	test_over("DL0XYZ", PATH_IF, 0);
 	test_over("PA1RIG", PATH_RIGS, 0);
+	test_over("ON4ALL", PATH_STEEP, 1);
 	test_noise();
 	test_signal(48000, -12, false, false, RIG_FLAT);
 	test_signal(48000, YSF_TX_LEVEL_MAX, true, false, RIG_FLAT);
