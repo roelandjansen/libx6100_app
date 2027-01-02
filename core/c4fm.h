@@ -41,6 +41,7 @@ struct c4fm_status {
 	bool audio;			// audio of the receiver reaches the decoder
 	float level_db;			// its level, dB under full scale (RMS)
 	bool is_if;			// it is the 12 kHz IF, not the FM audio
+	bool opus;			// it came as Opus: at a low bit rate nothing is left to decode
 
 	//
 	// The signal
@@ -93,6 +94,9 @@ void c4fm_get(struct c4fm_status *out);
 // C4FM needs FM: true and a short warning in out for any other mode; an unknown one (NULL,
 // ""): no warning
 bool c4fm_mode_warning(const char *mode, char *out, size_t n);
+
+// The RX codec of the connection (session_info.rx_codec), any time: for c4fm_status.opus
+void c4fm_set_codec(uint8_t codec);
 
 //
 // Heard: every over with a call sign, newest first; kept until the program ends

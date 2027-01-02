@@ -113,4 +113,5 @@ uint16_t ysf_crc16(const uint8_t *p, int n);
 uint32_t ysf_golay24(uint16_t data12);			/* the 24-bit code word */
 bool ysf_pn(int i);					/* the whitening sequence's bit i, 0-511 */
 int ysf_fich_pos(int sym);				/* interleaving: where symbol sym goes */
+int ysf_fich_errs(const float sym[YSF_FRAME_SYMS]);	/* can this frame be read: bits of its FICH corrected, -1 no */
 int ysf_dch_pos(int sym);

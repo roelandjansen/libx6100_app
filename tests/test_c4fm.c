@@ -199,7 +199,20 @@ static double rrc(double t)
 		(C_PI * t * (1.0 - 16.0 * b * b * t * t));
 }
 
-enum path { PATH_FLAT, PATH_SPEECH, PATH_IF };
+enum path { PATH_FLAT, PATH_SPEECH, PATH_RIGS, PATH_IF };
+
+// The lows cut as a rig does for speech: 12 dB an octave below 300 Hz
+static double cut_lows(double x, double z[2])
+{
+	const double w = 2.0 * C_PI * 300.0 / YSF_RATE;
+	const double al = sin(w) / sqrt(2.0);
+	const double b0 = (1.0 + cos(w)) / 2.0 / (1.0 + al);
+	const double y = b0 * x + z[0];
+
+	z[0] = -2.0 * b0 * x + 2.0 * cos(w) / (1.0 + al) * y + z[1];
+	z[1] = b0 * x - (1.0 - al) / (1.0 + al) * y;
+	return y;
+}
 
 // Header, DN frames, terminator, noise before and after; samples made
 static size_t make_over(const char *call, enum path path)
@@ -213,6 +226,7 @@ static size_t make_over(const char *call, enum path path)
 	double de = 0.0;
 	double hp[2] = { 0.0, 0.0 };
 	double was[2] = { 0.0, 0.0 };
+	double cut[3][2] = { { 0.0 } };
 	const double a = exp(-1.0 / (530e-6 * YSF_RATE));
 	const double h = exp(-2.0 * C_PI * 200.0 / YSF_RATE);
 
@@ -259,6 +273,12 @@ static size_t make_over(const char *call, enum path path)
 				hp[k] = y;
 				x = y;
 			}
+		}
+		if (path == PATH_RIGS) {		/* the transmitter's speech filter, then the receiver's */
+			for (int k = 0; k < 2; k++)
+				x = cut_lows(x, cut[k]);
+			de = a * de + (1.0 - a) * x;
+			x = cut_lows(de, cut[2]);
 		}
 		G_PCM[n] = (float)x;
 	}
@@ -406,12 +426,14 @@ int main(void)
 {
 	const struct c4fm_host h = { .rx_mute = host_mute, .audio_hook = host_hook };
 	char t[48];
+	struct c4fm_status st;
 
 	c4fm_init(&h);
 	test_frames();
 	test_over("PA3ABC", PATH_FLAT, 0);
 	test_over("PE1NIB", PATH_SPEECH, 1);
 	test_over("DL0XYZ", PATH_IF, 0);
+	test_over("PA1RIG", PATH_RIGS, 0);
 	test_noise();
 	test_signal(48000, -12, false, false, RIG_FLAT);
 	test_signal(48000, YSF_TX_LEVEL_MAX, true, false, RIG_FLAT);
@@ -424,6 +446,12 @@ int main(void)
 	CHECK(!c4fm_mode_warning("FM", t, sizeof(t)) && !c4fm_mode_warning("", t, sizeof(t)) &&
 		!c4fm_mode_warning(NULL, t, sizeof(t)));
 	CHECK(c4fm_mode_warning("USB", t, sizeof(t)) && strstr(t, "FM") != NULL);
+	c4fm_set_codec(0x40);
+	c4fm_get(&st);
+	CHECK(st.opus);
+	c4fm_set_codec(0x04);
+	c4fm_get(&st);
+	CHECK(!st.opus);
 	c4fm_shutdown();
 	printf("test_c4fm: %s\n", G_FAILS == 0 ? "ok" : "FAILED");
 	return G_FAILS == 0 ? 0 : 1;

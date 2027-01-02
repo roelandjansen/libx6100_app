@@ -243,6 +243,7 @@ void fdv_app_pass(void)
 	session_get_info(G_S, &in);
 	ri = (struct fdv_rig_in){ in.state == SESSION_CONNECTED, &st, session_rig_def(G_S), { 0, 1 }, &fs, clock_mono_ms() };
 	fdv_rig_pass(&ri);
+	c4fm_set_codec(in.rx_codec);
 	tap_pass(&fs, &cs);
 	c4fm_tx_step(&in, &st);
 	if (fs.running) {

@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/audio_decode.h"
 #include "core/c4fm_voc.h"
 #include "core/resample.h"
 #include "core/udp_socket.h"	/* clock_mono_ms */
@@ -463,6 +464,11 @@ void c4fm_feed(const float *rx, size_t n, uint32_t rate, int af)
 	// The IF is no sound to listen to, C4FM or not
 	G.st.is_if = ysf_demod_is_if(G.demod);
 	mute(G.over || G.st.is_if);
+}
+
+void c4fm_set_codec(uint8_t codec)
+{
+	G.st.opus = codec == AUDIO_CODEC_OPUS_1 || codec == AUDIO_CODEC_OPUS_2;
 }
 
 void c4fm_get(struct c4fm_status *out)

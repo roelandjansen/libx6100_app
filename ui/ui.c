@@ -1442,7 +1442,7 @@ static void update_c4fm(void)
 			(double)(cs.ber > 99.0f ? 99.0f : cs.ber), cs.voice && !c4fm_has_voice() ? "no speech" : cs.voip ? "NET" : "");
 	else
 		snprintf(l1, sizeof(l1), "C4FM %-4s waiting  %3.0f dB%s", cs.rx == 0 ? "MAIN" : "SUB",
-			(double)(cs.level_db < -99.0f ? -99.0f : cs.level_db), cs.is_if ? "  IF" : "");
+			(double)(cs.level_db < -99.0f ? -99.0f : cs.level_db), cs.is_if ? "  IF" : cs.opus ? "  Opus: PCM16" : "");
 	snprintf(call, sizeof(call), "%s%s", cs.running && cs.src[0] != '\0' ? "DE " : "", cs.running ? cs.src : "");
 	snprintf(via, sizeof(via), "%s%s", cs.running && cs.down[0] != '\0' ? "VIA " : "", cs.running ? cs.down : "");
 	snprintf(line, sizeof(line), "%-39s\n%-15s %-15s %-7s", l1, call, via, c4fm_tx_armed() ? "TX C4FM" : "");

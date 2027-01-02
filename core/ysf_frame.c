@@ -266,6 +266,14 @@ static bool fich_decode(const float *sym, struct ysf_fich *f, int *errs)
 	return true;
 }
 
+int ysf_fich_errs(const float sym[YSF_FRAME_SYMS])
+{
+	struct ysf_fich f;
+	int errs = 0;
+
+	return fich_decode(sym + YSF_SYNC_SYMS, &f, &errs) ? errs : -1;
+}
+
 //
 // Data channels: bytes, whitened, with a CRC
 //
