@@ -8,6 +8,7 @@
 
 #include "platform/native/audio_sdl.h"
 
+#include <math.h>
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -178,15 +179,21 @@ static uint32_t G_CAP_RATE;
 // built-in pair of microphones in opposite phase gave silence
 static float G_CAP_SQ[2];		/* each channel's power, followed */
 static int G_CAP_CH;			/* the one used */
+static _Atomic float G_CAP_PEAK;		/* since audio_sdl_capture_peak(); below 0: nothing came */
 
 static void louder_channel(float *x, size_t frames)
 {
 	const float a = 1.0f / 9600.0f;		/* 200 ms */
+	float peak = 0.0f;
 
 	for (size_t i = 0; i < frames; i++) {
 		G_CAP_SQ[0] += a * (x[2 * i] * x[2 * i] - G_CAP_SQ[0]);
 		G_CAP_SQ[1] += a * (x[2 * i + 1] * x[2 * i + 1] - G_CAP_SQ[1]);
 	}
+	for (size_t i = 0; i < 2 * frames; i++)
+		peak = fmaxf(peak, fabsf(x[i]));
+	if (peak > atomic_load_explicit(&G_CAP_PEAK, memory_order_relaxed))
+		atomic_store_explicit(&G_CAP_PEAK, peak, memory_order_relaxed);
 	// Changed only when the other is 6 dB louder: no hopping between two that are alike
 	if (G_CAP_SQ[1 - G_CAP_CH] > 4.0f * G_CAP_SQ[G_CAP_CH] + 1e-9f)
 		G_CAP_CH = 1 - G_CAP_CH;
@@ -239,6 +246,7 @@ int audio_sdl_capture_open(uint32_t want_rate, uint32_t *got_rate)
 
 	atomic_store(&G_CAP_SESSION, NULL);
 	G_CAP_SQ[0] = G_CAP_SQ[1] = 0.0f;
+	atomic_store(&G_CAP_PEAK, -1.0f);
 	G_CAP_CH = 0;
 	G_CAP = open_device(true, &want, &have);
 	if (G_CAP == 0) {
@@ -276,4 +284,19 @@ void audio_sdl_capture_close(void)
 		SDL_QuitSubSystem(SDL_INIT_AUDIO);
 	}
 	atomic_store(&G_CAP_SESSION, NULL);
+}
+
+bool audio_sdl_capture_peak(float *peak)
+{
+	const float p = atomic_exchange_explicit(&G_CAP_PEAK, -1.0f, memory_order_relaxed);
+
+	*peak = p > 0.0f ? p : 0.0f;
+	return p >= 0.0f;
+}
+
+const char *audio_sdl_driver(void)
+{
+	const char *d = SDL_GetCurrentAudioDriver();
+
+	return d != NULL ? d : "";
 }
