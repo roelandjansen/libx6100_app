@@ -11,8 +11,10 @@
 #include <string.h>
 
 #include "core/c4fm.h"
+#include "core/resample.h"
 #include "core/ysf_demod.h"
 #include "core/ysf_frame.h"
+#include "core/ysf_tx.h"
 
 static int G_FAILS;
 
@@ -48,119 +50,6 @@ static float noise(void)
 static int8_t level_of(int hi, int lo)
 {
 	return (int8_t)(hi == 0 ? (lo == 0 ? 1 : 3) : (lo == 0 ? -1 : -3));
-}
-
-// Bits through the convolutional code; n symbols out
-static void conv(const uint8_t *bit, int n, int8_t *sym)
-{
-	int d1 = 0;
-	int d2 = 0;
-	int d3 = 0;
-	int d4 = 0;
-
-	for (int i = 0; i < n; i++) {
-		const int d = bit[i];
-
-		sym[i] = level_of((d + d3 + d4) & 1, (d + d1 + d2 + d4) & 1);
-		d4 = d3;
-		d3 = d2;
-		d2 = d1;
-		d1 = d;
-	}
-}
-
-static void unpack(const uint8_t *b, int bytes, uint8_t *bit)
-{
-	for (int i = 0; i < bytes * 8; i++)
-		bit[i] = (b[i / 8] >> (7 - i % 8)) & 1;
-}
-
-static void put_fich(int8_t *frame, const struct ysf_fich *f)
-{
-	uint8_t b[6] = { 0 };
-	uint8_t bit[YSF_FICH_SYMS] = { 0 };
-	int8_t sym[YSF_FICH_SYMS];
-	uint16_t crc;
-
-	b[0] = (uint8_t)((f->fi << 6) | (2 << 4) | (f->cm << 2) | f->bn);
-	b[1] = (uint8_t)((f->bt << 6) | (f->fn << 3) | f->ft);
-	b[2] = (uint8_t)((f->voip ? 4 : 0) | f->dt);
-	b[3] = f->dgid;
-	crc = ysf_crc16(b, 4);
-	b[4] = (uint8_t)(crc >> 8);
-	b[5] = (uint8_t)crc;
-	for (int w = 0; w < 4; w++) {
-		const int at = w * 12 / 8;
-		const uint32_t v = w % 2 == 0 ? ((uint32_t)b[at] << 4) | (b[at + 1] >> 4) :
-			((uint32_t)(b[at] & 15) << 8) | b[at + 1];
-		const uint32_t g = ysf_golay24((uint16_t)v);
-
-		for (int i = 0; i < 24; i++)
-			bit[24 * w + i] = (g >> (23 - i)) & 1;
-	}
-	conv(bit, YSF_FICH_SYMS, sym);
-	for (int i = 0; i < YSF_SYNC_SYMS; i++)
-		frame[i] = ysf_sync[i];
-	for (int i = 0; i < YSF_FICH_SYMS; i++)
-		frame[YSF_SYNC_SYMS + i] = sym[ysf_fich_pos(i)];
-}
-
-static void dch(const char *text, int bytes, int syms, int8_t *sym)
-{
-	uint8_t b[22];
-	uint8_t bit[180] = { 0 };
-	uint16_t crc;
-
-	for (int i = 0; i < bytes; i++) {
-		b[i] = (uint8_t)text[i];
-		for (int k = 0; k < 8; k++)
-			b[i] ^= (uint8_t)((ysf_pn(8 * i + k) ? 1 : 0) << (7 - k));
-	}
-	crc = ysf_crc16(b, bytes);
-	b[bytes] = (uint8_t)(crc >> 8);
-	b[bytes + 1] = (uint8_t)crc;
-	unpack(b, bytes + 2, bit);
-	conv(bit, syms, sym);
-}
-
-static void put_header(int8_t *frame, const char *to_from, const char *down_up)
-{
-	int8_t a[180];
-	int8_t b[180];
-
-	dch(to_from, 20, 180, a);
-	dch(down_up, 20, 180, b);
-	for (int i = 0; i < 360; i++) {
-		const int turn = i / 36;
-		const int at = ysf_dch_pos((turn / 2) * 36 + i % 36);
-
-		frame[120 + i] = (turn & 1) == 0 ? a[at] : b[at];
-	}
-}
-
-static void put_vd2(int8_t *frame, const char *call, uint8_t voice[5][49])
-{
-	int8_t d[100];
-
-	dch(call, 10, 100, d);
-	for (int k = 0; k < 5; k++) {
-		uint8_t bit[104] = { 0 };
-		uint8_t out[104];
-
-		for (int i = 0; i < 20; i++)
-			frame[120 + 72 * k + i] = d[ysf_fich_pos(20 * k + i)];
-		for (int i = 0; i < 27; i++)
-			bit[3 * i] = bit[3 * i + 1] = bit[3 * i + 2] = voice[k][i];
-		for (int i = 0; i < 22; i++)
-			bit[81 + i] = voice[k][27 + i];
-		for (int i = 0; i < 104; i++) {
-			const int at = (i % 4) * 26 + i / 4;
-
-			out[i] = bit[at] ^ (ysf_pn(at) ? 1 : 0);
-		}
-		for (int i = 0; i < 52; i++)
-			frame[140 + 72 * k + i] = level_of(out[2 * i], out[2 * i + 1]);
-	}
 }
 
 // The parity of 11 data bits, IMBE's Hamming (15,11)
@@ -243,8 +132,8 @@ static void test_frames(void)
 	uint8_t vw[5][88];
 
 	ysf_frame_reset(&r);
-	put_fich(sym, &f);
-	put_header(sym, "**********PA3ABC    ", "PI1XYZ    PI1XYZ-R1 ");
+	ysf_tx_fich(sym, &f);
+	ysf_tx_header(sym, "**********", "PA3ABC", "PI1XYZ", "PI1XYZ-R1");
 	soft(sym, s, 1.2f);
 	CHECK(ysf_frame_decode(&r, s, &o));
 	CHECK(o.fich_ok && r.fich.fi == YSF_FI_HEADER && r.fich.dgid == 42 && r.fich.voip && r.fich.ft == 7);
@@ -257,8 +146,8 @@ static void test_frames(void)
 			vd2[k][i] = rnd() & 1;
 	f.fi = YSF_FI_COMM;
 	f.fn = 1;
-	put_fich(sym, &f);
-	put_vd2(sym, "PE1XXX    ", vd2);
+	ysf_tx_fich(sym, &f);
+	ysf_tx_vd2(sym, "PE1XXX", vd2);
 	soft(sym, s, 0.9f);
 	CHECK(ysf_frame_decode(&r, s, &o));
 	CHECK(o.voice_n == 5 && o.src_new && strcmp(r.src, "PE1XXX") == 0);
@@ -275,7 +164,7 @@ static void test_frames(void)
 		for (int i = 0; i < 88; i++)
 			vw[k][i] = rnd() & 1;
 	f.dt = YSF_DT_VW;
-	put_fich(sym, &f);
+	ysf_tx_fich(sym, &f);
 	for (int k = 0; k < 5; k++)
 		put_vw(sym, k, vw[k]);
 	soft(sym, s, 0.9f);
@@ -317,8 +206,6 @@ static size_t make_over(const char *call, enum path path)
 {
 	static int8_t G_SYM[C_OVER_FRAMES * YSF_FRAME_SYMS];
 	static float G_TAPS[8 * YSF_SPS + 1];
-	char both[24];
-	char text[16];
 	uint8_t voice[5][49] = { { 0 } };
 	const size_t lead = 2 * YSF_FRAME_SYMS * YSF_SPS;
 	const size_t total = lead + sizeof(G_SYM) * YSF_SPS + lead;
@@ -329,20 +216,18 @@ static size_t make_over(const char *call, enum path path)
 	const double a = exp(-1.0 / (530e-6 * YSF_RATE));
 	const double h = exp(-2.0 * C_PI * 200.0 / YSF_RATE);
 
-	snprintf(both, sizeof(both), "**********%-10s", call);
-	snprintf(text, sizeof(text), "%-10s", call);
 	for (int k = 0; k < C_OVER_FRAMES; k++) {
 		struct ysf_fich f = { .fi = k == 0 ? YSF_FI_HEADER : k == C_OVER_FRAMES - 1 ? YSF_FI_TERM : YSF_FI_COMM,
 			.ft = 6, .fn = (uint8_t)(k == 0 ? 0 : (k - 1) % 7), .dt = YSF_DT_VD2 };
 		int8_t *at = &G_SYM[k * YSF_FRAME_SYMS];
 
-		put_fich(at, &f);
+		ysf_tx_fich(at, &f);
 		if (f.fi == YSF_FI_COMM) {
 			for (int i = 0; i < 49 * 5; i++)
 				voice[i / 49][i % 49] = rnd() & 1;
-			put_vd2(at, f.fn == 1 ? text : "**********", voice);
+			ysf_tx_vd2(at, f.fn == 1 ? call : "**********", voice);
 		} else {
-			put_header(at, both, "PI1XYZ    PI1XYZ    ");
+			ysf_tx_header(at, "**********", call, "PI1XYZ", "PI1XYZ");
 		}
 	}
 	for (int i = 0; i <= 8 * YSF_SPS; i++)
@@ -438,6 +323,69 @@ static void test_over(const char *call, enum path path, int rx)
 	CHECK(c4fm_heard_get(0, &h) && !h.now);
 }
 
+//
+// The test signal (addition 97): from its audio through an FM transmitter of 5 kHz at full
+// scale, as the 12 kHz IF another receiver gives: its call sign, deviation, error, polarity
+//
+
+enum rig_tx { RIG_FLAT, RIG_RAISES };	/* the transmitter as it should be, or with pre-emphasis */
+
+static void test_signal(uint32_t rate, int level_db, bool invert, bool deemph, enum rig_tx rig)
+{
+	static struct ysf_tx G_T;
+	static float G_IN[3 * 48000];
+	struct ysf_tx_opt o = { .call = "PA3ABC", .level_db = level_db, .invert = invert, .deemph = deemph, .frames = 12 };
+	struct c4fm_status st;
+	struct resampler rs;
+	const size_t n = 2 * rate;
+	size_t m = n;
+	float peak = 0.0f;
+	double ph = 0.0;
+	const float dev = 5000.0f * powf(10.0f, (float)level_db / 20.0f);
+	const bool flat = !deemph && rig == RIG_FLAT;
+	const double a = exp(-1.0 / (530e-6 * YSF_RATE));
+	double was = 0.0;
+
+	ysf_tx_start(&G_T, &o);
+	CHECK(!ysf_tx_done(&G_T));
+	for (size_t i = 0; i < n; i += 480)
+		ysf_tx_fill(&G_T, &G_IN[i], n - i < 480 ? n - i : 480, rate);
+	CHECK(ysf_tx_done(&G_T) && fabsf(G_IN[n - 1]) < 1e-6f);
+	for (size_t i = 0; i < n; i++)
+		peak = fmaxf(peak, fabsf(G_IN[i]));
+	if (flat)
+		CHECK(peak < 1.0f && peak > 1.5f * dev / 5000.0f);
+	memcpy(G_PCM, G_IN, n * sizeof(G_IN[0]));
+	if (rate != YSF_RATE) {
+		CHECK(resampler_init(&rs, rate, YSF_RATE, 1) == 0);
+		m = resampler_process(&rs, G_IN, n, G_PCM, C_MAX);
+	}
+	for (size_t i = 0; i < m; i++) {
+		double x = (double)G_PCM[i];
+
+		if (rig == RIG_RAISES) {
+			x = (x - a * was) / (1.0 - a);	/* the de-emphasis the other way */
+			was = (double)G_PCM[i];
+		}
+		ph += 2.0 * C_PI * (12000.0 + 5000.0 * x) / YSF_RATE;
+		G_PCM[i] = 0.2f * (float)cos(ph);
+	}
+	CHECK(c4fm_start(0) == 0);
+	feed(m);
+	c4fm_get(&st);
+	printf("  %5u Hz %3d dB%s%s: peak %.2f, deviation %.0f of %.0f Hz, error %.0f %%, BER %.1f\n", (unsigned int)rate,
+		level_db, invert ? " inverted" : "", deemph ? " de-emphasis" : rig == RIG_RAISES ? " not flat" : "", (double)peak, (double)st.dev_hz,
+		(double)dev, (double)st.err_pct, (double)st.ber);
+	if (flat || deemph) {
+		CHECK(st.is_if && st.overs == 1 && strcmp(st.src, "PA3ABC") == 0 && st.ber < 0.1f);
+		CHECK(st.inverted == invert);
+		CHECK(fabsf(st.dev_hz - dev) < 0.03f * dev && st.err_pct < 10.0f);
+	} else {
+		CHECK(st.overs == 0 || st.err_pct > 30.0f);	/* not flat: this must show */
+	}
+	c4fm_stop();
+}
+
 static void test_noise(void)
 {
 	struct c4fm_status st;
@@ -465,6 +413,12 @@ int main(void)
 	test_over("PE1NIB", PATH_SPEECH, 1);
 	test_over("DL0XYZ", PATH_IF, 0);
 	test_noise();
+	test_signal(48000, -12, false, false, RIG_FLAT);
+	test_signal(48000, YSF_TX_LEVEL_MAX, true, false, RIG_FLAT);
+	test_signal(44100, -9, false, false, RIG_FLAT);
+	test_signal(16000, -9, false, false, RIG_FLAT);
+	test_signal(48000, -12, false, true, RIG_RAISES);
+	test_signal(48000, -18, false, false, RIG_RAISES);
 	c4fm_heard_clear();
 	CHECK(c4fm_heard_count() == 0);
 	CHECK(!c4fm_mode_warning("FM", t, sizeof(t)) && !c4fm_mode_warning("", t, sizeof(t)) &&

@@ -53,6 +53,14 @@ struct c4fm_status {
 	bool voip;			// came over the internet
 
 	//
+	// How cleanly it came in, without the equalizer, over some frames (addition 97); from the
+	// 12 kHz IF only, 0 else
+	//
+	float dev_hz;			// the outer symbols' deviation, nominal 2700
+	float err_pct;			// % of the way to a wrong symbol, RMS: under 30 is good
+	bool inverted;			// upside down
+
+	//
 	// The last over's call signs, "" not known; kept after it until the next
 	//
 	char src[C4FM_CALL_MAX];

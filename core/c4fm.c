@@ -341,6 +341,20 @@ static void show_over(const struct ysf_frame *f)
 	call_from(G.st.up, G.rx.up);
 }
 
+static void show_quality(const struct ysf_demod_frame *f)
+{
+	const float k = G.over_frames == 0 ? 1.0f : 0.2f;
+
+	if (f->dev_hz <= 0.0f) {
+		G.st.dev_hz = G.st.err_pct = 0.0f;
+		G.st.inverted = false;
+		return;
+	}
+	G.st.dev_hz += k * (f->dev_hz - G.st.dev_hz);
+	G.st.err_pct += k * (100.0f * f->raw_err - G.st.err_pct);
+	G.st.inverted = f->inverted;
+}
+
 static bool on_frame(const struct ysf_demod_frame *f, void *ud)
 {
 	struct ysf_frame o;
@@ -358,6 +372,7 @@ static bool on_frame(const struct ysf_demod_frame *f, void *ud)
 		over_begin();
 	}
 	show_over(&o);
+	show_quality(f);
 	G.over_frames++;
 	heard_follow();
 	// Neither its sync nor its FICH: the signal went without an end, no noise spoken

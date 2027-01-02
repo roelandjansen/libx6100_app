@@ -45,6 +45,7 @@
 // The IF
 #define C_IF_TAPS	61
 #define C_IF_BLOCK	2400			/* 50 ms: where the signal is, judged that often */
+#define C_IF_FULL_HZ	5000.0f			/* this deviation is 1.0 */
 
 struct ysf_demod {
 	float rrc[C_TAPS];
@@ -244,7 +245,7 @@ static float if_demod(struct ysf_demod *d, float x)
 	d->last_i = i;
 	d->last_q = q;
 	a = re == 0.0f && im == 0.0f ? 0.0f : atan2f(im, re);
-	return a * (float)YSF_RATE / (2.0f * C_PI * 5000.0f);	/* 5 kHz: 1.0 */
+	return a * (float)YSF_RATE / (2.0f * C_PI * C_IF_FULL_HZ);
 }
 
 // IF or audio: audio has little above 6 kHz, the IF nothing below it
@@ -481,6 +482,38 @@ static void frame_symbols(struct ysf_demod *d, struct ysf_demod_frame *f)
 	}
 }
 
+// The symbols decided, against what came in at their places: a straight line through them
+// gives the deviation and the offset, the rest is the error
+static void measure(const struct ysf_demod *d, struct ysf_demod_frame *f)
+{
+	const float *x = &d->buf[0][d->start];
+	double ss = 0.0;
+	double xx = 0.0;
+	double sx = 0.0;
+	double ms = 0.0;
+	double mx = 0.0;
+	double slope;
+	double rest;
+
+	for (int i = 0; i < YSF_FRAME_SYMS; i++) {
+		ms += (double)(i < YSF_SYNC_SYMS ? (float)ysf_sync[i] : slice(f->sym[i])) / YSF_FRAME_SYMS;
+		mx += (double)x[i * YSF_SPS] / YSF_FRAME_SYMS;
+	}
+	for (int i = 0; i < YSF_FRAME_SYMS; i++) {
+		const double s = (double)(i < YSF_SYNC_SYMS ? (float)ysf_sync[i] : slice(f->sym[i])) - ms;
+		const double v = (double)x[i * YSF_SPS] - mx;
+
+		ss += s * s;
+		xx += v * v;
+		sx += s * v;
+	}
+	slope = sx / ss;
+	rest = xx - slope * sx;
+	f->raw_err = fabs(slope) > 1e-9 ? (float)(sqrt((rest > 0.0 ? rest : 0.0) / YSF_FRAME_SYMS) / fabs(slope)) : 9.9f;
+	f->dev_hz = d->is_if ? (float)(fabs(slope) * 3.0 * (double)C_IF_FULL_HZ) : 0.0f;
+	f->inverted = slope < 0.0;
+}
+
 //
 // Samples in
 //
@@ -539,6 +572,7 @@ static void follow(struct ysf_demod *d, ysf_demod_cb frame, void *ud)
 	f.first = d->fresh;
 	d->fresh = false;
 	frame_symbols(d, &f);
+	measure(d, &f);
 	d->start += C_FRAME;
 	if (!frame(&f, ud) || d->lost >= C_LOST)
 		unlock(d);

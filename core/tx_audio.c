@@ -27,6 +27,7 @@ void tx_audio_init(struct tx_audio *t, uint32_t cap_rate)
 	atomic_init(&t->gain_pct, 100u);
 	atomic_init(&t->tone, false);
 	atomic_init(&t->mute, false);
+	atomic_init(&t->source, NULL);
 	atomic_init(&t->head, 0);
 	atomic_init(&t->tail, 0);
 	atomic_init(&t->overrun_frames, 0u);
@@ -311,13 +312,16 @@ size_t tx_audio_pump(struct tx_audio *t, tx_audio_emit emit, void *ctx)
 		size_t tail = atomic_load_explicit(&t->tail, memory_order_relaxed);
 		const float gain = (float)atomic_load(&t->gain_pct) / 100.0f;
 		const float *src;
+		const struct tx_audio_source *own;
 		size_t got;
 		size_t i;
 
 		if (head - tail < t->block_in)
 			break;
 
-		if (atomic_load(&t->tone)) {
+		if ((own = atomic_load_explicit(&t->source, memory_order_acquire)) != NULL) {
+			own->fill(own->ud, t->in, t->block_in, t->cap_rate);	/* addition 97 */
+		} else if (atomic_load(&t->tone)) {
 			// Test tone: the capture is used up as ever, a fixed sine goes out
 			const float dph = C_TWO_PI * TX_AUDIO_TONE_HZ / (float)t->cap_rate;
 
@@ -399,6 +403,11 @@ void tx_audio_set_tone(struct tx_audio *t, bool on)
 void tx_audio_set_mute(struct tx_audio *t, bool on)
 {
 	atomic_store(&t->mute, on);
+}
+
+void tx_audio_set_source(struct tx_audio *t, const struct tx_audio_source *src)
+{
+	atomic_store_explicit(&t->source, src, memory_order_release);
 }
 
 void tx_audio_get_stats(const struct tx_audio *t, struct tx_audio_stats *out)

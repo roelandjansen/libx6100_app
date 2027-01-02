@@ -2166,6 +2166,12 @@ void tx_set_test_tone(struct session *s, int on)
 		tx_audio_set_tone(s->tx, on != 0);
 }
 
+void tx_set_source(struct session *s, const struct tx_audio_source *src)
+{
+	if (s->tx != NULL)
+		tx_audio_set_source(s->tx, src);
+}
+
 void tx_set_mic_mute(struct session *s, int on)
 {
 	if (s->tx != NULL)

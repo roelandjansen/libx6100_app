@@ -28,6 +28,14 @@ struct ysf_demod_frame {
 	float err;		/* RMS distance from the nearest level, of 1 (half the spacing); noise 0.58 */
 	bool first;		/* the first since the sync was found: a new signal */
 	bool sure;		/* its own sync was there */
+
+	//
+	// How it came in, without the equalizer (addition 97): what a radio without one makes of
+	// it. Of use from the IF; the FM audio has the rig's speech filter in it
+	//
+	float raw_err;		/* RMS distance of the symbols from their levels, of 1: see err */
+	float dev_hz;		/* from the IF: the outer symbols' deviation, nominal 2700; else 0 */
+	bool inverted;		/* upside down */
 };
 
 struct ysf_demod;

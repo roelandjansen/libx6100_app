@@ -186,8 +186,17 @@ static void test_ring_gain_stereo(void)
 	tx_audio_stop(&G_TX);
 }
 
+static void fill_quarter(void *ud, float *out, size_t n, uint32_t rate)
+{
+	CHECK(ud == &G_TX && rate == 48000);
+	for (size_t i = 0; i < n; i++)
+		out[i] = 0.25f;
+}
+
 static void test_tone(void)
 {
+	const struct tx_audio_source src = { fill_quarter, &G_TX };
+
 	// Test tone: silence from the mic, a -6 dBFS sine out, the mic gain left out
 	G_PHASE = 0;
 	memset(&G_OUT, 0, sizeof(G_OUT));
@@ -204,6 +213,18 @@ static void test_tone(void)
 	write_sine(&G_TX, 48000, 1000.0, 0.0, 960, 1);
 	CHECK(tx_audio_pump(&G_TX, on_emit, NULL) == 1);
 	CHECK(G_OUT.peak < 0.001f);
+
+	// Addition 97: a signal made here goes out as it is, mic gain and mute or not
+	tx_audio_set_source(&G_TX, &src);
+	tx_audio_set_mute(&G_TX, true);
+	write_sine(&G_TX, 48000, 1000.0, 0.0, 960, 1);
+	CHECK(tx_audio_pump(&G_TX, on_emit, NULL) == 1);
+	CHECK(fabsf(G_OUT.peak - 0.25f) < 0.001f);
+	tx_audio_set_source(&G_TX, NULL);
+	write_sine(&G_TX, 48000, 1000.0, 0.0, 960, 1);
+	CHECK(tx_audio_pump(&G_TX, on_emit, NULL) == 1);
+	CHECK(G_OUT.peak < 0.001f);
+	tx_audio_set_mute(&G_TX, false);
 	tx_audio_stop(&G_TX);
 }
 

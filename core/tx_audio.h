@@ -33,6 +33,16 @@
 #define TX_AUDIO_ERR_RATE	(-2)
 #define TX_AUDIO_ERR_ENCODER	(-3)
 
+//
+// Addition 97 (2027-01-02): a signal made here in place of the mic (the C4FM test signal), as it
+// is: no mic gain, no mute. fill runs on the network thread; the struct stays the caller's
+//
+
+struct tx_audio_source {
+	void (*fill)(void *ud, float *out, size_t n, uint32_t rate);
+	void *ud;
+};
+
 struct tx_audio_stats {
 	float peak;
 	float rms;
@@ -74,6 +84,7 @@ struct tx_audio {
 	atomic_uint gain_pct;
 	atomic_bool tone;		// test tone in place of the mic (TX_AUDIO_TONE_*)
 	atomic_bool mute;		// silence in place of the mic (the VOL tap, 2026-11-18)
+	_Atomic(const struct tx_audio_source *) source;	// NULL: the mic (addition 97)
 	atomic_size_t head;		// written frames (capture)
 	atomic_size_t tail;		// read frames (network thread)
 	atomic_uint overrun_frames;
@@ -125,6 +136,7 @@ void tx_audio_set_gain(struct tx_audio *t, unsigned int percent);
 #define TX_AUDIO_TONE_LEVEL	0.5f	/* -6 dBFS */
 void tx_audio_set_tone(struct tx_audio *t, bool on);
 void tx_audio_set_mute(struct tx_audio *t, bool on);	/* silence in place of the mic */
+void tx_audio_set_source(struct tx_audio *t, const struct tx_audio_source *src);	/* NULL: the mic again */
 void tx_audio_get_stats(const struct tx_audio *t, struct tx_audio_stats *out);
 
 // Addition 66: the TX tap (see the struct): at most max samples at tx_audio_tap_rate (the

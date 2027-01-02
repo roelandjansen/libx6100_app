@@ -335,6 +335,8 @@ int tx_tune(struct session *s);
 bool session_tx_inhibited(const struct radio_state *st, const char **why);
 void tx_set_mic_gain(struct session *s, int percent);
 void tx_set_test_tone(struct session *s, int on);	/* 1 kHz at -6 dBFS in place of the mic */
+struct tx_audio_source;
+void tx_set_source(struct session *s, const struct tx_audio_source *src);	/* addition 97: a signal in place of the mic (tx_audio.h), NULL: the mic */
 void tx_set_mic_mute(struct session *s, int on);	/* silence in place of the mic */
 int session_send_cmd(struct session *s, const char *type);	/* a rig file command without a value */
 
