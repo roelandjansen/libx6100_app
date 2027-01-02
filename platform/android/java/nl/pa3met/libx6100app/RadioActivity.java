@@ -10,20 +10,14 @@ package nl.pa3met.libx6100app;
 
 import android.Manifest;
 import android.app.NativeActivity;
-import android.content.ClipData;
-import android.content.ContentValues;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Insets;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
-import android.os.FileObserver;
-import android.provider.MediaStore;
 import android.util.Log;
 import android.view.View;
 import android.view.WindowInsets;
@@ -31,7 +25,6 @@ import android.view.WindowManager;
 import android.widget.Toast;
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -165,70 +158,6 @@ public class RadioActivity extends NativeActivity {
 		return dir.getAbsolutePath();
 	}
 
-	//
-	// C4FM recordings (2027-01-03): the native side writes them in files/rec, each given its name
-	// once it is complete. Then into the phone's Downloads, and Android's own choice of where to
-	// send it
-	//
-	private FileObserver recs;		// kept: without it the watching ends
-
-	private void watchRecordings() {
-		File dir = new File(getFilesDir(), "rec");
-
-		if (!dir.isDirectory() && !dir.mkdirs())
-			Log.e(TAG, "cannot create " + dir);
-		recs = new FileObserver(dir, FileObserver.MOVED_TO) {
-			@Override
-			public void onEvent(int event, String name) {
-				if (name != null && name.endsWith(".wav"))
-					shareRecording(new File(dir, name));
-			}
-		};
-		recs.startWatching();
-	}
-
-	private void shareRecording(File f) {
-		ContentValues v = new ContentValues();
-		Uri to = null;
-
-		v.put(MediaStore.MediaColumns.DISPLAY_NAME, f.getName());
-		v.put(MediaStore.MediaColumns.MIME_TYPE, "audio/x-wav");
-		v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
-		try {
-			to = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
-			if (to == null)
-				throw new IOException("no place in Downloads");
-			try (InputStream in = new FileInputStream(f);
-					OutputStream out = getContentResolver().openOutputStream(to)) {
-				byte[] buf = new byte[16384];
-				int len;
-
-				if (out == null)
-					throw new IOException("cannot write to Downloads");
-				while ((len = in.read(buf)) > 0)
-					out.write(buf, 0, len);
-			}
-			if (!f.delete())
-				Log.w(TAG, "cannot delete " + f);
-		} catch (IOException | RuntimeException e) {
-			Log.e(TAG, "saving " + f, e);
-			runOnUiThread(() -> Toast.makeText(this, "Recording not saved: " + e.getMessage(), Toast.LENGTH_LONG).show());
-			return;
-		}
-
-		Intent send = new Intent(Intent.ACTION_SEND);
-
-		send.setType("audio/x-wav");
-		send.putExtra(Intent.EXTRA_STREAM, to);
-		send.setClipData(ClipData.newRawUri(f.getName(), to));
-		send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-		runOnUiThread(() -> {
-			Toast.makeText(this, "Saved in Downloads: " + f.getName(), Toast.LENGTH_LONG).show();
-			if (!isFinishing() && !isDestroyed())
-				startActivity(Intent.createChooser(send, f.getName()));
-		});
-	}
-
 	@Override
 	protected void onCreate(Bundle saved) {
 		SharedPreferences p = getSharedPreferences("profile", MODE_PRIVATE);
@@ -249,7 +178,6 @@ public class RadioActivity extends NativeActivity {
 		Intent svc = new Intent(this, RadioService.class);
 		svc.putExtra(RadioService.EXTRA_MIC, mic);
 		startForegroundService(svc);
-		watchRecordings();
 
 		super.onCreate(saved);
 		getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -272,8 +200,6 @@ public class RadioActivity extends NativeActivity {
 	@Override
 	protected void onDestroy() {
 		super.onDestroy();
-		if (recs != null)
-			recs.stopWatching();
 		stopService(new Intent(this, RadioService.class));
 		unrouteBluetooth();
 	}

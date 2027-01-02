@@ -15,7 +15,6 @@
 #include "core/c4fm_voc.h"
 #include "core/resample.h"
 #include "core/udp_socket.h"	/* clock_mono_ms */
-#include "core/wav_out.h"
 #include "core/ysf_demod.h"
 #include "core/ysf_frame.h"
 
@@ -27,24 +26,11 @@
 #define C_QUIET_MS	500		/* no audio this long: the signal is over */
 #define C_CHUNK		1024
 #define C_RMS_N		4800		/* the level, over 100 ms */
-#define C_REC_LATE_MS	5000		/* a recording ends this long after it should have, without audio too */
 // Speech: brought to about the same level for every station
 #define C_TARGET	0.14f		/* RMS of full scale */
 #define C_GAIN_MAX	6.0f		/* over the vocoder's own full scale */
 
 static struct c4fm_host G_HOST;
-
-// The recording (addition 101)
-static struct {
-	struct wav_out w;
-	char path[256];
-	int seconds;			/* 0: none asked for */
-	uint32_t rate;			/* 0: no audio yet */
-	int64_t from;
-	bool sync;
-	char syncs[160];		/* when it was there, seconds */
-} G_REC;
-static uint8_t G_CODEC;
 
 static struct {
 	struct ysf_demod *demod;
@@ -371,67 +357,6 @@ void c4fm_heard_clear(void)
 // Public
 //
 
-// Its end: the file complete
-static void rec_end(int64_t now)
-{
-	char t[240];
-	bool ok = false;
-
-	if (G_REC.seconds == 0)
-		return;
-	if (G_REC.rate != 0) {
-		snprintf(t, sizeof(t), "codec 0x%02x, %.2f s of audio in %.2f s, sync at%s", G_CODEC,
-			(double)G_REC.w.frames / (double)G_REC.rate, (double)(now - G_REC.from) / 1000.0, G_REC.syncs[0] != '\0' ? G_REC.syncs : " -");
-		ok = wav_out_close(&G_REC.w, t);
-	}
-	G_REC.seconds = 0;
-	if (ok)
-		say("C4FM: recorded, %s", t);
-	else
-		say("C4FM: nothing recorded");
-}
-
-static void rec_feed(const float *rx, size_t n, uint32_t rate, int64_t now)
-{
-	size_t len;
-
-	if (G_REC.seconds == 0)
-		return;
-	if (G_REC.rate == 0 && n > 0 && rate > 0) {
-		if (!wav_out_open(&G_REC.w, G_REC.path, rate)) {
-			rec_end(now);
-			return;
-		}
-		G_REC.rate = rate;
-		G_REC.from = now;
-	}
-	if (now - G_REC.from >= (int64_t)G_REC.seconds * 1000 + C_REC_LATE_MS || (n > 0 && rate != G_REC.rate)) {
-		rec_end(now);
-		return;
-	}
-	if (n == 0)
-		return;
-	if (G.st.sync != G_REC.sync) {		/* as it was before this audio */
-		G_REC.sync = G.st.sync;
-		len = strlen(G_REC.syncs);
-		snprintf(G_REC.syncs + len, sizeof(G_REC.syncs) - len, G_REC.sync ? " %.1f-" : "%.1f", (double)G_REC.w.frames / (double)rate);
-	}
-	wav_out_write(&G_REC.w, rx, n);
-	if (G_REC.w.frames >= (uint32_t)G_REC.seconds * rate)
-		rec_end(now);
-}
-
-bool c4fm_record(const char *path, int seconds)
-{
-	if (!G.st.running || G_REC.seconds != 0 || seconds <= 0 || path == NULL || strlen(path) >= sizeof(G_REC.path))
-		return false;
-	memset(&G_REC, 0, sizeof(G_REC));
-	snprintf(G_REC.path, sizeof(G_REC.path), "%s", path);
-	G_REC.seconds = seconds;
-	G_REC.from = clock_mono_ms();
-	return true;
-}
-
 void c4fm_init(const struct c4fm_host *host)
 {
 	G_HOST = *host;
@@ -466,7 +391,6 @@ void c4fm_stop(void)
 {
 	if (!G.st.running)
 		return;
-	rec_end(clock_mono_ms());
 	over_end();
 	mute(false);
 	if (c4fm_has_voice() && G_HOST.audio_hook != NULL)
@@ -502,7 +426,6 @@ void c4fm_feed(const float *rx, size_t n, uint32_t rate, int af)
 	if (!G.st.running)
 		return;
 	atomic_store_explicit(&G.gain, af < 0 ? 0 : af > 255 ? 255 : af, memory_order_relaxed);
-	rec_feed(rx, rate == 0 ? 0 : n, rate, now);
 	if (n == 0 || rate == 0) {
 		if (now - G.audio_ms >= C_QUIET_MS) {
 			G.st.audio = false;
@@ -545,7 +468,6 @@ void c4fm_feed(const float *rx, size_t n, uint32_t rate, int af)
 
 void c4fm_set_codec(uint8_t codec)
 {
-	G_CODEC = codec;
 	G.st.opus = codec == AUDIO_CODEC_OPUS_1 || codec == AUDIO_CODEC_OPUS_2;
 }
 
@@ -553,8 +475,6 @@ void c4fm_get(struct c4fm_status *out)
 {
 	*out = G.st;
 	out->heard_seq = G_HEARD.seq;
-	out->rec_s = G_REC.seconds == 0 ? 0 : G_REC.rate == 0 ? G_REC.seconds :
-		G_REC.seconds - (int)(G_REC.w.frames / G_REC.rate);
 }
 
 bool c4fm_mode_warning(const char *mode, char *out, size_t n)

@@ -70,7 +70,6 @@ struct c4fm_status {
 	char up[C4FM_CALL_MAX];
 	uint32_t overs;			// since RECEIVE
 	uint32_t heard_seq;		// changes with every change of the heard list
-	int rec_s;			// c4fm_record(): seconds to go, 0 none
 };
 
 //
@@ -91,11 +90,6 @@ void c4fm_stop(void);
 // 0 for muted (the speech follows it as the receiver's audio would)
 void c4fm_feed(const float *rx, size_t n, uint32_t rate, int af);
 void c4fm_get(struct c4fm_status *out);
-
-// A recording of what the decoder gets (addition 101), to find out why a signal is not read: a WAV
-// at the rig audio's rate, complete after so many seconds of it or with c4fm_stop(). It starts
-// with the next audio; in the file a line with the codec, the time it took and when it was in sync
-bool c4fm_record(const char *path, int seconds);	// false: no receive, or one goes on
 
 // C4FM needs FM: true and a short warning in out for any other mode; an unknown one (NULL,
 // ""): no warning

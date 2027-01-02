@@ -431,54 +431,6 @@ static void test_signal(uint32_t rate, int level_db, bool invert, bool deemph, e
 	c4fm_stop();
 }
 
-// A recording (addition 101): 2 s of an over at 16 kHz, a WAV with just that in it, and one that
-// c4fm_stop() ends
-static void test_record(void)
-{
-	static float G_IN[16000];
-	static uint8_t G_B[80000];
-	char path[] = "/tmp/test_c4fm_XXXXXX";
-	char wav[64];
-	struct c4fm_status st;
-	const int fd = mkstemp(path);
-	size_t n;
-	FILE *f;
-
-	CHECK(fd >= 0);
-	snprintf(wav, sizeof(wav), "%s.wav", path);
-	CHECK(!c4fm_record(wav, 2));		/* not receiving */
-	CHECK(c4fm_start(0) == 0);
-	c4fm_set_codec(0x04);
-	CHECK(c4fm_record(wav, 2) && !c4fm_record(wav, 2));
-	for (int i = 0; i < 16000; i++)
-		G_IN[i] = i == 7 ? 1.5f : (float)(i % 100) / 32768.0f;
-	c4fm_feed(NULL, 0, 16000, 255);
-	c4fm_get(&st);
-	CHECK(st.rec_s == 2);
-	c4fm_feed(G_IN, 16000, 16000, 255);
-	c4fm_get(&st);
-	CHECK(st.rec_s == 1 && (f = fopen(wav, "rb")) == NULL);	/* not there until complete */
-	c4fm_feed(G_IN, 16000, 16000, 255);
-	c4fm_get(&st);
-	CHECK(st.rec_s == 0);
-	CHECK((f = fopen(wav, "rb")) != NULL);
-	n = f != NULL ? fread(G_B, 1, sizeof(G_B), f) : 0;
-	if (f != NULL)
-		fclose(f);
-	CHECK(n > 64044 && memcmp(G_B, "RIFF", 4) == 0 && memcmp(G_B + 36, "data", 4) == 0);
-	CHECK(G_B[4] + 256u * G_B[5] + 65536u * G_B[6] == n - 8 && G_B[40] + 256u * G_B[41] + 65536u * G_B[42] == 64000);
-	CHECK(G_B[24] + 256 * G_B[25] == 16000 && G_B[44 + 2 * 55] == 55 && G_B[44 + 14] == 0xff && G_B[44 + 15] == 0x7f);
-	CHECK(memcmp(G_B + 64044, "LIST", 4) == 0 && strstr((const char *)G_B + 64064, "codec 0x04, 2.00 s") != NULL);
-	CHECK(c4fm_record(wav, 30));
-	c4fm_feed(G_IN, 8000, 16000, 255);
-	c4fm_stop();
-	CHECK((f = fopen(wav, "rb")) != NULL && fread(G_B, 1, sizeof(G_B), f) > 16044 && G_B[40] + 256 * G_B[41] == 16000);
-	if (f != NULL)
-		fclose(f);
-	(void)remove(wav);
-	(void)remove(path);
-}
-
 static void test_noise(void)
 {
 	struct c4fm_status st;
@@ -510,7 +462,6 @@ int main(void)
 	test_over("ON4ALL", PATH_STEEP, 1);
 	test_over("F4RIG", PATH_HIGHER, 0);
 	test_noise();
-	test_record();
 	test_signal(48000, -12, false, false, RIG_FLAT);
 	test_signal(48000, YSF_TX_LEVEL_MAX, true, false, RIG_FLAT);
 	test_signal(44100, -9, false, false, RIG_FLAT);
