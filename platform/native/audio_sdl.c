@@ -161,7 +161,7 @@ void audio_sdl_close(void)
 }
 
 //
-// SDL2 capture device for the TX audio pipeline: float32 mono, the
+// SDL2 capture device for the TX audio pipeline: float32, one channel of two, the
 // callback only copies into the session TX ring (tx_capture_write)
 //
 
@@ -174,12 +174,33 @@ static audio_sdl_capture_fn G_CAP_FILTER;
 static void *G_CAP_FILTER_UD;
 static uint32_t G_CAP_RATE;
 
+// 2027-01-02: both channels taken and the louder one used. Mixed to mono by the sound server, a
+// built-in pair of microphones in opposite phase gave silence
+static float G_CAP_SQ[2];		/* each channel's power, followed */
+static int G_CAP_CH;			/* the one used */
+
+static void louder_channel(float *x, size_t frames)
+{
+	const float a = 1.0f / 9600.0f;		/* 200 ms */
+
+	for (size_t i = 0; i < frames; i++) {
+		G_CAP_SQ[0] += a * (x[2 * i] * x[2 * i] - G_CAP_SQ[0]);
+		G_CAP_SQ[1] += a * (x[2 * i + 1] * x[2 * i + 1] - G_CAP_SQ[1]);
+	}
+	// Changed only when the other is 6 dB louder: no hopping between two that are alike
+	if (G_CAP_SQ[1 - G_CAP_CH] > 4.0f * G_CAP_SQ[G_CAP_CH] + 1e-9f)
+		G_CAP_CH = 1 - G_CAP_CH;
+	for (size_t i = 0; i < frames; i++)
+		x[i] = x[2 * i + (size_t)G_CAP_CH];
+}
+
 static void capture_callback(void *ud, Uint8 *stream, int len)
 {
 	struct session *s = atomic_load_explicit(&G_CAP_SESSION, memory_order_acquire);
-	const size_t n = (size_t)len / sizeof(float);
+	const size_t n = (size_t)len / (2 * sizeof(float));
 
 	(void)ud;
+	louder_channel((float *)(void *)stream, n);
 	if (G_CAP_FILTER != NULL)
 		G_CAP_FILTER((float *)(void *)stream, n, G_CAP_RATE, G_CAP_FILTER_UD);
 	tx_capture_write(s, (const float *)(const void *)stream, n, 1);
@@ -212,11 +233,13 @@ int audio_sdl_capture_open(uint32_t want_rate, uint32_t *got_rate)
 	SDL_zero(want);
 	want.freq = (int)want_rate;
 	want.format = AUDIO_F32SYS;
-	want.channels = 1;
+	want.channels = 2;	/* a mono one comes as two alike */
 	want.samples = 480;
 	want.callback = capture_callback;
 
 	atomic_store(&G_CAP_SESSION, NULL);
+	G_CAP_SQ[0] = G_CAP_SQ[1] = 0.0f;
+	G_CAP_CH = 0;
 	G_CAP = open_device(true, &want, &have);
 	if (G_CAP == 0) {
 		fprintf(stderr, "SDL open capture: %s\n", SDL_GetError());
