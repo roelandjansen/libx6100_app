@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Addition 87: a swept scope's tail not swept yet (zero bins while tuning, IC-7110 trace
-// 2026-12-24) filled from the last row of the same span, moved with the low edge.
+// Zero bins in a scope row: real on most rigs, and as sent (addition 103); on an IC-7110 that transmits
+// there is no scope in them, and the last received row fills them (additions 90 and 103).
 //
 
 #include <stdio.h>
@@ -65,37 +65,60 @@ int main(void)
 	CHECK(scope_asm_parse(&a, f, n, 0x88, C_LEN, &row));
 	CHECK(row.len == C_LEN && memcmp(row.bins, full, C_LEN) == 0);
 
-	// Tuned 20 kHz up: swept up to bin 241, the rest zero. 20 kHz is 95 bins at 100 kHz / 475
+	// IC-705 (2027-01-02): a signal to the right of the middle, then gone: only its carrier is left,
+	// zero elsewhere. Nothing of the signal stays (addition 87 kept its right half)
+	for (int k = 0; k < 2; k++) {
+		const int model = k == 0 ? 0xa4 : 0x88;
+
+		memset(part, 0, sizeof(part));
+		memset(part + 180, 60, 130);
+		n = frame(f, 436000000, 10000, part);
+		CHECK(scope_asm_parse(&a, f, n, model, C_LEN, &row));
+		CHECK(memcmp(row.bins, part, C_LEN) == 0);
+		memset(part, 0, sizeof(part));
+		memset(part + 241, 120, 3);
+		n = frame(f, 436000000, 10000, part);
+		for (int i = 0; i < 50; i++) {
+			CHECK(scope_asm_parse(&a, f, n, model, C_LEN, &row));
+			CHECK(memcmp(row.bins, part, C_LEN) == 0);
+		}
+	}
+
+	// A zero tail on a busy band is as sent too (IC-7110: 5 to 22 bins at its right edge)
+	n = frame(f, 14020000, 25000, full);
+	CHECK(scope_asm_parse(&a, f, n, 0xba, C_LEN, &row));
+	memcpy(part, full, C_LEN);
+	memset(part + C_LEN - 20, 0, 20);
+	n = frame(f, 14020000, 25000, part);
+	CHECK(scope_asm_parse(&a, f, n, 0xba, C_LEN, &row));
+	CHECK(memcmp(row.bins, part, C_LEN) == 0);
+
+	// IC-7110, TUNE on the rig: zero but for the carrier, and not known yet that it transmits. Filled
+	// from the last row; for a while only, should it be a quiet band after all
+	n = frame(f, 14020000, 25000, full);
+	CHECK(scope_asm_parse(&a, f, n, 0xba, C_LEN, &row));
 	memset(part, 0, sizeof(part));
-	memset(part, 200, 241);
+	memset(part + 236, 250, 3);
+	n = frame(f, 14020000, 25000, part);
+	for (int i = 0; i < 60; i++) {
+		CHECK(scope_asm_parse(&a, f, n, 0xba, C_LEN, &row));
+		CHECK(row.bins[237] == 250 && row.bins[0] == (i < 40 ? full[0] : 0) && row.bins[474] == (i < 40 ? full[474] : 0));
+	}
+
+	// The same at another frequency: what was there stays at its frequency. 20 kHz is 95 bins at 100 kHz
+	n = frame(f, 14000000, 50000, full);
+	CHECK(scope_asm_parse(&a, f, n, 0xba, C_LEN, &row));
 	n = frame(f, 14020000, 50000, part);
-	CHECK(scope_asm_parse(&a, f, n, 0x88, C_LEN, &row));
+	CHECK(scope_asm_parse(&a, f, n, 0xba, C_LEN, &row));
 	ok = 1;
-	for (int i = 0; i < 241; i++)
-		ok &= row.bins[i] == 200;
-	CHECK(ok);
-	ok = 1;
-	for (int i = 241; i < C_LEN; i++)
-		ok &= row.bins[i] == (i + 95 < C_LEN ? full[i + 95] : 0);	/* the old trace, moved */
+	for (int i = 0; i < C_LEN; i++)
+		ok &= row.bins[i] == (i >= 236 && i < 239 ? 250 : i + 95 < C_LEN ? full[i + 95] : 0);
 	CHECK(ok);
 
 	// Another span: nothing to take from, the zeros stay
 	n = frame(f, 14020000, 25000, part);
-	CHECK(scope_asm_parse(&a, f, n, 0x88, C_LEN, &row));
-	CHECK(row.bins[300] == 0 && row.bins[474] == 0 && row.bins[0] == 200);
-
-	// The same zero tail as the last row (the X6100's widest span): stays zero
-	n = frame(f, 14020000, 25000, part);
-	CHECK(scope_asm_parse(&a, f, n, 0x88, C_LEN, &row));
-	CHECK(row.bins[300] == 0 && row.bins[474] == 0);
-
-	// A tail of fewer than four zeros is data: left alone
-	memcpy(part, full, C_LEN);
-	part[473] = 0;
-	part[474] = 0;
-	n = frame(f, 14020000, 25000, part);
-	CHECK(scope_asm_parse(&a, f, n, 0x88, C_LEN, &row));
-	CHECK(row.bins[473] == 0 && row.bins[474] == 0);
+	CHECK(scope_asm_parse(&a, f, n, 0xba, C_LEN, &row));
+	CHECK(row.bins[0] == 0 && row.bins[237] == 250 && row.bins[474] == 0);
 
 	// Addition 90: keyed, a row zero but for the TX signal in the middle (IC-7110). Every
 	// zero from the last row, the signal kept; not kept as the last row
@@ -120,9 +143,9 @@ int main(void)
 	a.keyed = false;
 
 	if (G_FAILS != 0) {
-		fprintf(stderr, "test_scope_sweep: %d failure(s)\n", G_FAILS);
+		fprintf(stderr, "test_scope_zero: %d failure(s)\n", G_FAILS);
 		return EXIT_FAILURE;
 	}
-	printf("test_scope_sweep: ok\n");
+	printf("test_scope_zero: ok\n");
 	return EXIT_SUCCESS;
 }

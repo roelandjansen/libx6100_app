@@ -26,13 +26,14 @@ struct scope_asm {
 	uint8_t data[RADIO_SCOPE_MAX_BINS];
 
 	//
-	// The last row given out (addition 87): a swept scope's tail not swept yet comes from it
+	// The last received row: what a rig that shows nothing while it transmits is filled from
 	//
 	uint8_t prev[RADIO_SCOPE_MAX_BINS];
 	size_t prev_len;
 	uint64_t prev_low_hz;
 	uint64_t prev_high_hz;
 	bool keyed;		// set by the caller: the rig transmits (addition 90)
+	unsigned int untold;	// zero rows in a row, the rig not known to transmit (addition 103)
 };
 
 //

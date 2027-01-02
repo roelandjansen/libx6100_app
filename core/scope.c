@@ -54,62 +54,44 @@ static void drop(struct scope_asm *a)
 	a->next_seq = 0;
 }
 
-
 //
-// Addition 87 (2026-12-24, IC-7110 trace): a swept scope starts again from the left at each
-// frequency change, so while tuning it sends rows whose right part is zero (24 rows in a
-// row ending at point 241 of 475), and the right half of a client's scope read "no data";
-// the rig's own screen keeps the old trace there. A trailing run of zero bins is filled
-// from the last row of the same span, moved by the change of its low edge, so what was
-// there stays at its frequency. A run that the last row had too (the X6100's widest span)
-// stays zero
-//
-
-#define C_SWEEP_MIN_RUN	4	/* zero bins at the end before they count as not swept */
-
-static void sweep_fill(struct scope_asm *a)
-{
-	size_t n = a->len;
-	const uint64_t span = a->end_hz - a->start_hz;
-	int64_t off;
-
-	while (n > 0 && a->data[n - 1] == 0)
-		n--;
-	if (a->len - n < C_SWEEP_MIN_RUN || a->prev_len != a->len || span == 0 ||
-			a->prev_high_hz - a->prev_low_hz != span)
-		return;
-	off = (int64_t)(a->start_hz - a->prev_low_hz) * (int64_t)a->len / (int64_t)span;	/* bins */
-	for (size_t i = n; i < a->len; i++) {
-		const int64_t j = (int64_t)i + off;
-
-		if (j >= 0 && j < (int64_t)a->prev_len)
-			a->data[i] = a->prev[j];
-	}
-}
-
-//
-// Addition 90 (2026-12-24, IC-7110 trace): while transmitting the IC-7110 sends rows that are
-// zero but for its own signal, so addition 87 filled only the zeros right of the signal and
-// the left part of the scope went black. A row that is mostly zero while keyed has every zero
-// bin filled from the last received row at its frequency, the TX signal on top; it is not
-// kept as the last row. Rigs that show a real scope during TX send few zero bins: untouched
+// A rig that shows nothing while it transmits (additions 90 and 103, IC-7110 traces of 2026-12-24):
+// its rows are zero but for its own carrier, and the scope went black. While it transmits a row that is
+// mostly zero has every zero bin filled from the last received row at its frequency, the TX signal on
+// top; it is not kept as the last row. Rigs that show a real scope during TX send few zero bins:
+// untouched.
+// TUNE pressed on the rig itself: the client hears of it only with its next read of the transmit state,
+// a dozen rows later. So such a row counts as transmitted before that too, for a while, on a rig known
+// to do this. Not on others: on an IC-705 a quiet band is zero, and a row with one carrier in it is
+// what there is. (Addition 87 took these rows for a sweep not finished and filled the zeros at the end
+// of any row: on the IC-705 the right half of a signal then stayed after it had gone.)
 //
 
-static bool keyed_fill(struct scope_asm *a)
+#define C_ID_7110	0xba
+#define C_UNTOLD_ROWS	40	/* zero rows before the transmit state is known */
+
+static bool tx_fill(struct scope_asm *a, int model_id)
 {
 	const uint64_t span = a->end_hz - a->start_hz;
 	size_t zero = 0;
 	int64_t off;
 
-	if (!a->keyed || a->len == 0)
-		return false;
 	for (size_t i = 0; i < a->len; i++)
 		zero += a->data[i] == 0;
-	if (zero * 4 < a->len * 3)
-		return false;	/* a real scope during TX */
+	if (a->len == 0 || zero * 4 < a->len * 3) {
+		a->untold = 0;
+		return false;	/* a real scope */
+	}
+	if (a->keyed) {
+		a->untold = 0;
+	} else {
+		if (model_id != C_ID_7110 || a->untold >= C_UNTOLD_ROWS)
+			return false;
+		a->untold++;
+	}
 	if (a->prev_len != a->len || span == 0 || a->prev_high_hz - a->prev_low_hz != span)
 		return true;	/* nothing to fill from: as sent, and not kept */
-	off = (int64_t)(a->start_hz - a->prev_low_hz) * (int64_t)a->len / (int64_t)span;
+	off = (int64_t)(a->start_hz - a->prev_low_hz) * (int64_t)a->len / (int64_t)span;	/* bins */
 	for (size_t i = 0; i < a->len; i++) {
 		const int64_t j = (int64_t)i + off;
 
@@ -119,13 +101,14 @@ static bool keyed_fill(struct scope_asm *a)
 	return true;
 }
 
-static void sweep_keep(struct scope_asm *a)
+static void row_keep(struct scope_asm *a)
 {
 	memcpy(a->prev, a->data, a->len);
 	a->prev_len = a->len;
 	a->prev_low_hz = a->start_hz;
 	a->prev_high_hz = a->end_hz;
 }
+
 //
 // Feed one Scope Wave Data payload; true and *out filled when a row is complete
 //
@@ -216,10 +199,8 @@ bool scope_asm_parse(struct scope_asm *a, const uint8_t *payload, size_t len, in
 	}
 
 	if (ret) {
-		if (!keyed_fill(a)) {	/* addition 90: a mostly zero row while transmitting */
-			sweep_fill(a);	/* addition 87: a tail not swept yet from the last row */
-			sweep_keep(a);
-		}
+		if (!tx_fill(a, model_id))
+			row_keep(a);
 		out->valid = true;
 		out->oor = false;
 		out->low_hz = a->start_hz;
