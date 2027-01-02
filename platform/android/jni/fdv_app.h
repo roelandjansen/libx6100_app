@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The Android app as the host of FreeDV RADE (core addition 91) and FreeDV Reporter
-// (core addition 92), 2026-12-24: PTT and the receiver's mute through the session, the
+// (core addition 92), 2026-12-24, and of C4FM receive (core addition 96), 2027-01-02: PTT and the receiver's mute through the session, the
 // speech and the modem through the AAudio callbacks, the receiver's audio from the
 // session's RX tap, the Android log.
 //

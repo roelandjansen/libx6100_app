@@ -18,6 +18,7 @@
 #include "core/dv.h"
 #include "core/dv_access.h"
 #include "core/dv_card.h"
+#include "core/c4fm.h"
 #include "core/fdv.h"
 #include "core/fdv_reporter.h"
 #include "core/fdv_rig.h"
@@ -164,6 +165,10 @@ static struct {
 	bool fdv_v1;		/* FreeDV: RADE V1 chosen (V2 otherwise) */
 	int fdv_rx;		/* FreeDV: 0 MAIN, 1 SUB */
 	bool fdv_keep;		/* FreeDV: Remember: Receive and TX RADE kept too (2026-12-25) */
+	lv_obj_t *l_c4fm;	/* C4FM (core addition 96): its state over the spectrum while it runs (2027-01-02) */
+	int c4fm_rx;		/* C4FM: 0 MAIN, 1 SUB */
+	bool c4fm_keep;		/* C4FM: Remember */
+	size_t c4fm_heard_n;	/* C4FM: lines in the heard list shown */
 	uint32_t dvrx_seq;	/* the caller shown (radio_state dv.rx_seq) */
 	uint32_t dvrx_from;	/* lv_tick_get() it was last heard */
 
@@ -575,6 +580,7 @@ static bool dup_tx(uint64_t *hz)
 //
 
 static void fdv_menu_open(void);
+static void c4fm_menu_open(void);
 
 static void on_mode_chosen(int idx, void *ud)
 {
@@ -582,8 +588,11 @@ static void on_mode_chosen(int idx, void *ud)
 	const struct radio_mode *m = &G.st.rx[act_rx()].mode[0];
 
 	(void)ud;
-	if (r != NULL && (size_t)idx == r->n_modes && fdv_available()) {
-		fdv_menu_open();	/* the last entry: FreeDV (2026-12-24) */
+	if (r != NULL && idx >= 0 && (size_t)idx >= r->n_modes) {	/* after the rig's: FreeDV (2026-12-24), C4FM (2027-01-02) */
+		if ((size_t)idx == r->n_modes && fdv_available())
+			fdv_menu_open();
+		else
+			c4fm_menu_open();
 		return;
 	}
 	if (r == NULL || idx < 0 || (size_t)idx >= r->n_modes)
@@ -608,6 +617,8 @@ static void on_mode(lv_event_t *e)
 	}
 	if (fdv_available() && i < UI_CHOOSER_MAX)
 		names[i++] = "FreeDV";	/* RADE: the rig stays in USB, the app does the modem */
+	if (i < UI_CHOOSER_MAX)
+		names[i++] = "C4FM";	/* the rig stays in FM, the app decodes */
 	ui_chooser_open("Mode", names, i, cur, on_mode_chosen, NULL);
 }
 
@@ -642,7 +653,7 @@ void ui_set_state_path(const char *path)
 }
 
 //
-// FreeDV per rig (2026-12-26): V1 / V2, MAIN / SUB and, with Remember, Receive and TX RADE,
+// FreeDV (and C4FM, 2027-01-02) per rig (2026-12-26): V1 / V2, MAIN / SUB and, with Remember, Receive and TX RADE,
 // one set a connection (ui_set_fdv_rig: its server and port); before, one for all, so RADE
 // left on for one rig was on for the next. The last used first; the oldest goes
 //
@@ -657,6 +668,9 @@ struct fdv_set {
 	int receive;
 	int tx;
 	int usbd;		/* USB-D 1.2k (core addition 95) */
+	int c4_sub;		/* C4FM (core addition 96): SUB, Remember, Receive */
+	int c4_keep;
+	int c4_receive;
 };
 
 static char G_FDV_RIG[80] = "-";	/* outside G: set before ui_create */
@@ -682,6 +696,7 @@ static void fdv_sets_use(const struct fdv_set *old)
 {
 	const struct fdv_set *s = G_FDV_SETS_N == 0 ? old : NULL;
 	struct fdv_status fs;
+	struct c4fm_status cs;
 
 	for (size_t i = 0; i < G_FDV_SETS_N; i++)
 		if (strcmp(G_FDV_SETS[i].rig, G_FDV_RIG) == 0)
@@ -693,6 +708,11 @@ static void fdv_sets_use(const struct fdv_set *old)
 	G.fdv_v1 = s->v1 != 0;
 	G.fdv_rx = s->sub != 0 ? 1 : 0;
 	G.fdv_keep = s->keep != 0;
+	G.c4fm_rx = s->c4_sub != 0 ? 1 : 0;
+	G.c4fm_keep = s->c4_keep != 0;
+	c4fm_get(&cs);
+	if (G.c4fm_keep && s->c4_receive != 0 && !cs.running)
+		(void)c4fm_start(G.c4fm_rx);
 	if (G.fdv_keep && fdv_available()) {
 		fdv_get(&fs);
 		if (s->receive != 0 && !fs.running)
@@ -708,6 +728,7 @@ static void fdv_sets_write(FILE *f)
 {
 	struct fdv_set all[C_FDV_SETS];
 	struct fdv_status fs;
+	struct c4fm_status cs;
 	size_t n = 1;
 
 	fdv_get(&fs);
@@ -719,14 +740,18 @@ static void fdv_sets_write(FILE *f)
 	all[0].usbd = fdv_rig_enabled();
 	all[0].receive = G.fdv_keep && fs.running;
 	all[0].tx = G.fdv_keep && fs.tx_armed;
+	c4fm_get(&cs);
+	all[0].c4_sub = G.c4fm_rx == 1;
+	all[0].c4_keep = G.c4fm_keep;
+	all[0].c4_receive = G.c4fm_keep && cs.running;
 	for (size_t i = 0; i < G_FDV_SETS_N && n < C_FDV_SETS; i++)
 		if (strcmp(G_FDV_SETS[i].rig, G_FDV_RIG) != 0)
 			all[n++] = G_FDV_SETS[i];
 	memcpy(G_FDV_SETS, all, n * sizeof(all[0]));
 	G_FDV_SETS_N = n;
 	for (size_t i = 0; i < n; i++)
-		fprintf(f, "fdv_set %s %d %d %d %d %d %d\n", all[i].rig, all[i].v1, all[i].sub, all[i].keep, all[i].receive,
-			all[i].tx, all[i].usbd);
+		fprintf(f, "fdv_set %s %d %d %d %d %d %d %d %d %d\n", all[i].rig, all[i].v1, all[i].sub, all[i].keep, all[i].receive,
+			all[i].tx, all[i].usbd, all[i].c4_sub, all[i].c4_keep, all[i].c4_receive);
 }
 
 static void state_load(void)
@@ -774,8 +799,9 @@ static void state_load(void)
 			fdvr_set_enabled(num != 0);
 		else if (strncmp(line, "fdv_set ", 8) == 0) {
 			r.usbd = 0;	/* not there before 2026-12-26 */
-			if (sscanf(line, "fdv_set %79s %d %d %d %d %d %d", r.rig, &r.v1, &r.sub, &r.keep, &r.receive, &r.tx,
-					&r.usbd) >= 6 && G_FDV_SETS_N < C_FDV_SETS)
+			r.c4_sub = r.c4_keep = r.c4_receive = 0;	/* nor these before 2027-01-02 */
+			if (sscanf(line, "fdv_set %79s %d %d %d %d %d %d %d %d %d", r.rig, &r.v1, &r.sub, &r.keep, &r.receive, &r.tx,
+					&r.usbd, &r.c4_sub, &r.c4_keep, &r.c4_receive) >= 6 && G_FDV_SETS_N < C_FDV_SETS)
 				G_FDV_SETS[G_FDV_SETS_N++] = r;
 		} else if (sscanf(line, "fdv_v1 %d", &num) == 1)
 			old.v1 = num;
@@ -1040,6 +1066,173 @@ static void update_fdv(void)
 	set_text_if(G.l_fdv, line);
 	lv_obj_set_style_text_color(G.l_fdv, lv_color_hex(fs.tx ? C_RED : wrong || busy || rig_warn ? C_AMBER : fs.sync && fs.audio ? C_GREEN : C_DIM), 0);
 	lv_obj_remove_flag(G.l_fdv, LV_OBJ_FLAG_HIDDEN);
+}
+
+//
+// C4FM receive (core addition 96) in the app, 2027-01-02: a menu from the Mode list (its last
+// entry, C4FM), reopened after each change as FreeDV's. Receive on MAIN or SUB: the speech in
+// place of the signal, analog FM as always between signals; the stations heard
+//
+
+enum { C_C4_RX_ON, C_C4_WHICH, C_C4_KEEP, C_C4_HEARD, C_C4_N };
+
+static int G_C4_ACT[C_C4_N];		/* the menu's lines: what each does */
+static char G_C4_TEXT[C_C4_N][48];
+static char G_C4_HEARD[C4FM_HEARD_MAX + 1][64];
+
+static void c4fm_menu_open(void);
+
+// A line of the heard list: nothing to do but the last, which clears it
+static void on_c4fm_heard(int idx, void *ud)
+{
+	(void)ud;
+	if (idx >= 0 && idx == (int)G.c4fm_heard_n)
+		c4fm_heard_clear();
+	c4fm_menu_open();
+}
+
+static void c4fm_heard_open(void)
+{
+	const char *names[C4FM_HEARD_MAX + 1];
+	const int have = c4fm_heard_count();
+	size_t n = 0;
+
+	for (int i = 0; i < have && i < C4FM_HEARD_MAX; i++) {
+		struct c4fm_heard h;
+		struct tm tm;
+		char at[8] = "";
+
+		if (!c4fm_heard_get(i, &h))
+			break;
+		if (gmtime_r(&h.at, &tm) != NULL)
+			strftime(at, sizeof(at), "%H:%M", &tm);
+		snprintf(G_C4_HEARD[n], sizeof(G_C4_HEARD[n]), "%-5s %-10s %-4s %3us", at, h.call, h.mode,
+			(unsigned int)((h.ms + 500u) / 1000u));
+		names[n] = G_C4_HEARD[n];
+		n++;
+	}
+	G.c4fm_heard_n = n;
+	snprintf(G_C4_HEARD[n], sizeof(G_C4_HEARD[n]), "%s", n > 0 ? "Clear" : "nothing yet");
+	names[n] = G_C4_HEARD[n];
+	ui_chooser_open("C4FM heard (UTC)", names, n + 1, -1, on_c4fm_heard, NULL);
+}
+
+static void on_c4fm_chosen(int idx, void *ud)
+{
+	struct c4fm_status cs;
+
+	(void)ud;
+	if (idx < 0 || idx >= C_C4_N)
+		return;
+	c4fm_get(&cs);
+	switch (G_C4_ACT[idx]) {
+	case C_C4_RX_ON:
+		if (cs.running)
+			c4fm_stop();
+		else
+			(void)c4fm_start(G.c4fm_rx);
+		break;
+	case C_C4_WHICH:
+		G.c4fm_rx = G.c4fm_rx == 0 ? 1 : 0;
+		if (cs.running)
+			(void)c4fm_start(G.c4fm_rx);
+		break;
+	case C_C4_KEEP:
+		G.c4fm_keep = !G.c4fm_keep;
+		break;
+	case C_C4_HEARD:
+		c4fm_heard_open();
+		return;
+	default:
+		return;
+	}
+	state_save();
+	c4fm_menu_open();
+}
+
+void ui_c4fm_menu_open(void)
+{
+	c4fm_menu_open();
+}
+
+void ui_c4fm_heard_open(void)
+{
+	c4fm_heard_open();
+}
+
+static void c4fm_menu_open(void)
+{
+	const char *names[C_C4_N];
+	struct c4fm_status cs;
+	size_t n = 0;
+
+	c4fm_get(&cs);
+#define C_C4_LINE(act, ...) do { \
+		snprintf(G_C4_TEXT[n], sizeof(G_C4_TEXT[n]), __VA_ARGS__); \
+		G_C4_ACT[n] = (act); \
+		names[n] = G_C4_TEXT[n]; \
+		n++; \
+	} while (0)
+	C_C4_LINE(C_C4_RX_ON, "Receive: %s", cs.running ? "ON" : "off");
+	if (G.st.receivers >= 2)
+		C_C4_LINE(C_C4_WHICH, "Receiver: %s", G.c4fm_rx == 0 ? "MAIN" : "SUB");
+	C_C4_LINE(C_C4_KEEP, "Remember: %s", G.c4fm_keep ? "ON" : "off");	/* Receive for the next start with this rig */
+	C_C4_LINE(C_C4_HEARD, "Heard: %d", c4fm_heard_count());
+#undef C_C4_LINE
+	ui_chooser_open("C4FM", names, n, -1, on_c4fm_chosen, NULL);
+}
+
+// A tap on the C4FM lines over the spectrum: the menu
+static void on_c4fm_lines(lv_event_t *e)
+{
+	(void)e;
+	c4fm_menu_open();
+}
+
+// The C4FM lines over the spectrum while receive runs: the signal, the call signs; green with
+// a signal, amber when something is to be done. Each part in its own columns, as FreeDV's
+static void update_c4fm(void)
+{
+	struct c4fm_status cs;
+	const struct radio_mode *m = NULL;
+	char line[160];
+	char l1[64];
+	char warn[48];
+	char call[24];
+	char via[24];
+	bool wrong;
+	bool silent;
+
+	if (G.l_c4fm == NULL)
+		return;
+	c4fm_get(&cs);
+	// The DV lines have this place: the rig is in DV then, nothing for C4FM to hear
+	if (!cs.running || !lv_obj_has_flag(G.l_dvrx, LV_OBJ_FLAG_HIDDEN) || !lv_obj_has_flag(G.l_dvtx, LV_OBJ_FLAG_HIDDEN)) {
+		lv_obj_add_flag(G.l_c4fm, LV_OBJ_FLAG_HIDDEN);
+		return;
+	}
+	if (cs.rx >= 0 && cs.rx < RADIO_MAX_RX && G.st.rx[cs.rx].mode[0].valid)
+		m = &G.st.rx[cs.rx].mode[0];
+	wrong = c4fm_mode_warning(m != NULL ? m->name : "", warn, sizeof(warn));
+	silent = !wrong && !cs.audio;
+	if (wrong)
+		snprintf(l1, sizeof(l1), "C4FM %-4s %s", cs.rx == 0 ? "MAIN" : "SUB", warn);
+	else if (silent)
+		snprintf(l1, sizeof(l1), "C4FM %-4s no audio from the rig", cs.rx == 0 ? "MAIN" : "SUB");
+	else if (cs.sync)
+		snprintf(l1, sizeof(l1), "C4FM %-4s %-4s BER %4.1f%% %s", cs.rx == 0 ? "MAIN" : "SUB", cs.mode,
+			(double)(cs.ber > 99.0f ? 99.0f : cs.ber), cs.voice && !c4fm_has_voice() ? "no speech" : cs.voip ? "NET" : "");
+	else
+		snprintf(l1, sizeof(l1), "C4FM %-4s waiting  %3.0f dB%s", cs.rx == 0 ? "MAIN" : "SUB",
+			(double)(cs.level_db < -99.0f ? -99.0f : cs.level_db), cs.is_if ? "  IF" : "");
+	snprintf(call, sizeof(call), "%s%s", cs.src[0] != '\0' ? "DE " : "", cs.src);
+	snprintf(via, sizeof(via), "%s%s", cs.down[0] != '\0' ? "VIA " : "", cs.down);
+	snprintf(line, sizeof(line), "%-39s\n%-15s %-23s", l1, call, via);
+	set_text_if(G.l_c4fm, line);
+	lv_obj_set_style_text_color(G.l_c4fm, lv_color_hex(wrong || silent ? C_AMBER : cs.sync ? C_GREEN : C_DIM), 0);
+	// Above RADE's two lines while that runs too (the other receiver)
+	lv_obj_set_y(G.l_c4fm, lv_obj_has_flag(G.l_fdv, LV_OBJ_FLAG_HIDDEN) ? -U(18) : -U(20) - lv_obj_get_height(G.l_fdv));
+	lv_obj_remove_flag(G.l_c4fm, LV_OBJ_FLAG_HIDDEN);
 }
 
 //
@@ -3359,6 +3552,15 @@ static void build_scope(lv_obj_t *scr, int32_t spec_h, int32_t wf_h)
 	lv_obj_align(G.l_fdv, LV_ALIGN_BOTTOM_LEFT, U(4), -U(18));
 	lv_obj_add_flag(G.l_fdv, LV_OBJ_FLAG_HIDDEN);
 
+	// C4FM (core addition 96, 2027-01-02): two lines at the same place (the rig in FM), above
+	// RADE's while both run; a tap: the C4FM menu
+	G.l_c4fm = tap_label(G.scope.spec, G.f_med, C_DIM, "", on_c4fm_lines);
+	lv_obj_set_style_bg_color(G.l_c4fm, lv_color_hex(C_BG), 0);
+	lv_obj_set_style_bg_opa(G.l_c4fm, LV_OPA_70, 0);
+	lv_obj_set_style_pad_hor(G.l_c4fm, U(4), 0);
+	lv_obj_align(G.l_c4fm, LV_ALIGN_BOTTOM_LEFT, U(4), -U(18));
+	lv_obj_add_flag(G.l_c4fm, LV_OBJ_FLAG_HIDDEN);
+
 	// The route the rig transmits with (core addition 75, 2026-12-14): one line on its own
 	// place above the two received lines, there whether a caller shows or not, so nothing
 	// moves; amber for Echo / Info / Unlink (commands to the repeater, no QSO)
@@ -4287,4 +4489,5 @@ void ui_poll(void)
 	update_dvrx();	/* D-STAR: what is received, 2026-12-11 */
 	update_dvcard();	/* D-STAR: the caller card, 2026-12-16 */
 	update_fdv();	/* FreeDV RADE: its lines over the spectrum, 2026-12-24 */
+	update_c4fm();	/* C4FM: the same, 2027-01-02 */
 }

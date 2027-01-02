@@ -77,6 +77,7 @@ stage_assets() {
 	local L_DIR="${G_TMP}/assets/rigs"
 	local L_LIC="${G_TMP}/assets/licences"
 	local L_RADE="${G_OUT}/rade/install"
+	local L_MBE="${G_OUT}/mbe/install"
 
 	mkdir -p -- "${L_DIR}" "${L_LIC}"
 	cp -- rigs/*.rig "${L_DIR}/"
@@ -89,6 +90,9 @@ stage_assets() {
 	fi
 	if [[ -f "${L_RADE}/LICENSE-freedv-backend.txt" ]]; then
 		cp -- "${L_RADE}/LICENSE-freedv-backend.txt" "${L_LIC}/freedv-backend-LICENSE.txt"
+	fi
+	if [[ -f "${L_MBE}/LICENSE-mbelib.txt" ]]; then	# C4FM speech (2027-01-02)
+		cp -- "${L_MBE}/LICENSE-mbelib.txt" "${L_LIC}/mbelib-LICENSE.txt"
 	fi
 }
 

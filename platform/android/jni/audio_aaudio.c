@@ -20,6 +20,7 @@
 #include <aaudio/AAudio.h>
 #include <android/log.h>
 
+#include "core/c4fm.h"
 #include "core/fdv.h"
 #include "core/session.h"
 
@@ -36,6 +37,7 @@ static atomic_bool G_IN_ERR;
 static atomic_bool G_IN_LOST;
 static _Atomic(struct session *) G_SESSION;
 static atomic_bool G_FDV;	/* FreeDV RADE (core addition 91): its speech mixed in, its modem in place of the mic */
+static atomic_bool G_C4FM;	/* C4FM receive (core addition 96, 2027-01-02): its speech mixed in */
 
 // Callbacks running now: a detach (a reconnect, 2026-11-18) waits until none uses the
 // session it takes away. Counted before the session is looked at
@@ -53,6 +55,8 @@ static aaudio_data_callback_result_t out_cb(AAudioStream *st, void *ud, void *da
 		session_audio_read(s, data, (size_t)frames);
 		if (atomic_load_explicit(&G_FDV, memory_order_acquire))
 			fdv_audio_mix(data, (size_t)frames, AUDIO_AA_RATE);	/* the RADE speech */
+		if (atomic_load_explicit(&G_C4FM, memory_order_acquire))
+			c4fm_audio_mix(data, (size_t)frames, AUDIO_AA_RATE);
 	} else {
 		memset(data, 0, (size_t)frames * 2 * sizeof(float));	/* no session: silence */
 	}
@@ -293,4 +297,10 @@ bool audio_aa_capture_ok(void)
 void audio_aa_set_fdv(bool on)
 {
 	atomic_store_explicit(&G_FDV, on, memory_order_release);
+}
+
+// C4FM receive (core addition 96): its speech into the playback while on (2027-01-02)
+void audio_aa_set_c4fm(bool on)
+{
+	atomic_store_explicit(&G_C4FM, on, memory_order_release);
 }

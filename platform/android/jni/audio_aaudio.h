@@ -36,3 +36,6 @@ bool audio_aa_capture_ok(void);
 // FreeDV RADE (core addition 91, 2026-12-24): fdv_audio_mix / fdv_audio_capture called
 // from the callbacks while on
 void audio_aa_set_fdv(bool on);
+
+// C4FM receive (core addition 96, 2027-01-02): c4fm_audio_mix called while on
+void audio_aa_set_c4fm(bool on);

@@ -20,6 +20,7 @@
 
 #include "platform/android/jni/audio_aaudio.h"
 #include "platform/android/jni/fdv_app.h"
+#include "core/c4fm.h"
 #include "core/fdv.h"
 #include "core/fdv_reporter.h"
 #include "ui/ui.h"
@@ -605,7 +606,7 @@ static void *render_thread(void *arg)
 
 	lv_init();
 	lv_tick_set_cb(tick_ms);
-	fdv_app_init();	/* FreeDV RADE and Reporter with the app as host (2026-12-24) */
+	fdv_app_init();	/* FreeDV RADE and Reporter, C4FM receive, with the app as host (2026-12-24) */
 	start_session();
 
 	for (;;) {
@@ -621,7 +622,7 @@ static void *render_thread(void *arg)
 			if (G.activity != NULL)
 				ANativeActivity_finish(G.activity);
 		}
-		fdv_app_pass();	/* FreeDV: the RX tap to RADE, the reporter */
+		fdv_app_pass();	/* FreeDV and C4FM: the RX tap to them, the reporter */
 		if (G.s != NULL && !audio_aa_capture_ok())
 			tx_capture_lost(G.s);
 
@@ -632,7 +633,11 @@ static void *render_thread(void *arg)
 				next = C_FRAME_MS;
 		} else if (G.win == NULL) {
 			// No screen: nothing to draw, look again for handovers now and then
-			next = 250;
+			// (C4FM: a speech frame each 100 ms, its audio taken more often, 2027-01-02)
+			struct c4fm_status cs;
+
+			c4fm_get(&cs);
+			next = cs.running ? 50 : 250;
 		}
 
 		ALooper_pollOnce((int)next, NULL, NULL, NULL);
@@ -643,6 +648,7 @@ static void *render_thread(void *arg)
 		ui_release_ptt();
 	fdv_app_set_session(NULL);
 	fdvr_shutdown();
+	c4fm_shutdown();
 	fdv_shutdown();
 	audio_aa_close();
 	if (G.s != NULL)

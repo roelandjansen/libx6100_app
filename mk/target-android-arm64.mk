@@ -53,6 +53,27 @@ RADE_LIBS :=
 C_CXX_RT :=
 endif
 
+#
+# C4FM's speech (core addition 96, 2027-01-02): mbelib cross-built once by tools/mbe-build.sh
+# under $(BUILD)/mbe, linked into libradio.so. make MBE=0: without (call signs, modes and the
+# heard list, no speech)
+#
+MBE ?= 1
+
+ifeq ($(MBE),1)
+MBE_DIR := $(BUILD)/mbe
+MBE_LIBS := $(MBE_DIR)/install/lib/libmbe.a
+
+$(MBE_LIBS):
+	tools/mbe-build.sh $(MBE_DIR) "$(CC)" $(C_NDK_BIN)/llvm-ar >/dev/null
+
+$(OBJDIR)/core/c4fm.o: core/c4fm.c $(MBE_LIBS)
+	@mkdir -p -- $(dir $@)
+	$(CC) $(CFLAGS_COMMON) $(CFLAGS_TARGET) -DC4FM_MBE -isystem $(MBE_DIR)/install/include -c -o $@ $<
+else
+MBE_LIBS :=
+endif
+
 # The app's version for FreeDV Reporter's station list. The file changes only when the
 # version does (2026-12-31): make does not see a changed -D, and the 0.1 APK carried the
 # commit fdv_app.o was once compiled at
@@ -79,9 +100,9 @@ OUT := $(BUILD)/lib/arm64-v8a/libradio.so
 # (ndk-stack, llvm-symbolizer); the APK gets it stripped (2026-12-25: about 6 MB less)
 OUT_DEBUG := $(BUILD)/libradio-debug.so
 
-$(OUT_DEBUG): $(OBJS) $(RADE_LIBS)
+$(OUT_DEBUG): $(OBJS) $(RADE_LIBS) $(MBE_LIBS)
 	@mkdir -p -- $(dir $@)
-	$(CC) $(LDFLAGS_TARGET) -o $@ $(OBJS) $(RADE_LIBS) $(C_CXX_RT) $(LDLIBS_TARGET)
+	$(CC) $(LDFLAGS_TARGET) -o $@ $(OBJS) $(RADE_LIBS) $(MBE_LIBS) $(C_CXX_RT) $(LDLIBS_TARGET)
 
 $(OUT): $(OUT_DEBUG)
 	@mkdir -p -- $(dir $@)

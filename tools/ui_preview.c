@@ -3,7 +3,7 @@
 // Host preview of the operating screen: renders the UI with made-up radio
 // data into memory and writes it as a binary PPM.
 //
-//	ui-preview <font.ttf> <out.ppm> [width] [height] [mode|keypad|text|vol|tx|refuse1|refuse2|dv|dvrx|dvinfo|fdv]
+//	ui-preview <font.ttf> <out.ppm> [width] [height] [mode|keypad|text|vol|tx|refuse1|refuse2|dv|dvrx|dvinfo|fdv|c4fm|c4heard|lines]
 //	(UI_PREVIEW_MONO=<mono.ttf>: the monospace font the app uses on Android)
 //
 
@@ -15,6 +15,7 @@
 
 #include "lvgl.h"
 
+#include "core/c4fm.h"
 #include "core/rigfile.h"
 #include "ui/ui.h"
 #include "ui/ui_chooser.h"
@@ -238,7 +239,7 @@ static void fake_state(void)
 	rx->mode[0].valid = true;
 	rx->mode[0].num = 1;
 	rx->mode[0].filter = 2;
-	snprintf(rx->mode[0].name, sizeof(rx->mode[0].name), "USB");
+	snprintf(rx->mode[0].name, sizeof(rx->mode[0].name), "%s", getenv("UI_PREVIEW_C4FM") != NULL ? "FM" : "USB");
 	snprintf(rx->mode[0].filter_name, sizeof(rx->mode[0].filter_name), "FIL2");
 	if (G.dv) {
 		snprintf(G.st.model, sizeof(G.st.model), "IC-9700");
@@ -341,6 +342,28 @@ static void *read_file(const char *path, size_t *len)
 	return buf;
 }
 
+static void c4fm_play(const char *path)
+{
+	const struct c4fm_host h = { 0 };
+	int16_t in[480];
+	float x[480];
+	FILE *f = fopen(path, "rb");
+	size_t n;
+
+	if (f == NULL)
+		return;
+	c4fm_init(&h);
+	c4fm_start(0);
+	while ((n = fread(in, sizeof(in[0]), 480, f)) > 0) {
+		for (size_t i = 0; i < n; i++)
+			x[i] = (float)in[i] / 32768.0f;
+		c4fm_feed(x, n, 48000, 255);
+	}
+	fclose(f);
+	ui_poll();
+	lv_timer_handler();
+}
+
 int main(int argc, char **argv)
 {
 	struct ui_ops ops;
@@ -352,7 +375,7 @@ int main(int argc, char **argv)
 	int i;
 
 	if (argc < 3) {
-		fprintf(stderr, "usage: %s <font.ttf> <out.ppm> [width] [height] [mode|keypad|text|vol|tx|refuse1|refuse2|dv|dvrx|dvinfo|fdv]\n", argv[0]);
+		fprintf(stderr, "usage: %s <font.ttf> <out.ppm> [width] [height] [mode|keypad|text|vol|tx|refuse1|refuse2|dv|dvrx|dvinfo|fdv|c4fm|c4heard|lines]\n", argv[0]);
 		return EXIT_FAILURE;
 	}
 	G.w = argc > 3 ? (int32_t)strtol(argv[3], NULL, 10) : 480;
@@ -422,6 +445,10 @@ int main(int argc, char **argv)
 		lv_timer_handler();
 	}
 
+	// UI_PREVIEW_C4FM=raw 48 kHz 16-bit mono: C4FM receive on it, its lines and heard list (2027-01-02)
+	if (getenv("UI_PREVIEW_C4FM") != NULL)
+		c4fm_play(getenv("UI_PREVIEW_C4FM"));
+
 	if (strcmp(what, "mode") == 0) {
 		const char *names[8];
 		size_t k;
@@ -440,6 +467,10 @@ int main(int argc, char **argv)
 		ui_volume_open();
 	} else if (strcmp(what, "fdv") == 0) {
 		ui_fdv_menu_open();	/* FreeDV (2026-12-24): the menu; its lines over the spectrum need RADE running */
+	} else if (strcmp(what, "c4fm") == 0) {
+		ui_c4fm_menu_open();
+	} else if (strcmp(what, "c4heard") == 0) {
+		ui_c4fm_heard_open();
 	} else if (strcmp(what, "keypad") == 0) {
 		ui_keypad_open("F-INP (MHz)", NULL, NULL);
 	}

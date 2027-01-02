@@ -145,6 +145,8 @@ void ui_set_volume(uint8_t volume);
 void ui_set_rx_gain(unsigned int pct);	/* the RX gain in use, as the Volume popup shows it (2026-12-12) */
 void ui_volume_open(void);	/* the VOL long press: Volume, and RX gain where the ops have it */
 void ui_fdv_menu_open(void);	/* FreeDV RADE and Reporter (core additions 91 / 92): the menu, as from the Mode list */
+void ui_c4fm_menu_open(void);	/* C4FM receive (core addition 96): the menu, as from the Mode list */
+void ui_c4fm_heard_open(void);	/* its stations heard */
 void ui_release_ptt(void);
 void ui_ops_from_session(struct ui_ops *ops, struct session *s);
 void ui_set_ctx(void *ctx);	/* a new session for the same screen (reconnect) */
