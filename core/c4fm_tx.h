@@ -30,8 +30,8 @@
 #include "core/ysf_tx.h"
 #include "model/radio_state.h"
 
-#define C4FM_TX_LEVEL_DEFAULT	(-12)
-#define C4FM_TX_LEVEL_MIN	(-50)		/* -30 was too high for an IC-9700 at 50 % */
+#define C4FM_TX_LEVEL_DEFAULT	(-31)		/* with the LAN MOD Level at 50 %: errors from -27 up (IC-9700 to IC-705) */
+#define C4FM_TX_LEVEL_MIN	(-50)
 #define C4FM_TX_LEVEL_MAX	YSF_TX_LEVEL_MAX
 
 //
