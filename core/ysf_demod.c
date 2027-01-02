@@ -32,39 +32,41 @@
 #define C_KEPT		0.70f			/* the sync of a following frame */
 #define C_LOST		5			/* frames without it */
 
-// The equalizer: taps half a symbol apart, past symbols through three decays (what a high-pass
-// takes away is a decaying sum of the past), and the offset
+// The equalizer: taps half a symbol apart; the last symbols, each on its own (a steep filter rings that
+// long), and all past ones through five decays (what a high-pass takes away is a decaying sum of the past);
+// and the offset
 #define C_EQ_HALF	7
 #define C_EQ_TAPS	(2 * C_EQ_HALF + 1)
-#define C_EQ_PAST	5
+#define C_EQ_LAST	16
+#define C_EQ_SLOW	5
+#define C_EQ_PAST	(C_EQ_LAST + C_EQ_SLOW)
 #define C_EQ_N		(C_EQ_TAPS + C_EQ_PAST + 1)
 #define C_EQ_STEP	(YSF_SPS / 2)
 #define C_EQ_ROUNDS	4
+#define C_EQ_FROM	6			/* symbols: before these, what came earlier is still in them */
 #define C_GOOD		0.35f			/* an RMS error that tells the equalizer fits */
-#define C_KIND_SHIFT	8			/* samples a ready equalizer may be early or late */
+#define C_READS		8			/* bits of the FICH wrong, of 200: this equalizer does */
 #define C_MARGIN	(C_EQ_HALF * C_EQ_STEP + C_KNOWN_SHIFT)
 #define C_BUF		(3 * C_FRAME)
 
-// The ready equalizers
-#define C_KIND_CUTS	7			/* the lows cut: 12 dB an octave up to 48, in steps of 6 */
-#define C_KINDS		(3 * C_KIND_CUTS)	/* for the highs as sent, cut and raised */
-#define C_TOP_HZ	6000.0			/* raised up to here */
-#define C_SPEECH_HZ	3000.0			/* what a rig lets through at most */
-#define C_KIND_SKIP	4			/* symbols of the sync */
-#define C_KIND_TRIES	6			/* fitted to the frame, at most */
-#define C_READS		8			/* bits of the FICH wrong, of 200: this equalizer does */
-
 // The known start of a frame: the sync and the FICH
 #define C_KNOWN		(YSF_SYNC_SYMS + YSF_FICH_SYMS)
-#define C_KNOWN_FROM	6			/* symbols: before these, what came earlier is still in them */
 #define C_KNOWN_SHIFT	15			/* samples the equalizer may be early or late */
-#define C_FICHS		72			/* the headers tried */
+#define C_KNOWN_MAX	0.50f			/* the RMS error on the rest, worth a fit to the whole frame */
+#define C_FICHS		76			/* the headers tried */
 #define C_KNOWN_FAILS	4			/* in a row: from then on tried only every so many times, it takes long */
 
 // The IF
 #define C_IF_TAPS	61
 #define C_IF_BLOCK	2400			/* 50 ms: where the signal is, judged that often */
 #define C_IF_FULL_HZ	5000.0f			/* this deviation is 1.0 */
+
+// What came before a frame: the past at its first symbol, and the first symbol a fit may use (where the
+// past is not known, the first ones do not fit)
+struct before {
+	float past[C_EQ_PAST];
+	int from;
+};
 
 struct ysf_demod {
 	float rrc[C_TAPS];
@@ -112,14 +114,14 @@ struct ysf_demod {
 	float w[C_EQ_N];		/* the equalizer, kept from frame to frame */
 	int w_way;
 	int w_shift;			/* its place, from that of the sync */
+	int w_home;			/* where it was found: it moves with the clocks, not with the sync */
 	bool w_any;
 	bool w_good;
+	struct before before;		/* of the frame to come */
 	bool learned;			/* the last good one: where the next signal starts */
 	int learned_way;
 	int learned_shift;
 	float learned_w[C_EQ_N];
-	int kinds;			/* the ready equalizers */
-	float kind_w[C_KINDS][C_EQ_N];
 	int fichs;			/* the headers a frame is likely to have */
 	unsigned int fails;		/* the known start tried in vain, in a row */
 	int8_t fich[C_FICHS][C_KNOWN];
@@ -168,7 +170,7 @@ static double rrc_at(double t)		/* t in symbols */
 		(pi * t * (1.0 - 16.0 * b * b * t * t));
 }
 
-static void kinds_design(struct ysf_demod *d);
+static void before_none(struct ysf_demod *d);
 static void fichs_design(struct ysf_demod *d);
 
 struct ysf_demod *ysf_demod_new(void)
@@ -197,7 +199,6 @@ struct ysf_demod *ysf_demod_new(void)
 	for (int i = 0; i < C_IF_TAPS; i++)
 		d->if_taps[i] = (float)((double)d->if_taps[i] / sum);
 	lows_design(d);
-	kinds_design(d);
 	fichs_design(d);
 	ysf_demod_reset(d);
 	return d;
@@ -215,6 +216,7 @@ static void unlock(struct ysf_demod *d)
 	d->lost = 0;
 	d->w_good = false;
 	d->w_any = false;
+	before_none(d);
 }
 
 void ysf_demod_reset(struct ysf_demod *d)
@@ -343,18 +345,15 @@ static float slice(float y)
 	return y >= 2.0f ? 3.0f : y >= 0.0f ? 1.0f : y >= -2.0f ? -1.0f : -3.0f;
 }
 
-static const float C_DECAY[C_EQ_PAST] = { 0.50f, 0.75f, 0.88f, 0.95f, 0.985f };
-
-static void past_init(float *past)
-{
-	for (int k = 0; k < C_EQ_PAST; k++)
-		past[k] = 0.0f;
-}
+static const float C_DECAY[C_EQ_SLOW] = { 0.50f, 0.75f, 0.88f, 0.95f, 0.985f };
 
 static void past_add(float *past, float sym)
 {
-	for (int k = 0; k < C_EQ_PAST; k++)
-		past[k] = C_DECAY[k] * past[k] + (1.0f - C_DECAY[k]) * sym;
+	for (int k = C_EQ_LAST - 1; k > 0; k--)
+		past[k] = past[k - 1];
+	past[0] = sym;
+	for (int k = 0; k < C_EQ_SLOW; k++)
+		past[C_EQ_LAST + k] = C_DECAY[k] * past[C_EQ_LAST + k] + (1.0f - C_DECAY[k]) * sym;
 }
 
 static void row_of(const float *x, int i, const float *past, float *row)
@@ -367,13 +366,13 @@ static void row_of(const float *x, int i, const float *past, float *row)
 }
 
 // The frame with the equalizer w: symbols out, the sync's known ones fed back; the RMS error
-static float eq_run(const float *x, const float *w, float *sym)
+static float eq_run(const float *x, const struct before *b, const float *w, float *sym)
 {
 	float past[C_EQ_PAST];
 	float row[C_EQ_N];
 	float err = 0.0f;
 
-	past_init(past);
+	memcpy(past, b->past, sizeof(past));
 	for (int i = 0; i < YSF_FRAME_SYMS; i++) {
 		float y = 0.0f;
 		float s;
@@ -382,11 +381,27 @@ static float eq_run(const float *x, const float *w, float *sym)
 		for (int k = 0; k < C_EQ_N; k++)
 			y += w[k] * row[k];
 		s = i < YSF_SYNC_SYMS ? (float)ysf_sync[i] : slice(y);
-		err += (y - s) * (y - s);
+		if (i >= b->from)
+			err += (y - s) * (y - s);
 		past_add(past, s);
 		sym[i] = y;
 	}
-	return sqrtf(err / YSF_FRAME_SYMS);
+	return sqrtf(err / (float)(YSF_FRAME_SYMS - b->from));
+}
+
+// Nothing known of what came before the next frame
+static void before_none(struct ysf_demod *d)
+{
+	memset(d->before.past, 0, sizeof(d->before.past));
+	d->before.from = C_EQ_FROM;
+}
+
+// The next frame comes after this one
+static void before_is(struct ysf_demod *d, const float *sym)
+{
+	for (int i = 0; i < YSF_FRAME_SYMS; i++)
+		past_add(d->before.past, i < YSF_SYNC_SYMS ? (float)ysf_sync[i] : slice(sym[i]));
+	d->before.from = 0;
 }
 
 // Least squares: the sums (the upper half filled in) solved, held to w0 where they do not tell
@@ -424,22 +439,36 @@ static void eq_solve(double a[C_EQ_N][C_EQ_N + 1], const float *w0, float keep, 
 		w[k] = (float)a[k][C_EQ_N];
 }
 
+// The sums of the taps among each other at one place, symbols from..to: the same whatever the symbols are
+static void taps_sums(const float *x, int from, int to, double a[C_EQ_N][C_EQ_N + 1])
+{
+	memset(a, 0, sizeof(double[C_EQ_N][C_EQ_N + 1]));
+	for (int k = 0; k < C_EQ_TAPS; k++)
+		for (int i = from; i < to; i++) {
+			const float *at = &x[i * YSF_SPS + (k - C_EQ_HALF) * C_EQ_STEP];
+
+			for (int j = k; j < C_EQ_TAPS; j++)
+				a[k][j] += (double)(at[0] * at[(j - k) * C_EQ_STEP]);
+		}
+}
+
 // The equalizer that fits the frame's symbols best (least squares), held to w0 where the
-// frame does not tell
-static void eq_fit(const float *x, const float *sym, const float *w0, float keep, float *w)
+// frame does not tell; taps: its sums
+static void eq_fit(const float *x, const struct before *b, double taps[C_EQ_N][C_EQ_N + 1], const float *sym,
+	const float *w0, float keep, float *w)
 {
 	double a[C_EQ_N][C_EQ_N + 1];
 	float past[C_EQ_PAST];
 	float row[C_EQ_N];
 
-	memset(a, 0, sizeof(a));
-	past_init(past);
+	memcpy(a, taps, sizeof(a));
+	memcpy(past, b->past, sizeof(past));
 	for (int i = 0; i < YSF_FRAME_SYMS; i++) {
 		const float s = i < YSF_SYNC_SYMS ? (float)ysf_sync[i] : slice(sym[i]);
 
 		row_of(x, i, past, row);
-		for (int k = 0; k < C_EQ_N; k++) {
-			for (int j = k; j < C_EQ_N; j++)
+		for (int k = 0; k < C_EQ_N && i >= b->from; k++) {
+			for (int j = k > C_EQ_TAPS ? k : C_EQ_TAPS; j < C_EQ_N; j++)
 				a[k][j] += (double)(row[k] * row[j]);
 			a[k][C_EQ_N] += (double)(row[k] * s);
 		}
@@ -449,17 +478,19 @@ static void eq_fit(const float *x, const float *sym, const float *w0, float keep
 }
 
 // From w on, the frame's own fit in a few rounds
-static float eq_rounds(const float *x, float *w, float *sym)
+static float eq_rounds(const float *x, const struct before *b, float *w, float *sym)
 {
-	float err = eq_run(x, w, sym);
+	double taps[C_EQ_N][C_EQ_N + 1];
+	float err = eq_run(x, b, w, sym);
 
+	taps_sums(x, b->from, YSF_FRAME_SYMS, taps);
 	for (int r = 0; r < C_EQ_ROUNDS; r++) {
 		float w2[C_EQ_N];
 		float s2[YSF_FRAME_SYMS];
 		float e2;
 
-		eq_fit(x, sym, w, r == 0 ? 0.01f : 0.001f, w2);
-		e2 = eq_run(x, w2, s2);
+		eq_fit(x, b, taps, sym, w, r == 0 ? 0.01f : 0.001f, w2);
+		e2 = eq_run(x, b, w2, s2);
 		if (e2 >= err)
 			break;
 		err = e2;
@@ -467,160 +498,6 @@ static float eq_rounds(const float *x, float *w, float *sym)
 		memcpy(sym, s2, sizeof(s2));
 	}
 	return err;
-}
-
-//
-// A speech filter of a rig: the lows or the highs cut, 12 dB an octave (Butterworth)
-//
-
-static void second_order(float *x, int n, double hz, bool lows)
-{
-	const double w = 2.0 * (double)C_PI * hz / YSF_RATE;
-	const double al = sin(w) / sqrt(2.0);
-	const double b0 = (lows ? 1.0 + cos(w) : 1.0 - cos(w)) / 2.0 / (1.0 + al);
-	const double b1 = lows ? -2.0 * b0 : 2.0 * b0;
-	const double a1 = -2.0 * cos(w) / (1.0 + al);
-	const double a2 = (1.0 - al) / (1.0 + al);
-	double z0 = 0.0;
-	double z1 = 0.0;
-
-	for (int i = 0; i < n; i++) {
-		const double in = (double)x[i];
-		const double out = b0 * in + z0;
-
-		z0 = b1 * in - a1 * out + z1;
-		z1 = b0 * in - a2 * out;
-		x[i] = (float)out;
-	}
-}
-
-//
-// Ready equalizers (addition 99, 2027-01-03). Two rigs in a row, the transmitter's speech filters and
-// the receiver's, leave the sync to be found but too little of the rest for the equalizer to start
-// from by the level alone. So some are made beforehand, each from a signal of known symbols sent
-// through such a path: the highs as they were, cut by a de-emphasis or raised by a pre-emphasis,
-// and the lows cut at 12 to 48 dB an octave. The one that fits a frame best is where its own
-// fit starts
-//
-
-static void kinds_design(struct ysf_demod *d)
-{
-	enum { LEAD = 40, SYMS = LEAD + YSF_FRAME_SYMS + 20, N = SYMS * YSF_SPS };
-	float sym[SYMS];
-	float *sent = calloc(3 * N, sizeof(*sent));
-	float *x;
-	float *y;
-	uint32_t seed = 0x1357u;
-
-	d->kinds = 0;
-	if (sent == NULL)
-		return;
-	x = sent + N;
-	y = x + N;
-	for (int i = 0; i < SYMS; i++) {
-		seed = seed * 1103515245u + 12345u;
-		sym[i] = i >= LEAD && i < LEAD + YSF_SYNC_SYMS ? (float)ysf_sync[i - LEAD] : (float)(int)((seed >> 20) & 3u) * 2.0f - 3.0f;
-	}
-	for (int i = 0; i < SYMS; i++)
-		for (int k = 0; k < C_TAPS; k++)
-			if (i * YSF_SPS + k < N)
-				sent[i * YSF_SPS + k] += sym[i] * d->rrc[k];
-
-	for (int kind = 0; kind < C_KINDS; kind++) {
-		const int highs = kind / C_KIND_CUTS;		/* as sent, cut, raised */
-		const int cuts = kind % C_KIND_CUTS + 2;	/* of 6 dB */
-		const double a = exp(-2.0 * (double)C_PI * C_CUT_HZ / YSF_RATE);
-		const double b = exp(-2.0 * (double)C_PI * C_TOP_HZ / YSF_RATE);
-		const float none[C_EQ_N] = { 0 };
-		float clear = -1.0f;
-		int at = 0;
-		double was = 0.0;
-		double low = 0.0;
-
-		// The highs, the lows, and the receiver's own filter
-		for (int i = 0; i < N; i++) {
-			const double in = (double)sent[i];
-
-			if (highs == 1) {
-				low = a * low + (1.0 - a) * in;
-				x[i] = (float)low;
-			} else if (highs == 2) {		/* raised up to C_TOP_HZ */
-				low = b * low + (1.0 - b) * (in - a * was) / (1.0 - a);
-				was = in;
-				x[i] = (float)low;
-			} else {
-				x[i] = (float)in;
-			}
-		}
-		for (int k = 0; k + 1 < cuts; k += 2)
-			second_order(x, N, C_CUT_HZ, true);
-		if (cuts % 2 != 0) {
-			low = 0.0;
-			for (int i = 0; i < N; i++) {
-				low = a * low + (1.0 - a) * (double)x[i];
-				x[i] = (float)((double)x[i] - low);
-			}
-		}
-		second_order(x, N, C_SPEECH_HZ, false);
-		second_order(x, N, C_SPEECH_HZ, false);
-		for (int i = C_TAPS - 1; i < N; i++) {
-			float s = 0.0f;
-
-			for (int k = 0; k < C_TAPS; k++)
-				s += d->rrc[k] * x[i - C_TAPS + 1 + k];
-			y[i] = s;
-		}
-		// In step as a received one: where its sync is the clearest, as it is or the de-emphasis undone
-		for (int s = -C_TAPS / 4; s <= C_TAPS / 2; s++) {
-			const int from = LEAD * YSF_SPS + C_TAPS - 1 + s;
-			float v[YSF_SYNC_SYMS * YSF_SPS];
-			float c;
-
-			for (int i = 0; i < YSF_SYNC_SYMS * YSF_SPS; i++)
-				v[i] = y[from + i] - (float)a * y[from + i - 1];
-			c = fmaxf(fabsf(sync_at(&y[from], NULL, NULL)), fabsf(sync_at(v, NULL, NULL)));
-			if (c > clear) {
-				clear = c;
-				at = from;
-			}
-		}
-		eq_fit(&y[at], &sym[LEAD], none, 1e-5f, d->kind_w[kind]);
-		d->kinds++;
-	}
-	free(sent);
-}
-
-// A ready equalizer at a place: its level by the sync, then the whole frame. The sync's first symbols
-// still have what came before them in them
-static float kind_run(const float *x, const float *ready, float *w, float *sym)
-{
-	float past[C_EQ_PAST];
-	float row[C_EQ_N];
-	float tt = 1e-12f;
-	float ts = 0.0f;
-	float g;
-
-	past_init(past);
-	for (int i = 0; i < YSF_SYNC_SYMS; i++) {
-		float t = 0.0f;
-		float f = (float)ysf_sync[i];
-
-		row_of(x, i, past, row);
-		for (int k = 0; k < C_EQ_TAPS; k++)
-			t += ready[k] * row[k];
-		for (int k = C_EQ_TAPS; k < C_EQ_N - 1; k++)
-			f -= ready[k] * row[k];
-		if (i >= C_KIND_SKIP) {
-			tt += t * t;
-			ts += t * f;
-		}
-		past_add(past, (float)ysf_sync[i]);
-	}
-	g = ts / tt;
-	for (int k = 0; k < C_EQ_N; k++)
-		w[k] = k < C_EQ_TAPS ? g * ready[k] : ready[k];
-	w[C_EQ_N - 1] = 0.0f;
-	return eq_run(x, w, sym);
 }
 
 // One start for the equalizer tried: better than what the frame has so far, it is taken
@@ -631,7 +508,7 @@ static void eq_try(struct ysf_demod *d, int way, int shift, const float *w0, str
 	float e;
 
 	memcpy(w, w0, sizeof(w));
-	e = eq_rounds(&d->buf[way][d->start + shift], w, s);
+	e = eq_rounds(&d->buf[way][d->start + shift], &d->before, w, s);
 	if (e >= f->err)
 		return;
 	f->err = e;
@@ -640,55 +517,10 @@ static void eq_try(struct ysf_demod *d, int way, int shift, const float *w0, str
 	memcpy(best, w, sizeof(w));
 	memcpy(f->sym, s, sizeof(s));
 }
-
-// The ready equalizers, each a little early and late too. An equalizer's error alone is no judge
-// of it: a wrong one may talk itself into a small one. The frame's own check (FICH) is: the
-// first, from the most likely on, whose frame can be read is taken, else none
-static void kinds_try(struct ysf_demod *d, struct ysf_demod_frame *f, float *best)
-{
-	float err[C_KINDS];
-	int at[C_KINDS] = { 0 };
-	float w[C_EQ_N];
-	float s[YSF_FRAME_SYMS];
-
-	for (int k = 0; k < d->kinds; k++) {
-		err[k] = 1e9f;
-		for (int shift = -C_KIND_SHIFT; shift <= C_KIND_SHIFT; shift += 2) {
-			const float e = kind_run(&d->buf[0][d->start + shift], d->kind_w[k], w, s);
-
-			if (e < err[k]) {
-				err[k] = e;
-				at[k] = shift;
-			}
-		}
-	}
-	for (int tries = 0; tries < C_KIND_TRIES && tries < d->kinds; tries++) {
-		const float *x;
-		float e;
-		int k = 0;
-
-		for (int i = 1; i < d->kinds; i++)
-			if (err[i] < err[k])
-				k = i;
-		err[k] = 1e10f;
-		x = &d->buf[0][d->start + at[k]];
-		(void)kind_run(x, d->kind_w[k], w, s);
-		e = eq_rounds(x, w, s);
-		if (ysf_fich_errs(s) < 0)
-			continue;
-		f->err = e;
-		d->w_way = 0;
-		d->w_shift = at[k];
-		memcpy(best, w, sizeof(w));
-		memcpy(f->sym, s, sizeof(s));
-		return;
-	}
-}
-
 //
 // The known start of a frame (addition 100, 2027-01-03). The sync's 20 symbols are too few to fit an
-// equalizer to, and the ready ones do not cover every rig's filters: steep ones, with the delays
-// that go with them, left a clean signal unread for a long time. After the sync comes the FICH, 100
+// equalizer to, least of all through two rigs in a row, the transmitter's speech filters and the
+// receiver's: a clean signal was left unread for a long time. After the sync comes the FICH, 100
 // symbols that say little: which frame of how many, and of what kind. So there are a few dozen
 // possible ones, and with the right one 120 symbols are known. The equalizer is fitted to these;
 // how well it then does on the rest of the frame, which it has not seen, tells the right one
@@ -696,14 +528,14 @@ static void kinds_try(struct ysf_demod *d, struct ysf_demod_frame *f, float *bes
 
 static void fichs_design(struct ysf_demod *d)
 {
-	// DN and VW, direct and from a room; of 7 and of 8 frames, and their headers
+	// DN and VW, direct and from a room; of 7 and of 8 frames, their headers and ends
 	for (int k = 0; k < 4; k++)
 		for (int ft = 7; ft >= 6; ft--)
-			for (int fn = -1; fn <= ft && d->fichs < C_FICHS; fn++) {
+			for (int fn = -2; fn <= ft && d->fichs < C_FICHS; fn++) {
 				struct ysf_fich f = { .ft = (uint8_t)ft };
 				int8_t sym[YSF_FRAME_SYMS];
 
-				f.fi = fn < 0 ? YSF_FI_HEADER : YSF_FI_COMM;
+				f.fi = fn == -2 ? YSF_FI_TERM : fn == -1 ? YSF_FI_HEADER : YSF_FI_COMM;
 				f.fn = fn < 0 ? 0 : (uint8_t)fn;
 				f.dt = k < 2 ? YSF_DT_VD2 : YSF_DT_VW;
 				f.voip = k % 2 != 0;
@@ -713,14 +545,14 @@ static void fichs_design(struct ysf_demod *d)
 }
 
 // The RMS error on what follows the known start; given up as soon as it cannot stay below most
-static float eq_rest(const float *x, const float *w, const float *known, float most)
+static float eq_rest(const float *x, const struct before *b, const float *w, const float *known, float most)
 {
 	const float stop = most * most * (YSF_FRAME_SYMS - C_KNOWN);
 	float past[C_EQ_PAST];
 	float row[C_EQ_N];
 	float err = 0.0f;
 
-	past_init(past);
+	memcpy(past, b->past, sizeof(past));
 	for (int i = 0; i < C_KNOWN; i++)
 		past_add(past, known[i]);
 	for (int i = C_KNOWN; i < YSF_FRAME_SYMS && err < stop; i++) {
@@ -737,19 +569,6 @@ static float eq_rest(const float *x, const float *w, const float *known, float m
 	return sqrtf(err / (YSF_FRAME_SYMS - C_KNOWN));
 }
 
-// What the headers have in common: the taps among each other, at one place
-static void known_taps(const float *x, double a[C_EQ_N][C_EQ_N + 1])
-{
-	memset(a, 0, sizeof(double[C_EQ_N][C_EQ_N + 1]));
-	for (int k = 0; k < C_EQ_TAPS; k++)
-		for (int i = C_KNOWN_FROM; i < C_KNOWN; i++) {
-			const float *at = &x[i * YSF_SPS + (k - C_EQ_HALF) * C_EQ_STEP];
-
-			for (int j = k; j < C_EQ_TAPS; j++)
-				a[k][j] += (double)(at[0] * at[(j - k) * C_EQ_STEP]);
-		}
-}
-
 static void known_try(struct ysf_demod *d, struct ysf_demod_frame *f, float *best)
 {
 	enum { OWN = C_EQ_N + 1 - C_EQ_TAPS, SHIFTS = 2 * C_KNOWN_SHIFT / C_EQ_STEP + 1 };
@@ -759,7 +578,7 @@ static void known_try(struct ysf_demod *d, struct ysf_demod_frame *f, float *bes
 	double a[C_EQ_N][C_EQ_N + 1];
 	float fit[2][C_EQ_N];
 	float s[YSF_FRAME_SYMS];
-	float least[2] = { C_GOOD, C_GOOD };
+	float least[2] = { C_KNOWN_MAX, C_KNOWN_MAX };
 	int at[2] = { 0, 0 };
 	int use;
 	float e;
@@ -769,21 +588,21 @@ static void known_try(struct ysf_demod *d, struct ysf_demod_frame *f, float *bes
 		return;
 	}
 	for (int i = 0; i < SHIFTS; i++)
-		known_taps(&d->buf[0][d->start - C_KNOWN_SHIFT + i * C_EQ_STEP], taps[i]);
+		taps_sums(&d->buf[0][d->start - C_KNOWN_SHIFT + i * C_EQ_STEP], d->before.from, C_KNOWN, taps[i]);
 	for (int k = 0; k < d->fichs; k++) {
 		float known[C_KNOWN];
 		float own[C_KNOWN][OWN];	/* this header's: the past, the offset and the symbol itself */
 		double oo[OWN][OWN] = { { 0.0 } };
 		float past[C_EQ_PAST];
 
-		past_init(past);
+		memcpy(past, d->before.past, sizeof(past));
 		for (int i = 0; i < C_KNOWN; i++) {
 			known[i] = (float)d->fich[k][i];
 			memcpy(own[i], past, sizeof(past));
 			own[i][C_EQ_PAST] = 1.0f;
 			own[i][C_EQ_PAST + 1] = known[i];
 			past_add(past, known[i]);
-			for (int r = 0; r < OWN && i >= C_KNOWN_FROM; r++)
+			for (int r = 0; r < OWN && i >= d->before.from; r++)
 				for (int c = r; c < OWN; c++)
 					oo[r][c] += (double)(own[i][r] * own[i][c]);
 		}
@@ -796,7 +615,7 @@ static void known_try(struct ysf_demod *d, struct ysf_demod_frame *f, float *bes
 			for (int r = 0; r < C_EQ_TAPS; r++) {
 				float sum[OWN] = { 0.0f };
 
-				for (int i = C_KNOWN_FROM; i < C_KNOWN; i++) {
+				for (int i = d->before.from; i < C_KNOWN; i++) {
 					const float v = x[i * YSF_SPS + (r - C_EQ_HALF) * C_EQ_STEP];
 
 					for (int c = 0; c < OWN; c++)
@@ -808,12 +627,12 @@ static void known_try(struct ysf_demod *d, struct ysf_demod_frame *f, float *bes
 			for (int r = 0; r < OWN - 1; r++)
 				for (int c = r; c < OWN; c++)
 					a[C_EQ_TAPS + r][C_EQ_TAPS + c] = oo[r][c];
-			for (int t = 0; t < 2 && (t == 0 || least[0] >= C_GOOD); t++) {
+			for (int t = 0; t < 2 && (t == 0 || least[0] >= C_KNOWN_MAX); t++) {
 				double b[C_EQ_N][C_EQ_N + 1];
 
 				memcpy(b, a, sizeof(b));
 				eq_solve(b, none, C_KEEP[t], w);
-				e = eq_rest(x, w, known, least[t]);
+				e = eq_rest(x, &d->before, w, known, least[t]);
 				if (e < least[t]) {
 					least[t] = e;
 					at[t] = shift;
@@ -822,14 +641,16 @@ static void known_try(struct ysf_demod *d, struct ysf_demod_frame *f, float *bes
 			}
 		}
 	}
-	use = least[0] < C_GOOD ? 0 : 1;
-	if (least[use] >= C_GOOD) {
+	use = least[0] < C_KNOWN_MAX ? 0 : 1;
+	e = 1e9f;
+	if (least[use] < C_KNOWN_MAX)
+		e = eq_rounds(&d->buf[0][d->start + at[use]], &d->before, fit[use], s);
+	if (e >= C_GOOD || ysf_fich_errs(s) < 0) {
 		d->fails++;
 		return;
 	}
 	d->fails = 0;
-	e = eq_rounds(&d->buf[0][d->start + at[use]], fit[use], s);
-	if (e >= f->err)
+	if (e >= f->err && ysf_fich_errs(f->sym) >= 0)
 		return;
 	f->err = e;
 	d->w_way = 0;
@@ -870,19 +691,44 @@ static void frame_symbols(struct ysf_demod *d, struct ysf_demod_frame *f)
 		w[C_EQ_N - 1] = -mid / gain;
 		eq_try(d, k, 0, w, f, best);
 	}
-	if (!d->is_if && !reads && f->err >= C_GOOD && ysf_fich_errs(f->sym) < 0)
-		kinds_try(d, f, best);
 	errs = ysf_fich_errs(f->sym);
-	if (!d->is_if && !reads && f->err >= C_GOOD && (errs < 0 || errs > C_READS))
+	// A wrong equalizer may talk itself into a small error: whether the FICH can be read tells
+	if (!d->is_if && !reads && (errs < 0 || (f->err >= C_GOOD && errs > C_READS)))
 		known_try(d, f, best);
-	d->w_good = f->err < C_GOOD;
+	d->w_good = f->err < C_GOOD && (d->is_if || ysf_fich_errs(f->sym) >= 0);
+	if (!d->w_any || d->w_way != way || d->w_shift != shift)
+		d->w_home = d->w_shift;
 	d->w_any = true;
 	memcpy(d->w, best, sizeof(best));
+	if (d->w_good)
+		before_is(d, f->sym);
+	else
+		before_none(d);
 	if (d->w_good && f->sure) {
 		d->learned = true;
 		d->learned_way = d->w_way;
 		d->learned_shift = d->w_shift;
 		memcpy(d->learned_w, best, sizeof(best));
+	}
+}
+
+// The sync was found a few samples from where it was expected: most of that is its own uncertainty, so
+// the equalizer stays where it was (a sharp one does not stand a sample). Where the clocks differ it
+// does get away from it in the end: a whole tap at a time it comes back, the taps moved along
+static void keep_place(struct ysf_demod *d, int moved)
+{
+	if (!d->w_any)
+		return;
+	d->w_shift -= moved;
+	while (d->w_shift - d->w_home >= C_EQ_STEP) {
+		memmove(&d->w[1], &d->w[0], (C_EQ_TAPS - 1) * sizeof(d->w[0]));
+		d->w[0] = 0.0f;
+		d->w_shift -= C_EQ_STEP;
+	}
+	while (d->w_shift - d->w_home <= -C_EQ_STEP) {
+		memmove(&d->w[0], &d->w[1], (C_EQ_TAPS - 1) * sizeof(d->w[0]));
+		d->w[C_EQ_TAPS - 1] = 0.0f;
+		d->w_shift += C_EQ_STEP;
 	}
 }
 
@@ -967,6 +813,7 @@ static void follow(struct ysf_demod *d, ysf_demod_cb frame, void *ud)
 	}
 	f.sure = best >= C_KEPT;
 	if (f.sure) {
+		keep_place(d, at - d->start);
 		d->start = at;
 		d->lost = 0;
 	} else {

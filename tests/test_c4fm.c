@@ -199,7 +199,7 @@ static double rrc(double t)
 		(C_PI * t * (1.0 - 16.0 * b * b * t * t));
 }
 
-enum path { PATH_FLAT, PATH_SPEECH, PATH_RIGS, PATH_STEEP, PATH_IF };
+enum path { PATH_FLAT, PATH_SPEECH, PATH_RIGS, PATH_STEEP, PATH_HIGHER, PATH_IF };
 
 // The lows cut as a rig does for speech: 12 dB an octave below 300 Hz
 static double cut_lows(double x, double z[2])
@@ -214,12 +214,12 @@ static double cut_lows(double x, double z[2])
 	return y;
 }
 
-// Steep ones, 200 to 3000 Hz at 36 dB an octave (Butterworth), with the delays that go with them
-static double steep(double x, double z[6][2])
+// Steep ones, from low to 3000 Hz at 36 dB an octave (Butterworth), with the delays that go with them
+static double steep(double x, double low, double z[6][2])
 {
 	for (int i = 0; i < 6; i++) {
 		const bool lows = i < 3;
-		const double w = 2.0 * C_PI * (lows ? 200.0 : 3000.0) / YSF_RATE;
+		const double w = 2.0 * C_PI * (lows ? low : 3000.0) / YSF_RATE;
 		const double al = sin(w) * cos(C_PI * (2 * (i % 3) + 1) / 12.0);
 		const double b0 = (lows ? 1.0 + cos(w) : 1.0 - cos(w)) / 2.0 / (1.0 + al);
 		const double b1 = lows ? -2.0 * b0 : 2.0 * b0;
@@ -299,9 +299,11 @@ static size_t make_over(const char *call, enum path path)
 			de = a * de + (1.0 - a) * x;
 			x = cut_lows(de, cut[2]);
 		}
-		if (path == PATH_STEEP) {		/* two rigs with steep ones */
-			de = a * de + (1.0 - a) * steep(x, edge[0]);
-			x = steep(de, edge[1]);
+		if (path == PATH_STEEP || path == PATH_HIGHER) {		/* two rigs with steep ones */
+			const double low = path == PATH_STEEP ? 200.0 : 400.0;
+
+			de = a * de + (1.0 - a) * steep(x, low, edge[0]);
+			x = steep(de, low, edge[1]);
 		}
 		G_PCM[n] = (float)x;
 	}
@@ -506,6 +508,7 @@ int main(void)
 	test_over("DL0XYZ", PATH_IF, 0);
 	test_over("PA1RIG", PATH_RIGS, 0);
 	test_over("ON4ALL", PATH_STEEP, 1);
+	test_over("F4RIG", PATH_HIGHER, 0);
 	test_noise();
 	test_record();
 	test_signal(48000, -12, false, false, RIG_FLAT);
