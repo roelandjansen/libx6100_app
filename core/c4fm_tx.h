@@ -31,7 +31,7 @@
 #include "model/radio_state.h"
 
 #define C4FM_TX_LEVEL_DEFAULT	(-12)
-#define C4FM_TX_LEVEL_MIN	(-30)
+#define C4FM_TX_LEVEL_MIN	(-50)		/* -30 was too high for an IC-9700 at 50 % */
 #define C4FM_TX_LEVEL_MAX	YSF_TX_LEVEL_MAX
 
 //
