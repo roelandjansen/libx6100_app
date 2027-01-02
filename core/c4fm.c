@@ -11,16 +11,13 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/c4fm_voc.h"
 #include "core/resample.h"
 #include "core/udp_socket.h"	/* clock_mono_ms */
 #include "core/ysf_demod.h"
 #include "core/ysf_frame.h"
 
-#ifdef C4FM_MBE
-#include <mbelib.h>
-#endif
-
-#define C_SPEECH_N	160		/* 20 ms at the vocoder's 8 kHz */
+#define C_SPEECH_N	C4FM_VOC_N	/* 20 ms at the vocoder's 8 kHz */
 #define C_SPEECH_RATE	8000
 #define C_OUT_RATE	48000
 #define C_SPK		(C_OUT_RATE / 2)	/* 500 ms for the playback mix; more is dropped */
@@ -63,11 +60,6 @@ static struct {
 	//
 	struct resampler out;
 	float speech_level;		/* the station's, RMS */
-#ifdef C4FM_MBE
-	mbe_parms cur;
-	mbe_parms prev;
-	mbe_parms prev_enh;
-#endif
 	float spk[C_SPK];
 	_Atomic size_t spk_w;		/* samples written, ever */
 	_Atomic size_t spk_r;		/* samples read, ever */
@@ -121,18 +113,9 @@ static void spk_put(const float *v, size_t n)
 	atomic_store_explicit(&G.spk_w, w + n, memory_order_release);
 }
 
-#ifdef C4FM_MBE
-
-// Where the 72 bits of a V/D mode 1 voice frame go in mbelib's ambe_fr (DSD's table, Copyright
-// (C) 2010 DSD Author, ISC licence): word and bit of the first and the second bit of a symbol
-static const uint8_t C_W1[36] = { 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2 };
-static const uint8_t C_B1[36] = { 23, 10, 22, 9, 21, 8, 20, 7, 19, 6, 18, 5, 17, 4, 16, 3, 15, 2, 14, 1, 13, 0, 12, 10, 11, 9, 10, 8, 9, 7, 8, 6, 7, 5, 6, 4 };
-static const uint8_t C_W2[36] = { 0, 2, 0, 2, 0, 2, 0, 2, 0, 3, 0, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3 };
-static const uint8_t C_B2[36] = { 5, 3, 4, 2, 3, 1, 2, 0, 1, 13, 0, 12, 22, 11, 21, 10, 20, 9, 19, 8, 18, 7, 17, 6, 16, 5, 15, 4, 14, 3, 13, 2, 12, 1, 11, 0 };
-
 static void speech_reset(void)
 {
-	mbe_initMbeParms(&G.cur, &G.prev, &G.prev_enh);
+	c4fm_voc_decode_reset();
 	G.speech_level = 0.0f;
 }
 
@@ -140,41 +123,15 @@ static void speech_frame(const struct ysf_voice *v)
 {
 	float pcm[C_SPEECH_N];
 	float out[C_SPEECH_N * C_OUT_RATE / C_SPEECH_RATE + 64];
-	char d[88];
-	char es[128];		/* a mark for each corrected bit, and then some */
-	int errs = 0;
-	int errs2 = v->errs < 64 ? v->errs : 64;
 	float sq = 0.0f;
 	float g;
 	size_t n;
 
-	if (v->kind == YSF_VOICE_AMBE72) {
-		char fr[4][24] = { { 0 } };
-		char ad[49];
-
-		for (int i = 0; i < 36; i++) {
-			fr[C_W1[i]][C_B1[i]] = (char)v->bit[2 * i];
-			fr[C_W2[i]][C_B2[i]] = (char)v->bit[2 * i + 1];
-		}
-		mbe_processAmbe3600x2450Framef(pcm, &errs, &errs2, es, fr, ad, &G.cur, &G.prev, &G.prev_enh, 3);
-	} else if (v->kind == YSF_VOICE_AMBE49) {
-		for (int i = 0; i < 49; i++)
-			d[i] = (char)v->bit[i];
-		// Two of three right is corrected; mbelib repeats the last frame over three wrong: a
-		// third of the bits it was made for are seen here
-		errs2 = errs2 > 12 ? 4 : 0;
-		mbe_processAmbe2450Dataf(pcm, &errs, &errs2, es, d, &G.cur, &G.prev, &G.prev_enh, 3);
-	} else {
-		for (int i = 0; i < 88; i++)
-			d[i] = (char)v->bit[i];
-		mbe_processImbe4400Dataf(pcm, &errs, &errs2, es, d, &G.cur, &G.prev, &G.prev_enh, 3);
-	}
-
-	// mbelib gives a seventh of 16 bits. Its level, followed while there is speech
-	for (int i = 0; i < C_SPEECH_N; i++) {
-		pcm[i] *= 7.0f / 32768.0f;
+	if (!c4fm_voc_decode(v, pcm))
+		return;
+	// Its level, followed while there is speech
+	for (int i = 0; i < C_SPEECH_N; i++)
 		sq += pcm[i] * pcm[i];
-	}
 	sq = sqrtf(sq / C_SPEECH_N);
 	if (sq > 0.01f)
 		G.speech_level = G.speech_level <= 0.0f ? sq : G.speech_level + (sq > G.speech_level ? 0.2f : 0.01f) * (sq - G.speech_level);
@@ -189,26 +146,9 @@ static void speech_frame(const struct ysf_voice *v)
 	spk_put(out, n);
 }
 
-#else
-
-static void speech_reset(void)
-{
-}
-
-static void speech_frame(const struct ysf_voice *v)
-{
-	(void)v;
-}
-
-#endif
-
 bool c4fm_has_voice(void)
 {
-#ifdef C4FM_MBE
-	return true;
-#else
-	return false;
-#endif
+	return c4fm_voc_can_decode();
 }
 
 void c4fm_audio_mix(float *stereo, size_t frames, uint32_t rate)
@@ -442,7 +382,7 @@ int c4fm_start(int rx)
 	atomic_store(&G.spk_w, 0);
 	if (c4fm_has_voice() && G_HOST.audio_hook != NULL)
 		G_HOST.audio_hook(true, G_HOST.ud);
-	say("C4FM: receiving on %s%s", G.st.rx == 0 ? "MAIN" : "SUB", c4fm_has_voice() ? "" : " (no speech: built without mbelib)");
+	say("C4FM: receiving on %s%s", G.st.rx == 0 ? "MAIN" : "SUB", c4fm_has_voice() ? "" : " (no speech: built without the vocoder)");
 	return 0;
 }
 

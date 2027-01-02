@@ -320,7 +320,12 @@ size_t tx_audio_pump(struct tx_audio *t, tx_audio_emit emit, void *ctx)
 			break;
 
 		if ((own = atomic_load_explicit(&t->source, memory_order_acquire)) != NULL) {
-			own->fill(own->ud, t->in, t->block_in, t->cap_rate);	/* addition 97 */
+			// Addition 97; 98: the mic as it would have gone is there to be used
+			const float g = atomic_load(&t->mute) ? 0.0f : gain;
+
+			for (i = 0; i < t->block_in; i++)
+				t->in[i] = t->ring[(tail + i) & C_RING_MASK] * g;
+			own->fill(own->ud, t->in, t->block_in, t->cap_rate);
 		} else if (atomic_load(&t->tone)) {
 			// Test tone: the capture is used up as ever, a fixed sine goes out
 			const float dph = C_TWO_PI * TX_AUDIO_TONE_HZ / (float)t->cap_rate;

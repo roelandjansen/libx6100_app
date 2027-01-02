@@ -35,11 +35,13 @@
 
 //
 // Addition 97 (2027-01-02): a signal made here in place of the mic (the C4FM test signal), as it
-// is: no mic gain, no mute. fill runs on the network thread; the struct stays the caller's
+// is: no mic gain, no mute. fill runs on the network thread; the struct stays the caller's.
+// Addition 98 (2027-01-02): buf holds the mic on entry, with its gain and mute, for a signal made
+// of it (C4FM speech)
 //
 
 struct tx_audio_source {
-	void (*fill)(void *ud, float *out, size_t n, uint32_t rate);
+	void (*fill)(void *ud, float *buf, size_t n, uint32_t rate);
 	void *ud;
 };
 

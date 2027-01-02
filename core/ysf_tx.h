@@ -3,8 +3,8 @@
 // Yaesu System Fusion, C4FM, the other way (core addition 97, 2027-01-02): frames made from
 // call signs and voice bits, the inverse of ysf_frame.h (same sources, hence this file's
 // licence), and a test signal as audio for a rig's FM modulator: 4800 symbols/s, four
-// levels, root raised cosine 0.2. No vocoder: the test signal's voice frames are AMBE+2's
-// silence.
+// levels, root raised cosine 0.2. The voice comes from the caller (addition 98); without it
+// the frames are AMBE+2's silence.
 //
 
 #pragma once
@@ -27,7 +27,8 @@ void ysf_tx_header(int8_t sym[YSF_FRAME_SYMS], const char *dst, const char *src,
 void ysf_tx_vd2(int8_t sym[YSF_FRAME_SYMS], const char *text, const uint8_t voice[YSF_VOICE_MAX][49]);
 
 //
-// The test signal: a run-in, a header, DN frames from call to all, a terminator
+// An over as audio, the test signal or speech: a run-in, a header, DN frames from call to all,
+// a terminator
 //
 
 #define YSF_TX_LEVEL_MAX	(-6)		/* dB: the highest without clipping (the peaks are 5 dB over the outer symbols) */
@@ -40,7 +41,11 @@ struct ysf_tx_opt {
 	int level_db;		/* the outer symbols (+-3), dB under full scale */
 	bool invert;		/* upside down */
 	bool deemph;		/* the highs taken down 6 dB an octave above 300 Hz, for a rig that raises them: needs more level */
-	int frames;		/* of 100 ms between header and terminator */
+	int frames;		/* without voice: of 100 ms between header and terminator */
+	// The voice of the next DN frame, five frames of 20 ms; false: the over ends. Called from
+	// ysf_tx_fill, once in 100 ms. NULL: frames of silence
+	bool (*voice)(void *ud, uint8_t voice[YSF_VOICE_MAX][49]);
+	void *ud;
 };
 
 struct ysf_tx {
@@ -53,6 +58,8 @@ struct ysf_tx {
 	//
 	int8_t sym[YSF_FRAME_SYMS];	/* the frame being sent */
 	int frame;			/* its number: 0 the header */
+	bool last;			/* it is the terminator */
+	bool over;			/* that is out */
 	int at;				/* the next symbol in it */
 	int run_in;			/* symbols of the run-in to go */
 	int tail;			/* symbols of nothing after it, for the filter */

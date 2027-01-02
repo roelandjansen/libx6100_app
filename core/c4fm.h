@@ -2,7 +2,7 @@
 //
 // C4FM receive (core addition 96, 2027-01-02): Yaesu System Fusion heard through the rig's FM
 // receiver. The audio of MAIN or SUB, in FM, goes through ysf_demod.h (symbols) and
-// ysf_frame.h (call signs, voice bits); the vocoder (mbelib, ISC) makes speech of them,
+// ysf_frame.h (call signs, voice bits); the vocoder (c4fm_voc.h) makes speech of them,
 // played in place of the receiver's audio while a C4FM signal is there. Between signals the
 // receiver is heard as always: analog FM on the same channel works as before.
 //

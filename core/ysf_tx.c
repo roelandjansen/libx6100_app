@@ -8,6 +8,8 @@
 #include <math.h>
 #include <string.h>
 
+#include "core/c4fm_voc.h"
+
 #define C_BAUD		4800.0
 #define C_ROLLOFF	0.2
 #define C_PI		3.14159265358979323846
@@ -154,7 +156,7 @@ void ysf_tx_vd2(int8_t sym[YSF_FRAME_SYMS], const char *text, const uint8_t voic
 }
 
 //
-// The test signal
+// An over as audio
 //
 
 static double rrc_at(double t)		/* t in symbols */
@@ -174,21 +176,22 @@ static void make_frame(struct ysf_tx *t)
 	// As a recorded repeater does in DN: frame total 7; the call signs in turn, then
 	// what would be remarks and a position, empty here
 	static const char C_ALL[] = "**********";
-	const int last = t->opt.frames + 1;
 	struct ysf_fich f = { .ft = 7, .dt = YSF_DT_VD2 };
-	uint8_t voice[YSF_VOICE_MAX][49] = { { 0 } };
+	uint8_t voice[YSF_VOICE_MAX][49];
 
-	f.fi = t->frame == 0 ? YSF_FI_HEADER : t->frame == last ? YSF_FI_TERM : YSF_FI_COMM;
+	if (t->frame > 0 && t->opt.voice != NULL)
+		t->last = !t->opt.voice(t->opt.ud, voice);
+	else if (t->frame > t->opt.frames)
+		t->last = true;
+	else
+		for (int k = 0; k < YSF_VOICE_MAX; k++)
+			c4fm_voc_silence(voice[k]);
+	f.fi = t->frame == 0 ? YSF_FI_HEADER : t->last ? YSF_FI_TERM : YSF_FI_COMM;
 	f.fn = f.fi == YSF_FI_COMM ? (uint8_t)((t->frame - 1) & 7) : 0;
 	ysf_tx_fich(t->sym, &f);
 	if (f.fi != YSF_FI_COMM) {
 		ysf_tx_header(t->sym, C_ALL, t->opt.call, "", "");
 		return;
-	}
-	for (int k = 0; k < YSF_VOICE_MAX; k++) {
-		for (int i = 0; i < 4; i++)
-			voice[k][i] = 1;	/* pitch 124 (bits 0-3 and 37-39): silence */
-		voice[k][37] = 1;
 	}
 	ysf_tx_vd2(t->sym, f.fn == 0 ? C_ALL : f.fn == 1 ? t->opt.call : "", voice);
 }
@@ -201,7 +204,7 @@ static float next_symbol(struct ysf_tx *t)
 
 		return k == 0 || k == 3 ? 3.0f : -3.0f;	/* 1200 Hz */
 	}
-	if (t->frame > t->opt.frames + 1) {
+	if (t->over) {
 		if (t->tail > 0)
 			t->tail--;
 		else
@@ -216,6 +219,7 @@ static float next_symbol(struct ysf_tx *t)
 		if (++t->at == YSF_FRAME_SYMS) {
 			t->at = 0;
 			t->frame++;
+			t->over = t->last;
 		}
 		return s;
 	}

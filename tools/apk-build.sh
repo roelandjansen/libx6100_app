@@ -91,8 +91,8 @@ stage_assets() {
 	if [[ -f "${L_RADE}/LICENSE-freedv-backend.txt" ]]; then
 		cp -- "${L_RADE}/LICENSE-freedv-backend.txt" "${L_LIC}/freedv-backend-LICENSE.txt"
 	fi
-	if [[ -f "${L_MBE}/LICENSE-mbelib.txt" ]]; then	# C4FM speech (2027-01-02)
-		cp -- "${L_MBE}/LICENSE-mbelib.txt" "${L_LIC}/mbelib-LICENSE.txt"
+	if [[ -f "${L_MBE}/LICENSE-mbelib-neo.txt" ]]; then	# C4FM speech (2027-01-02)
+		cp -- "${L_MBE}/LICENSE-mbelib-neo.txt" "${L_LIC}/mbelib-neo-LICENSE.txt"
 	fi
 }
 

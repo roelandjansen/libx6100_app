@@ -54,22 +54,22 @@ C_CXX_RT :=
 endif
 
 #
-# C4FM's speech (core addition 96, 2027-01-02): mbelib cross-built once by tools/mbe-build.sh
+# The speech of C4FM (core additions 96, 98): mbelib-neo cross-built once by tools/mbe-build.sh
 # under $(BUILD)/mbe, linked into libradio.so. make MBE=0: without (call signs, modes and the
-# heard list, no speech)
+# heard list, no speech). The app only receives: the encoder is left out
 #
 MBE ?= 1
 
 ifeq ($(MBE),1)
 MBE_DIR := $(BUILD)/mbe
-MBE_LIBS := $(MBE_DIR)/install/lib/libmbe.a
+MBE_LIBS := $(MBE_DIR)/install/lib/libmbe-neo.a
 
 $(MBE_LIBS):
 	tools/mbe-build.sh $(MBE_DIR) "$(CC)" $(C_NDK_BIN)/llvm-ar >/dev/null
 
-$(OBJDIR)/core/c4fm.o: core/c4fm.c $(MBE_LIBS)
+$(OBJDIR)/core/c4fm_voc.o: core/c4fm_voc.c $(MBE_LIBS)
 	@mkdir -p -- $(dir $@)
-	$(CC) $(CFLAGS_COMMON) $(CFLAGS_TARGET) -DC4FM_MBE -isystem $(MBE_DIR)/install/include -c -o $@ $<
+	$(CC) $(CFLAGS_COMMON) $(CFLAGS_TARGET) -DC4FM_MBE -DC4FM_NO_ENC -DMBE_STATIC=1 -isystem $(MBE_DIR)/install/include -c -o $@ $<
 else
 MBE_LIBS :=
 endif
