@@ -646,11 +646,17 @@ static void on_filter(lv_event_t *e)
 //
 
 static char G_STATE_PATH[256];	/* outside G: set before ui_create, which clears G */
+static char G_C4_REC_DIR[200];	/* C4FM recordings go here; outside G as well */
 static char G_FDV_GRID[9];	/* FreeDV Reporter: the grid square as typed (the reporter keeps its own copy) */
 
 void ui_set_state_path(const char *path)
 {
 	snprintf(G_STATE_PATH, sizeof(G_STATE_PATH), "%s", path != NULL ? path : "");
+}
+
+void ui_set_rec_dir(const char *dir)
+{
+	snprintf(G_C4_REC_DIR, sizeof(G_C4_REC_DIR), "%s", dir != NULL ? dir : "");
 }
 
 //
@@ -1096,8 +1102,10 @@ static void update_fdv(void)
 // PTT send C4FM with MY CALL; its settings and the test signal in a menu of their own
 //
 
-enum { C_C4_RX_ON, C_C4_WHICH, C_C4_TX, C_C4_TXSET, C_C4_CALL, C_C4_KEEP, C_C4_HEARD, C_C4_N };
+enum { C_C4_RX_ON, C_C4_WHICH, C_C4_TX, C_C4_TXSET, C_C4_CALL, C_C4_KEEP, C_C4_HEARD, C_C4_REC, C_C4_N };
 enum { C_C4T_TEST, C_C4T_LEVEL, C_C4T_FM, C_C4T_INVERT, C_C4T_DEEMPH, C_C4T_BACK, C_C4T_N };
+
+#define C_C4_REC_S	30
 
 static int G_C4_ACT[C_C4_N];		/* the menu's lines: what each does */
 static char G_C4_TEXT[C_C4_N][48];
@@ -1156,6 +1164,20 @@ static void c4fm_call_open(void)
 	ui_text_open("My call", fdv_callsign()[0] != '\0' ? fdv_callsign() : "PA0ABC", 10, on_c4fm_call, NULL);
 }
 
+// What the decoder gets, as a WAV (core addition 101): the host sends it on once it is there
+static void c4fm_rec_start(void)
+{
+	char path[240];
+	char at[24];
+	const time_t now = time(NULL);
+	struct tm tm;
+
+	gmtime_r(&now, &tm);
+	strftime(at, sizeof(at), "%Y%m%d_%H%M%SZ", &tm);
+	snprintf(path, sizeof(path), "%s/c4fm_%s.wav", G_C4_REC_DIR, at);
+	(void)c4fm_record(path, C_C4_REC_S);
+}
+
 static void on_c4fm_chosen(int idx, void *ud)
 {
 	struct c4fm_status cs;
@@ -1197,6 +1219,11 @@ static void on_c4fm_chosen(int idx, void *ud)
 	case C_C4_HEARD:
 		c4fm_heard_open();
 		return;
+	case C_C4_REC:
+		if (!cs.running)
+			(void)c4fm_start(G.c4fm_rx);
+		c4fm_rec_start();
+		return;		/* the menu stays away: the lines over the spectrum count */
 	default:
 		return;
 	}
@@ -1328,6 +1355,8 @@ static void c4fm_menu_open(void)
 	}
 	C_C4_LINE(C_C4_KEEP, "Remember: %s", G.c4fm_keep ? "ON" : "off");	/* Receive and TX C4FM for the next start with this rig */
 	C_C4_LINE(C_C4_HEARD, "Heard: %d", c4fm_heard_count());
+	if (G_C4_REC_DIR[0] != '\0')
+		C_C4_LINE(C_C4_REC, "Record %d s, to share", C_C4_REC_S);
 #undef C_C4_LINE
 	ui_chooser_open("C4FM", names, n, -1, on_c4fm_chosen, NULL);
 }
@@ -1404,6 +1433,7 @@ static void update_c4fm(void)
 	char call[24];
 	char via[24];
 	char meas[48];
+	char right[16];
 	bool wrong = false;
 	bool silent = false;
 	bool bad;
@@ -1445,7 +1475,11 @@ static void update_c4fm(void)
 			(double)(cs.level_db < -99.0f ? -99.0f : cs.level_db), cs.is_if ? "  IF" : cs.opus ? "  Opus: PCM16" : "");
 	snprintf(call, sizeof(call), "%s%s", cs.running && cs.src[0] != '\0' ? "DE " : "", cs.running ? cs.src : "");
 	snprintf(via, sizeof(via), "%s%s", cs.running && cs.down[0] != '\0' ? "VIA " : "", cs.running ? cs.down : "");
-	snprintf(line, sizeof(line), "%-39s\n%-15s %-15s %-7s", l1, call, via, c4fm_tx_armed() ? "TX C4FM" : "");
+	if (cs.rec_s > 0)
+		snprintf(right, sizeof(right), "REC %3d", cs.rec_s);
+	else
+		snprintf(right, sizeof(right), "%s", c4fm_tx_armed() ? "TX C4FM" : "");
+	snprintf(line, sizeof(line), "%-39s\n%-15s %-15s %-7s", l1, call, via, right);
 	// How cleanly it came in (core addition 97), from the rig's 12 kHz IF only; the last over's
 	// stays until the next
 	if (cs.running && cs.is_if) {

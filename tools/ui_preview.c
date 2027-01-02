@@ -490,6 +490,9 @@ int main(int argc, char **argv)
 	// UI_PREVIEW_STATE=path: the app's state file (2026-12-16: learned access repeaters)
 	if (getenv("UI_PREVIEW_STATE") != NULL)
 		ui_set_state_path(getenv("UI_PREVIEW_STATE"));
+	// UI_PREVIEW_REC=dir: C4FM recordings go there
+	if (getenv("UI_PREVIEW_REC") != NULL)
+		ui_set_rec_dir(getenv("UI_PREVIEW_REC"));
 	if (ui_create(d, &ops, &font, 0, 0) != 0) {
 		fprintf(stderr, "ui_create failed\n");
 		return EXIT_FAILURE;

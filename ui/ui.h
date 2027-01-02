@@ -154,5 +154,8 @@ void ui_set_ctx(void *ctx);	/* a new session for the same screen (reconnect) */
 
 // The file the steps are kept in (the app's own data directory); before ui_create
 void ui_set_state_path(const char *path);
+// Where C4FM recordings go (2027-01-03): the host sends on what appears there. Before ui_create; none:
+// not in the menu
+void ui_set_rec_dir(const char *dir);
 // The rig the FreeDV settings are of (2026-12-26): its server and port. Before ui_create
 void ui_set_fdv_rig(const char *rig);

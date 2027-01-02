@@ -201,6 +201,8 @@ void app_set_data_dir(const char *dir)
 		return;
 	snprintf(path, sizeof(path), "%s/ui_state", dir);
 	ui_set_state_path(path);
+	snprintf(path, sizeof(path), "%s/rec", dir);	/* RadioActivity makes it and watches it */
+	ui_set_rec_dir(path);
 }
 
 void app_set_insets(int32_t top, int32_t bottom)
